@@ -93,14 +93,14 @@ enum MCPTools {
                   "format": str("Optional: raw, wav, mp3 or ogg."),
                   "timeout_seconds": num("Polling timeout, 30...1800 seconds (default 600)."),
                   "asset_id": str("Optional library asset id. When provided, the returned Doubao words replace the cached transcript used by captions and planning tools.")],
-                 required: ["audio_url"], readOnly: true),
+                 required: ["audio_url"]),
             tool("submit_doubao", "Submit Doubao transcription", "Starts a Doubao recording-file speech recognition task and returns its task id without waiting. Use poll_doubao for long recordings.",
                  ["audio_url": str("HTTPS URL to a raw, wav, mp3 or ogg audio file that Doubao can fetch."),
                   "format": str("Optional: raw, wav, mp3 or ogg."),
-                  "asset_id": str("Optional library asset id to associate with this task for later cache installation.")], required: ["audio_url"], readOnly: true),
+                  "asset_id": str("Optional library asset id to associate with this task for later cache installation.")], required: ["audio_url"]),
             tool("poll_doubao", "Poll Doubao transcription", "Checks one previously submitted Doubao task. It returns pending without blocking when recognition is not ready.",
                  ["task_id": str("Task id returned by submit_doubao."),
-                  "asset_id": str("Optional library asset id. When ready, install the words into that asset's transcript cache.")], required: ["task_id"], readOnly: true),
+                  "asset_id": str("Optional library asset id. When ready, install the words into that asset's transcript cache.")], required: ["task_id"]),
             tool("plan_multicam_sync", "Plan multicam sync", "Compares the audio of two or more camera files and returns an explainable offset and confidence for each camera. It reads source audio only and does not create or change a timeline or multicam group.",
                  ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more media asset ids from list_media."],
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
@@ -512,8 +512,11 @@ enum MCPTools {
             do {
                 let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
                 let taskID = try await client.submit(publicAudioURL: audioURL, format: args["format"] as? String)
-                if let assetID = args["asset_id"] as? String, UUID(uuidString: assetID) != nil {
-                    UserDefaults.standard.set(assetID, forKey: "zsir.doubao.task.asset.\(taskID)")
+                if let assetID = args["asset_id"] as? String {
+                    guard let id = UUID(uuidString: assetID), p.asset(id) != nil else {
+                        throw MCPToolError("asset_id must refer to an asset in this project.")
+                    }
+                    UserDefaults.standard.set(id.uuidString, forKey: "zsir.doubao.task.asset.\(taskID)")
                 }
                 return json(["status": "submitted", "task_id": taskID, "note": "Poll with poll_doubao. The task id is safe to retain in the current Agent session."])
             } catch {
@@ -838,10 +841,14 @@ enum MCPTools {
             guard let rawPath = args["path"] as? String, !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw MCPToolError("Give an absolute destination path.")
             }
-            var url = URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath)
-            guard url.path.hasPrefix("/") else { throw MCPToolError("path must be absolute.") }
+            let expandedPath = (rawPath as NSString).expandingTildeInPath
+            guard expandedPath.hasPrefix("/") else { throw MCPToolError("path must be absolute.") }
+            let expectedExtension = profile == .finalCutPro ? "fcpxml" : profile == .davinciResolve ? "otio" : "xml"
+            var url = URL(fileURLWithPath: expandedPath)
             if url.pathExtension.isEmpty {
-                url.appendPathExtension(profile == .finalCutPro ? "fcpxml" : profile == .davinciResolve ? "otio" : "xml")
+                url.appendPathExtension(expectedExtension)
+            } else if url.pathExtension.lowercased() != expectedExtension {
+                throw MCPToolError("The destination extension must be .\(expectedExtension) for this profile.")
             }
             let parent = url.deletingLastPathComponent()
             guard FileManager.default.fileExists(atPath: parent.path) else { throw MCPToolError("The destination folder does not exist.") }

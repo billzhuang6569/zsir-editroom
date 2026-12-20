@@ -20,7 +20,10 @@ enum ZsirNLEExporters {
 
     static func write(project: Project, title: String, profile: ZsirNLEProfile, to url: URL,
                       projectID: String = "unsaved-project") throws {
-        guard !FileManager.default.fileExists(atPath: url.path) else { throw Failure.existingFile(url) }
+        var isDirectory: ObjCBool = false
+        guard !FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+            throw Failure.existingFile(url)
+        }
         let payload: String
         switch profile {
         case .finalCutPro:
@@ -30,7 +33,21 @@ enum ZsirNLEExporters {
         case .premierePro:
             payload = try xmeml(project: project, title: title, projectID: projectID)
         }
-        try payload.write(to: url, atomically: true, encoding: .utf8)
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).zsir-\(UUID().uuidString).tmp")
+        do {
+            try payload.write(to: temporary, atomically: true, encoding: .utf8)
+            do {
+                // FileManager.moveItem fails when another process created the destination after our
+                // initial check, so the final move does not replace a user's file.
+                try FileManager.default.moveItem(at: temporary, to: url)
+            } catch {
+                if FileManager.default.fileExists(atPath: url.path) { throw Failure.existingFile(url) }
+                throw error
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            throw error
+        }
     }
 
     static func otio(project: Project, title: String, projectID: String = "unsaved-project") throws -> String {
@@ -55,6 +72,12 @@ enum ZsirNLEExporters {
                         continue
                     }
                     let sourceRate = zclip.sourceFrameRate ?? media.frameRate
+                    let sourceDuration = max(1, Int64((Double(zclip.durationFrames)
+                                                       * Double(sidecar.timeline.frameRate.denominator)
+                                                       / Double(sidecar.timeline.frameRate.numerator)
+                                                       * Double(max(0.001, abs(native.speed)))
+                                                       * Double(sourceRate.numerator)
+                                                       / Double(sourceRate.denominator)).rounded()))
                     var effects: [[String: Any]] = []
                     if native.isFreeze {
                         effects.append(["OTIO_SCHEMA": "FreezeFrame.1", "name": "", "effect_name": "FreezeFrame", "enabled": true, "time_scalar": 0])
@@ -69,7 +92,7 @@ enum ZsirNLEExporters {
                         "metadata": ["zsir": metadata],
                         "source_range": ["OTIO_SCHEMA": "TimeRange.1",
                                           "start_time": rationalTime(value: zclip.sourceStartFrame, rate: sourceRate),
-                                          "duration": rationalTime(value: zclip.durationFrames, rate: sidecar.timeline.frameRate)],
+                                          "duration": rationalTime(value: sourceDuration, rate: sourceRate)],
                         "effects": effects,
                         "enabled": true,
                         "media_references": ["DEFAULT_MEDIA": [
@@ -97,9 +120,12 @@ enum ZsirNLEExporters {
                                                      roomURL: URL(fileURLWithPath: "\(title.isEmpty ? "Untitled" : title).room"))
         let mediaByID = Dictionary(uniqueKeysWithValues: sidecar.media.map { ($0.id, $0) })
         let rate = sidecar.timeline.frameRate
-        let totalFrames = project.clips.reduce(0) { max($0, Int64((max(0, $1.end) * Double(rate.numerator) / Double(rate.denominator)).rounded())) }
+        let totalFrames = project.clips.reduce(0) { current, clip in
+            let end = clip.end.isFinite ? max(0, clip.end) : 0
+            return max(current, Int64((end * Double(rate.numerator) / Double(rate.denominator)).rounded()))
+        }
         var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xmeml version=\"5\">\n  <sequence id=\"zsir_\(xmlEscape(projectID))\">\n"
-        xml += "    <name>\(xmlEscape(title.isEmpty ? "Untitled" : title))</name>\n    <duration>\(totalFrames)</duration>\n    \(rateXML(rate))\n    <media>\n"
+        xml += "    <name>\(xmlEscape(title.isEmpty ? "Untitled" : title))</name>\n    <duration>\(totalFrames)</duration>\n    \(rateXML(rate))\n    <format><samplecharacteristics><width>\(project.width)</width><height>\(project.height)</height><pixelaspectratio>square</pixelaspectratio></samplecharacteristics></format>\n    <media>\n"
         for kind in ["video", "audio"] {
             xml += "      <\(kind)>\n"
             let tracks = (kind == "video" ? sidecar.timeline.tracks.filter { $0.kind == "video" } : sidecar.timeline.tracks.filter { $0.kind == "audio" }).sorted { $0.index < $1.index }
@@ -111,13 +137,28 @@ enum ZsirNLEExporters {
                     guard let assetID = clip.assetID else { continue }
                     let key = "med_\(assetID.uuidString.lowercased())"
                     guard let media = mediaByID[key] else { throw Failure.missingMedia(assetID.uuidString) }
-                    let start = Int64((max(0, clip.start) * Double(rate.numerator) / Double(rate.denominator)).rounded())
-                    let end = Int64((max(0, clip.end) * Double(rate.numerator) / Double(rate.denominator)).rounded())
-                    let sourceStart = Int64((max(0, clip.sourceStart) * Double(rate.numerator) / Double(rate.denominator)).rounded())
+                    let startSeconds = clip.start.isFinite ? max(0, clip.start) : 0
+                    let endSeconds = clip.end.isFinite ? max(startSeconds, clip.end) : startSeconds
+                    let sourceSeconds = clip.sourceStart.isFinite ? max(0, clip.sourceStart) : 0
+                    let mediaRate = media.frameRate
+                    let start = Int64((startSeconds * Double(rate.numerator) / Double(rate.denominator)).rounded())
+                    let end = Int64((endSeconds * Double(rate.numerator) / Double(rate.denominator)).rounded())
+                    let sourceStart = Int64((sourceSeconds * Double(mediaRate.numerator) / Double(mediaRate.denominator)).rounded())
+                    let sourceDuration = max(1, Int64(((endSeconds - startSeconds) * max(0.001, abs(clip.speed)) * Double(mediaRate.numerator) / Double(mediaRate.denominator)).rounded()))
+                    let mediaDuration = max(1, media.durationFrames)
+                    let mediaRateXML = rateXML(mediaRate, indent: "            ")
+                    let mediaFileRateXML = rateXML(mediaRate, indent: "")
                     xml += "          <clipitem id=\"clip_\(clip.id.uuidString.lowercased())\">\n"
-                    xml += "            <name>\(xmlEscape(media.name))</name>\n            <duration>\(max(1, Int64((media.duration * Double(rate.numerator) / Double(rate.denominator)).rounded())))</duration>\n            \(rateXML(rate, indent: "            "))\n"
-                    xml += "            <start>\(start)</start>\n            <end>\(max(start + 1, end))</end>\n            <in>\(sourceStart)</in>\n            <out>\(sourceStart + max(1, end - start))</out>\n"
-                    xml += "            <file id=\"file_\(media.id)\"><name>\(xmlEscape(media.name))</name><pathurl>\(xmlEscape(URL(fileURLWithPath: media.path).absoluteString))</pathurl></file>\n"
+                    xml += "            <name>\(xmlEscape(media.name))</name>\n            <duration>\(mediaDuration)</duration>\n            \(mediaRateXML)\n"
+                    xml += "            <start>\(start)</start>\n            <end>\(max(start + 1, end))</end>\n            <in>\(sourceStart)</in>\n            <out>\(sourceStart + sourceDuration)</out>\n"
+                    xml += "            <sourcetrack><mediatype>\(kind)</mediatype><trackindex>\(track.index + 1)</trackindex></sourcetrack>\n"
+                    xml += "            <file id=\"file_\(media.id)\"><name>\(xmlEscape(media.name))</name><duration>\(mediaDuration)</duration>\(mediaFileRateXML)<pathurl>\(xmlEscape(URL(fileURLWithPath: media.path).absoluteString))</pathurl></file>\n"
+                    if let linkID = clip.linkID, let linked = project.clips.first(where: { $0.id != clip.id && $0.linkID == linkID }) {
+                        let linkedKind = linked.kind == .audio ? "audio" : "video"
+                        let linkedTracks = linked.kind == .audio ? project.audioTracks : project.videoTracks
+                        let linkedIndex = linkedTracks.firstIndex(where: { $0.id == linked.trackID }).map { $0 + 1 } ?? 1
+                        xml += "            <link><linkclipref>clip_\(clip.id.uuidString.lowercased())</linkclipref><linkclipref>clip_\(linked.id.uuidString.lowercased())</linkclipref><mediatype>\(linkedKind)</mediatype><trackindex>\(linkedIndex)</trackindex><clipindex>1</clipindex></link>\n"
+                    }
                     xml += "            <comments><masterclipid>\(xmlEscape(media.id))</masterclipid><lognote>zsir clip \(xmlEscape(clip.id.uuidString.lowercased())) project \(xmlEscape(projectID))</lognote></comments>\n          </clipitem>\n"
                 }
                 xml += "        </track>\n"

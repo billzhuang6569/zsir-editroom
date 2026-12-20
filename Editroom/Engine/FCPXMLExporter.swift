@@ -166,6 +166,8 @@ enum FCPXMLExporter {
 
             // Helper for visual transform + audio volume children.
             var inner = ""
+            let mediaNote = clip.assetID.map { "; zsir.media_id=\($0.uuidString.lowercased())" } ?? ""
+            inner += "\(indent)    <note>zsir.clip_id=\(clip.id.uuidString.lowercased())\(mediaNote)</note>\n"
             if clip.isTransformable, let tr = clip.transform, !tr.isIdentity {
                 // FCPXML position is in percent of frame height (+X right, +Y up); Editroom is fraction of
                 // frame width/height (+X right, +Y down).

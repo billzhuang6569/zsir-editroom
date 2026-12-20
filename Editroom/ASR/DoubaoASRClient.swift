@@ -181,7 +181,7 @@ actor DoubaoASRClient {
         if status == "20000003" { return DoubaoTranscript(text: "", language: configuration.language, utterances: [], words: [], rawStatus: status) }
         if status == "20000000" || object["result"] != nil { return try DoubaoASRResponseParser.parse(data) }
         if status == "20000001" || status == "20000002" { return nil }
-        if status == nil { return nil }
+        if status == nil { throw DoubaoASRError.requestFailed("豆包响应缺少任务状态。") }
         throw DoubaoASRError.requestFailed(http.value(forHTTPHeaderField: "X-Api-Message") ?? (object["X-Api-Message"] as? String) ?? "status \(status ?? "unknown")")
     }
 
