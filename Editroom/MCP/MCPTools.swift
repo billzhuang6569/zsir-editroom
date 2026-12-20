@@ -73,6 +73,11 @@ enum MCPTools {
                  ["asset_id": str("A library item's id."), "frames": ["type": "integer", "description": "How many evenly spaced frames from a video (default 6, at most 12)."],
                   "times": ["type": "array", "items": ["type": "number"], "description": "Exact source times in seconds, at most 12."]],
                  required: ["asset_id"], readOnly: true),
+            tool("plan_highlighted_transcript", "Plan highlighted transcript", "Reads a Feishu transcript export, matches its highlighted text to the exact word-level transcript of a media asset, and returns time ranges for a reviewable rough-cut plan. It never changes the timeline. Markdown `==highlight==`, HTML mark tags and lark-cli JSON blocks are accepted.",
+                 ["asset_id": str("A library item's id."), "document": str("The Feishu document text or lark-cli JSON export."),
+                  "format": str("Optional: markdown or json. Auto-detected when omitted."),
+                  "padding": num("Seconds to include before and after each matched highlight, 0...2 (default 0.15).")],
+                 required: ["asset_id", "document"], readOnly: true),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
                  required: ["asset_id", "notes"]),
@@ -290,6 +295,46 @@ enum MCPTools {
                 withJSONObject: ["asset_id": asset.id.uuidString, "name": asset.name, "frames": metadata],
                 options: [.prettyPrinted, .sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"])
             return content
+
+        case "plan_highlighted_transcript":
+            let asset = try assetArg(args, p)
+            guard asset.kind != .image, let url = model.media.soundURL(asset.id) else {
+                return json(["asset_id": asset.id.uuidString, "status": "no_sound",
+                             "note": "\(asset.name) has no speech track to match."])
+            }
+            guard let document = args["document"] as? String, !document.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw MCPToolError("Give the Feishu document text or lark-cli JSON export in document.")
+            }
+            guard Transcripts.available else {
+                return json(["asset_id": asset.id.uuidString, "status": "unavailable",
+                             "note": "Speech matching needs macOS 26 on this Mac."])
+            }
+            guard let transcript = await Transcripts.shared.ready(url) else {
+                let status = Transcripts.shared.state(for: url) == .unsupported ? "unsupported_language" : "failed"
+                return json(["asset_id": asset.id.uuidString, "status": status,
+                             "note": "Couldn't read the word-level transcript for \(asset.name)."])
+            }
+            let highlights = FeishuHighlightParser.parse(document, format: args["format"] as? String)
+            guard !highlights.isEmpty else {
+                throw MCPToolError("No highlighted text was found. Use ==highlight==, <mark>highlight</mark>, or highlighted lark-cli JSON blocks.")
+            }
+            let words = transcript.words.map { FeishuTranscriptWord(start: $0.start, end: $0.end, text: $0.text) }
+            let plan = FeishuHighlightMatcher.match(highlights, words: words)
+            let padding = min(2, max(0, (args["padding"] as? Double) ?? 0.15))
+            let ranges = plan.matches.map { match in
+                let start = max(0, match.start - padding)
+                let end = max(start, min(max(start, asset.duration), match.end + padding))
+                ["highlight_index": match.highlight.index, "text": match.highlight.text,
+                 "start": round3(start), "end": round3(end),
+                 "matched_start": round3(match.start), "matched_end": round3(match.end),
+                 "confidence": round3(match.confidence), "candidate_count": match.candidateCount,
+                 "context": match.context] as [String: Any]
+            }.sorted { ($0["start"] as? NSDecimalNumber)?.doubleValue ?? 0 < ($1["start"] as? NSDecimalNumber)?.doubleValue ?? 0 }
+            let status = plan.matches.isEmpty ? "unmatched" : (plan.unmatched.isEmpty ? "matched" : "partial")
+            return json(["asset_id": asset.id.uuidString, "name": asset.name, "status": status,
+                         "highlights": highlights.count, "matched": plan.matches.count,
+                         "unmatched": plan.unmatched.map { ["index": $0.index, "text": $0.text] as [String: Any] },
+                         "cut_ranges": ranges, "note": "These are source-file seconds. Review the ranges before using timeline edit tools."])
 
         case "note_media":
             let asset = try assetArg(args, p)

@@ -386,7 +386,7 @@ enum MCPHandler {
             // A Magic run's tool calls drive its thinking show.
             if let draft, let show = MagicThinking.current {
                 switch name {
-                case "look_at_media", "get_media_frames", "analyze_media":
+                case "look_at_media", "get_media_frames", "plan_highlighted_transcript", "analyze_media":
                     if let id = (args["asset_id"] as? String).flatMap(UUID.init(uuidString:)) { show.focus(asset: id) }
                 case "list_media", "get_project", "list_looks": show.look()
                 case "get_frame": show.think()
@@ -442,6 +442,7 @@ enum MCPHandler {
         case "list_looks": return "browsing looks"
         case "look_at_media": return on("looking at", asset())
         case "get_media_frames": return on("reading frames from", asset())
+        case "plan_highlighted_transcript": return on("matching highlighted transcript in", asset())
         case "note_media": return on("taking notes on", asset())
         case "analyze_media": return on("studying", asset())
         case "get_transcript": return on("reading what’s said in", asset())
