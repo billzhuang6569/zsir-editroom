@@ -30,7 +30,7 @@ enum DoubaoASRError: LocalizedError {
         case .timedOut: return "豆包语音识别等待超时。"
         case .invalidTaskID: return "豆包语音没有返回任务 ID。"
         case .keychainFailure: return "无法安全保存豆包语音 API Key。"
-        case .uploadFailed(let message): return "本地音频上传失败：(message)"
+        case .uploadFailed(let message): return "本地音频上传失败：\(message)"
         }
     }
 }

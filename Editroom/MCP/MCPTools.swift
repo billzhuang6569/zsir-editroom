@@ -87,6 +87,11 @@ enum MCPTools {
                   "padding": num("Seconds to include before and after each matched highlight, 0...2 (default 0.15)."),
                   "start": num("Timeline start in seconds (default 0)."), "track": str("Video track such as V1 (default first unlocked video track).")],
                  required: ["asset_id", "document"]),
+            tool("transcribe_doubao", "Transcribe with Doubao", "Runs the configured Doubao recording-file speech recognition task and returns sentence and word timing. The audio URL must already be HTTPS. Local camera files use the separate upload bridge and are never sent as file paths.",
+                 ["audio_url": str("HTTPS URL to the audio or video file that Doubao can fetch."),
+                  "format": str("Optional: raw, wav, mp3 or ogg."),
+                  "timeout_seconds": num("Polling timeout, 30...10800 seconds (default 10800).")],
+                 required: ["audio_url"], readOnly: true),
             tool("plan_multicam_sync", "Plan multicam sync", "Compares the audio of two or more camera files and returns an explainable offset and confidence for each camera. It reads source audio only and does not create or change a timeline or multicam group.",
                  ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more media asset ids from list_media."],
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
@@ -425,6 +430,41 @@ enum MCPTools {
                          "clip_ids": clips.map(\.id.uuidString), "start": round3(clips.map(\.start).min() ?? 0),
                          "end": round3(clips.map(\.end).max() ?? 0),
                          "note": "The rough cut follows highlight order. Review the placed ranges, especially low-confidence matches, before continuing the edit."])
+
+        case "transcribe_doubao":
+            guard let rawURL = args["audio_url"] as? String,
+                  let audioURL = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  audioURL.scheme?.lowercased() == "https" else {
+                throw MCPToolError("audio_url must be an HTTPS URL that Doubao can fetch.")
+            }
+            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            }
+            let timeoutSeconds = min(10_800, max(30, Int(double(args["timeout_seconds"]) ?? 10_800)))
+            let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
+            do {
+                let transcript = try await client.recognize(publicAudioURL: audioURL,
+                                                             format: args["format"] as? String,
+                                                             timeout: .seconds(Int64(timeoutSeconds)))
+                return json(["status": "ready", "text": transcript.text,
+                             "language": transcript.language ?? NSNull(),
+                             "utterances": transcript.utterances.map { utterance in
+                                 ["start": round3(utterance.start), "end": round3(utterance.end),
+                                  "text": utterance.text, "speaker": utterance.speaker ?? NSNull(),
+                                  "words": utterance.words.map { word in
+                                      ["start": round3(word.start), "end": round3(word.end),
+                                       "text": word.text, "confidence": word.confidence ?? NSNull(),
+                                       "speaker": word.speaker ?? NSNull()] as [String: Any]
+                                  }] as [String: Any]
+                             },
+                             "words": transcript.words.map { word in
+                                 ["start": round3(word.start), "end": round3(word.end),
+                                  "text": word.text, "confidence": word.confidence ?? NSNull(),
+                                  "speaker": word.speaker ?? NSNull()] as [String: Any]
+                             }, "raw_status": transcript.rawStatus ?? NSNull()])
+            } catch {
+                throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
 
         case "plan_multicam_sync":
             let rawIDs = args["asset_ids"] as? [String] ?? []
