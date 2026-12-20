@@ -17,6 +17,13 @@ private struct BreathCutSelfTest {
         check(cuts.count == 2, "pause and filler candidates")
         check(cuts[0].kind == "breath" && cuts[0].startMilliseconds == 400 && cuts[0].endMilliseconds == 800, "natural pause padding")
         check(cuts[1].kind == "filler" && cuts[1].startMilliseconds == 1_250, "filler classification")
+        check(cuts[1].reason.contains("嗯"), "filler reason includes recognized word")
+        let splitChinese = [
+            ZsirSpeechWord(startMilliseconds: 0, endMilliseconds: 120, text: "那"),
+            ZsirSpeechWord(startMilliseconds: 130, endMilliseconds: 260, text: "个")
+        ]
+        let splitCuts = ZsirBreathCutPlanner.candidates(words: splitChinese, durationMilliseconds: 500)
+        check(splitCuts.count == 1 && splitCuts[0].kind == "filler", "split Chinese filler phrase")
         check(cuts.allSatisfy { $0.endMilliseconds > $0.startMilliseconds }, "positive ranges")
         print("BREATH CUT SELFTEST PASSED")
     }

@@ -49,6 +49,8 @@
 
 - [x] 建立豆包录音文件识别 2.0 的 Keychain、提交/轮询和词级响应解析合同
 - [x] 增加只读 `transcribe_doubao` MCP 调用，返回句段和词级时间
+- [x] 增加 `submit_doubao` / `poll_doubao`，长录音不再占用单次 MCP 调用数小时
+- [x] `transcribe_doubao` / `poll_doubao` 传入 `asset_id` 时，将词级结果安装到 Editroom 字幕和搜索共用缓存
 - [ ] 为本地媒体补充安全上传桥接，接入真实 API 实机验收
 - [x] 建立整数毫秒字幕 cue、SRT、ASS 和透明 ProRes 4444 manifest 的确定性导出合同
 - [x] 增加只读 `plan_subtitle_overlay`，从现有字幕轨生成可审的交接载荷

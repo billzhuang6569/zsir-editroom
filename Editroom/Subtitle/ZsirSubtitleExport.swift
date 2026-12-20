@@ -25,6 +25,7 @@ struct ZsirSubtitleStyle: Codable, Equatable, Hashable {
     var highlightColor = "#FFD633"
     var outlineColor = "#000000"
     var outline = true
+    var outlineWidth = 3.0
     var shadow = false
     var shadowColor = "#000000"
     var shadowOpacity = 0.6
@@ -105,21 +106,26 @@ enum ZsirSubtitleExport {
         let style = manifest.style
         let primary = assColor(style.textColor)
         let outline = assColor(style.outlineColor)
-        let shadow = style.shadow ? 1 : 0
-        let border = style.outline ? 3 : 0
-        let alignment = style.alignment == "left" ? 7 : style.alignment == "right" ? 9 : 8
+        let shadow = style.shadow ? max(0, Int(style.shadowDistance.rounded())) : 0
+        let border = style.outline ? max(0, Int(style.outlineWidth.rounded())) : 0
+        // ASS's 1/2/3 anchors are bottom aligned. CaptionStyle.positionY is measured from the top,
+        // so its equivalent bottom margin is the remaining distance to the lower edge.
+        let alignment = style.alignment == "left" ? 1 : style.alignment == "right" ? 3 : 2
         let marginY = max(1, Int((Double(manifest.height) * (1 - style.positionY)).rounded()))
         let font = style.fontFamily == "system" ? "Helvetica Neue" : style.fontFamily
         let bold = style.bold ? -1 : 0
         let tracking = String(format: "%.2f", style.tracking)
+        let shadowAlpha = max(0, min(255, Int(((1 - style.shadowOpacity) * 255).rounded())))
         let header = [
             "[Script Info]", "ScriptType: v4.00+", "PlayResX: \(manifest.width)", "PlayResY: \(manifest.height)", "WrapStyle: 2", "",
             "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            "Style: Default,\(font),\(style.fontSize),\(primary),\(assColor(style.highlightColor)),\(outline),&H99000000&,\(bold),0,0,0,100,100,\(tracking),0,1,\(border),\(shadow),\(alignment),40,40,\(marginY),1", "",
+            "Style: Default,\(font),\(style.fontSize),\(primary),\(assColor(style.highlightColor)),\(outline),&H\(String(format: "%02X", shadowAlpha))000000&,\(bold),0,0,0,100,100,\(tracking),0,1,\(border),\(shadow),\(alignment),40,40,\(marginY),1", "",
             "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         ]
+        let x = max(0, min(manifest.width, Int((Double(manifest.width) * style.positionX).rounded())))
+        let y = max(0, min(manifest.height, Int((Double(manifest.height) * style.positionY).rounded())))
         let events = manifest.cues.map { cue in
-                "Dialogue: 0,\(assTime(cue.startMilliseconds)),\(assTime(cue.endMilliseconds)),Default,,0,0,0,,\(assText(cue.text))"
+                "Dialogue: 0,\(assTime(cue.startMilliseconds)),\(assTime(cue.endMilliseconds)),Default,,0,0,0,,{\\pos(\(x),\(y))}\(assText(cue.text))"
         }
         return (header + events).joined(separator: "\n") + "\n"
     }

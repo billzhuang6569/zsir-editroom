@@ -18,6 +18,7 @@ private struct SubtitleExportSelfTest {
         check(srt.range(of: "第一句")!.lowerBound < srt.range(of: "第二句")!.lowerBound, "SRT deterministic order")
         let ass = ZsirSubtitleExport.ass(manifest)
         check(ass.contains("PlayResX: 1920") && ass.contains("Dialogue: 0,0:00:00.00,0:00:01.20"), "ASS contract")
+        check(ass.contains("Alignment, MarginL") && ass.contains("\\pos(960,842)"), "ASS position maps from top-left caption coordinates")
         let data = try ZsirSubtitleExport.manifestData(manifest)
         let json = String(data: data, encoding: .utf8)!
         check(json.contains("zsir.subtitle-overlay.v1") && json.contains("prores4444"), "manifest schema and alpha codec")

@@ -188,6 +188,15 @@ final class Transcripts: ObservableObject {
 
     func transcript(for url: URL) -> Transcript? { made[url.path] ?? load(url) }
 
+    /// Installs a transcript produced by an external recognizer such as Doubao into the same
+    /// cache used by captions, search and MCP planning. The source media remains untouched.
+    func install(_ transcript: Transcript, for url: URL) {
+        guard !transcript.words.isEmpty else { return }
+        made[url.path] = transcript
+        states[url.path] = .ready
+        save(transcript, for: url)
+    }
+
     func state(for url: URL) -> State? { made[url.path] != nil ? .ready : states[url.path] }
 
     /// Queues a file. `soon` puts it first (Magic is asking for it now).

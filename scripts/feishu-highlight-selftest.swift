@@ -15,6 +15,9 @@ private struct FeishuHighlightSelfTest {
         let json = #"{"blocks":[{"text":{"elements":[{"text_run":{"content":"先说","text_element_style":{"background_color":5}}},{"text_run":{"content":"开场","text_element_style":{"background_color":5}}},{"text_run":{"content":"忽略这句"}},{"text_run":{"content":"结论","text_element_style":{"background_color":null}}}]}},{"text":{"elements":[{"text_run":{"content":"收尾","text_element_style":{"highlighted":true}}}]}}]}"#
         let jsonMarks = FeishuHighlightParser.parse(json, format: "json")
         check(jsonMarks.map(\.text) == ["先说开场", "收尾"], "lark json parsing")
+        let blocks = #"{"blocks":[{"text":{"elements":[{"text_run":{"content":"第一" ,"text_element_style":{"highlighted":true}}}]}},{"text":{"elements":[{"text_run":{"content":"第二" ,"text_element_style":{"highlighted":true}}}]}}]}"#
+        check(FeishuHighlightParser.parse(blocks, format: "json").map(\.text) == ["第一", "第二"], "adjacent highlighted paragraphs stay separate")
+        check(FeishuHighlightParser.parse("<mark>第一行\n第二行</mark>").map(\.text) == ["第一行\n第二行"], "multiline markdown highlight")
 
         let words = [
             FeishuTranscriptWord(start: 0, end: 0.4, text: "第一段"),

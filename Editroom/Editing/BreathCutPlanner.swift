@@ -18,6 +18,7 @@ struct ZsirBreathCut: Codable, Equatable, Hashable {
 
 enum ZsirBreathCutPlanner {
     static let defaultFillers: Set<String> = ["嗯", "呃", "啊", "那个", "就是", "um", "uh", "erm", "like"]
+    private static let ambiguousFillers: Set<String> = ["就是", "like"]
 
     /// Finds short, reviewable edits. It leaves a small amount of natural room around a pause and
     /// never suggests a cut across a word. All returned times are integer milliseconds.
@@ -29,11 +30,33 @@ enum ZsirBreathCutPlanner {
         let sorted = words.filter { $0.endMilliseconds > $0.startMilliseconds }.sorted { $0.startMilliseconds < $1.startMilliseconds }
         guard !sorted.isEmpty else { return [] }
         var raw: [ZsirBreathCut] = []
-        for word in sorted {
-            let normalized = word.text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-            guard fillers.contains(normalized), word.endMilliseconds - word.startMilliseconds <= maximumRemovalMilliseconds else { continue }
-            raw.append(ZsirBreathCut(startMilliseconds: word.startMilliseconds, endMilliseconds: word.endMilliseconds,
-                                     kind: "filler", reason: "填充词“(word.text)”", confidence: 0.88))
+        var consumedFillers = Set<Int>()
+        let fillerPhrases = fillers.map { ($0, normalized($0)) }.filter { !$0.1.isEmpty }.sorted { $0.1.count > $1.1.count }
+        for index in sorted.indices {
+            guard !consumedFillers.contains(index) else { continue }
+            var matched: (text: String, endIndex: Int, normalized: String)?
+            for (original, wanted) in fillerPhrases {
+                var combined = ""
+                for endIndex in index..<min(sorted.count, index + 4) {
+                    if endIndex > index, sorted[endIndex].startMilliseconds - sorted[endIndex - 1].endMilliseconds > 180 { break }
+                    combined += normalized(sorted[endIndex].text)
+                    if combined == wanted {
+                        matched = (original, endIndex, wanted)
+                        break
+                    }
+                    if wanted.hasPrefix(combined) == false { break }
+                }
+                if matched != nil { break }
+            }
+            guard let matched else { continue }
+            let start = sorted[index].startMilliseconds
+            let end = sorted[matched.endIndex].endMilliseconds
+            guard end - start <= maximumRemovalMilliseconds else { continue }
+            for i in index...matched.endIndex { consumedFillers.insert(i) }
+            let confidence = ambiguousFillers.contains(matched.normalized) ? 0.58 : 0.88
+            let originalText = sorted[index...matched.endIndex].map(\.text).joined()
+            raw.append(ZsirBreathCut(startMilliseconds: start, endMilliseconds: end,
+                                     kind: "filler", reason: "填充词“\(originalText)”", confidence: confidence))
         }
         for pair in zip(sorted, sorted.dropFirst()) {
             let gap = pair.1.startMilliseconds - pair.0.endMilliseconds
@@ -61,5 +84,9 @@ enum ZsirBreathCutPlanner {
             }
         }
         return merged
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
     }
 }

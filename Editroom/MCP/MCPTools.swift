@@ -85,13 +85,22 @@ enum MCPTools {
                  ["asset_id": str("A library item's id."), "document": str("The Feishu document text or lark-cli JSON export."),
                   "format": str("Optional: markdown or json. Auto-detected when omitted."),
                   "padding": num("Seconds to include before and after each matched highlight, 0...2 (default 0.15)."),
-                  "start": num("Timeline start in seconds (default 0)."), "track": str("Video track such as V1 (default first unlocked video track).")],
+                  "start": num("Timeline start in seconds (default 0)."), "track": str("Video track such as V1 (default first unlocked video track)."),
+                  "accept_ambiguous": ["type": "boolean", "description": "Required when any highlighted phrase has multiple transcript candidates. Review the returned ranges first."]],
                  required: ["asset_id", "document"]),
-            tool("transcribe_doubao", "Transcribe with Doubao", "Runs the configured Doubao recording-file speech recognition task and returns sentence and word timing. The audio URL must already be HTTPS. Local camera files use the separate upload bridge and are never sent as file paths.",
-                 ["audio_url": str("HTTPS URL to the audio or video file that Doubao can fetch."),
+            tool("transcribe_doubao", "Transcribe with Doubao", "Runs the configured Doubao recording-file speech recognition task and returns sentence and word timing. The URL must be an HTTPS audio file that the API accepts. Local camera files use a separate upload bridge and are never sent as file paths.",
+                 ["audio_url": str("HTTPS URL to a raw, wav, mp3 or ogg audio file that Doubao can fetch."),
                   "format": str("Optional: raw, wav, mp3 or ogg."),
-                  "timeout_seconds": num("Polling timeout, 30...10800 seconds (default 10800).")],
+                  "timeout_seconds": num("Polling timeout, 30...1800 seconds (default 600)."),
+                  "asset_id": str("Optional library asset id. When provided, the returned Doubao words replace the cached transcript used by captions and planning tools.")],
                  required: ["audio_url"], readOnly: true),
+            tool("submit_doubao", "Submit Doubao transcription", "Starts a Doubao recording-file speech recognition task and returns its task id without waiting. Use poll_doubao for long recordings.",
+                 ["audio_url": str("HTTPS URL to a raw, wav, mp3 or ogg audio file that Doubao can fetch."),
+                  "format": str("Optional: raw, wav, mp3 or ogg."),
+                  "asset_id": str("Optional library asset id to associate with this task for later cache installation.")], required: ["audio_url"], readOnly: true),
+            tool("poll_doubao", "Poll Doubao transcription", "Checks one previously submitted Doubao task. It returns pending without blocking when recognition is not ready.",
+                 ["task_id": str("Task id returned by submit_doubao."),
+                  "asset_id": str("Optional library asset id. When ready, install the words into that asset's transcript cache.")], required: ["task_id"], readOnly: true),
             tool("plan_multicam_sync", "Plan multicam sync", "Compares the audio of two or more camera files and returns an explainable offset and confidence for each camera. It reads source audio only and does not create or change a timeline or multicam group.",
                  ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more media asset ids from list_media."],
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
@@ -100,17 +109,19 @@ enum MCPTools {
             tool("create_multicam_group", "Create multicam group", "Stores a reviewed multicam group with source offsets and confidence. It leaves the existing timeline untouched so the editor can place and cut the group using the native Editroom interaction.",
                  ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more video asset ids with camera audio from list_media."],
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
-                  "name": str("Optional group name."), "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30).")],
+                  "name": str("Optional group name."), "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30)."),
+                  "accept_low_confidence": ["type": "boolean", "description": "Allow low-confidence or insufficient-audio members after reviewing plan_multicam_sync."]],
                  required: ["asset_ids"]),
             tool("place_multicam_group", "Place multicam group", "Places the reviewed camera members on new video and audio tracks with their analyzed offsets. It keeps the original media linked and leaves the group metadata for later angle switching.",
                  ["group_id": str("A group id returned by create_multicam_group or get_project."),
-                  "start": num("Timeline start in seconds, default 0.")],
+                  "start": num("Timeline start in seconds, default 0."),
+                  "accept_low_confidence": ["type": "boolean", "description": "Allow placement of members that were marked low-confidence or insufficient-audio."]],
                  required: ["group_id"]),
             tool("plan_subtitle_overlay", "Plan subtitle overlay", "Builds deterministic SRT, ASS and a transparent ProRes 4444 overlay manifest from the caption track. It uses the captions already edited in Editroom, does not change the timeline and does not write a render file.",
                  ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Optional captioned clip ids. Leave empty for every captioned clip."],
                   "format": ["type": "string", "enum": ["srt", "ass", "manifest", "all"], "description": "Which deterministic handoff payload to return. Default all."]],
                  readOnly: true),
-            tool("find_person_media", "Find person in media", "Uses on-device Vision face similarity to find the same visible person in other library items. Returns a review report with source times and confidence. It never writes a face database and never changes the timeline.",
+            tool("find_person_media", "Find person in media", "Uses on-device Vision face-crop similarity to find likely appearances of the same visible person in other library items. Returns a review report with source times and confidence. It never writes a face database and never changes the timeline.",
                  ["reference_asset_id": str("The media item containing the person to find."),
                   "reference_time": num("Optional source time in the reference video. Defaults to the middle."),
                   "max_assets": ["type": "integer", "description": "Maximum number of other media items to scan, 1...200 (default 200)."]],
@@ -373,7 +384,8 @@ enum MCPTools {
                  "start": round3(start), "end": round3(end),
                  "matched_start": round3(match.start), "matched_end": round3(match.end),
                  "confidence": round3(match.confidence), "candidate_count": match.candidateCount,
-                 "context": match.context] as [String: Any]
+                 "context": match.context, "feishu_color": match.highlight.color ?? NSNull(),
+                 "feishu_comment": match.highlight.comment ?? NSNull()] as [String: Any]
             }.sorted { ($0["start"] as? NSDecimalNumber)?.doubleValue ?? 0 < ($1["start"] as? NSDecimalNumber)?.doubleValue ?? 0 }
             let status = plan.matches.isEmpty ? "unmatched" : (plan.unmatched.isEmpty ? "matched" : "partial")
             return json(["asset_id": asset.id.uuidString, "name": asset.name, "status": status,
@@ -388,7 +400,8 @@ enum MCPTools {
                 throw MCPToolError("Give the Feishu document text or lark-cli JSON export in document.")
             }
             guard Transcripts.available else { throw MCPToolError("Speech matching needs macOS 26 on this Mac.") }
-            guard let transcript = await Transcripts.shared.ready(asset.url) else {
+            guard let transcriptURL = model.media.soundURL(asset.id),
+                  let transcript = await Transcripts.shared.ready(transcriptURL) else {
                 throw MCPToolError("Couldn't read the word-level transcript for \(asset.name).")
             }
             let highlights = FeishuHighlightParser.parse(document, format: args["format"] as? String)
@@ -396,6 +409,9 @@ enum MCPTools {
             let plan = FeishuHighlightMatcher.match(highlights,
                                                     words: transcript.words.map { FeishuTranscriptWord(start: $0.start, end: $0.end, text: $0.text) })
             guard !plan.matches.isEmpty else { throw MCPToolError("None of the highlights matched the transcript.") }
+            if plan.matches.contains(where: { $0.candidateCount > 1 }), args["accept_ambiguous"] as? Bool != true {
+                throw MCPToolError("Some highlights have multiple transcript candidates. Review plan_highlighted_transcript, then call again with accept_ambiguous=true if those ranges are correct.")
+            }
             let padding = min(2, max(0, double(args["padding"]) ?? 0.15))
             let videoTrack: UUID
             if let track = args["track"] as? String {
@@ -407,9 +423,17 @@ enum MCPTools {
             let audioTrack = p.audioTracks.first(where: { !$0.locked })?.id
             var cursor = p.snapFrame(max(0, double(args["start"]) ?? 0))
             var clips: [Clip] = []
-            for match in plan.matches.sorted(by: { $0.start < $1.start }) {
-                let sourceStart = max(0, match.start - padding)
-                let sourceEnd = min(asset.duration, match.end + padding)
+            var previousSourceEnd = -Double.infinity
+            for match in plan.matches.sorted(by: { $0.highlight.index < $1.highlight.index }) {
+                // Keep document order even when the review padding makes neighbouring highlights touch.
+                // A repeated range still fails instead of silently placing the same source twice.
+                let requestedStart = p.snapFrame(max(0, match.start - padding))
+                let sourceStart = p.snapFrame(max(requestedStart, previousSourceEnd))
+                let sourceEnd = p.snapFrame(min(asset.duration, match.end + padding))
+                guard sourceEnd > sourceStart else {
+                    throw MCPToolError("Highlights overlap or repeat the same source range. Review the plan before applying it.")
+                }
+                previousSourceEnd = sourceEnd
                 let duration = max(1 / p.fps, p.snapFrame(sourceEnd - sourceStart))
                 let linkID = asset.hasAudio ? UUID() : nil
                 var video = Clip(trackID: videoTrack, kind: .video, assetID: asset.id,
@@ -440,12 +464,18 @@ enum MCPTools {
             guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
                 throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
             }
-            let timeoutSeconds = min(10_800, max(30, Int(double(args["timeout_seconds"]) ?? 10_800)))
+            let timeoutSeconds = min(1_800, max(30, Int(double(args["timeout_seconds"]) ?? 600)))
             let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
             do {
                 let transcript = try await client.recognize(publicAudioURL: audioURL,
                                                              format: args["format"] as? String,
                                                              timeout: .seconds(Int64(timeoutSeconds)))
+                if let assetID = (args["asset_id"] as? String).flatMap(UUID.init(uuidString:)),
+                   let localURL = model.media.soundURL(assetID) {
+                    let native = Transcript(words: transcript.words.map { .init(start: $0.start, end: $0.end, text: $0.text) },
+                                             language: transcript.language ?? "zh-CN")
+                    Transcripts.shared.install(native, for: localURL)
+                }
                 return json(["status": "ready", "text": transcript.text,
                              "language": transcript.language ?? NSNull(),
                              "utterances": transcript.utterances.map { utterance in
@@ -462,6 +492,59 @@ enum MCPTools {
                                   "text": word.text, "confidence": word.confidence ?? NSNull(),
                                   "speaker": word.speaker ?? NSNull()] as [String: Any]
                              }, "raw_status": transcript.rawStatus ?? NSNull()])
+            } catch {
+                throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+
+        case "submit_doubao":
+            guard let rawURL = args["audio_url"] as? String,
+                  let audioURL = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  audioURL.scheme?.lowercased() == "https" else {
+                throw MCPToolError("audio_url must be an HTTPS URL that Doubao can fetch.")
+            }
+            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            }
+            do {
+                let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
+                let taskID = try await client.submit(publicAudioURL: audioURL, format: args["format"] as? String)
+                if let assetID = args["asset_id"] as? String, UUID(uuidString: assetID) != nil {
+                    UserDefaults.standard.set(assetID, forKey: "zsir.doubao.task.asset.\(taskID)")
+                }
+                return json(["status": "submitted", "task_id": taskID, "note": "Poll with poll_doubao. The task id is safe to retain in the current Agent session."])
+            } catch {
+                throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+
+        case "poll_doubao":
+            guard let taskID = args["task_id"] as? String, !taskID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw MCPToolError("task_id is required.")
+            }
+            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            }
+            do {
+                let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
+                guard let transcript = try await client.poll(taskID: taskID) else {
+                    return json(["status": "pending", "task_id": taskID])
+                }
+                let storedAssetID = (args["asset_id"] as? String) ?? UserDefaults.standard.string(forKey: "zsir.doubao.task.asset.\(taskID)")
+                if let assetID = storedAssetID.flatMap(UUID.init(uuidString:)),
+                   let localURL = model.media.soundURL(assetID) {
+                    let native = Transcript(words: transcript.words.map { .init(start: $0.start, end: $0.end, text: $0.text) },
+                                             language: transcript.language ?? "zh-CN")
+                    Transcripts.shared.install(native, for: localURL)
+                }
+                UserDefaults.standard.removeObject(forKey: "zsir.doubao.task.asset.\(taskID)")
+                return json(["status": "ready", "task_id": taskID, "text": transcript.text,
+                             "language": transcript.language ?? NSNull(),
+                             "utterances": transcript.utterances.map { utterance in
+                                 ["start": round3(utterance.start), "end": round3(utterance.end), "text": utterance.text,
+                                  "speaker": utterance.speaker ?? NSNull()] as [String: Any]
+                             }, "words": transcript.words.map { word in
+                                 ["start": round3(word.start), "end": round3(word.end), "text": word.text,
+                                  "confidence": word.confidence ?? NSNull(), "speaker": word.speaker ?? NSNull()] as [String: Any]
+                             }])
             } catch {
                 throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
@@ -490,6 +573,9 @@ enum MCPTools {
             let maximumOffset = min(60, max(1, (args["max_offset"] as? Double) ?? 30))
             guard let plan = await MulticamSyncRuntime.fromAssets(reference: reference, others: assets, maximumOffset: maximumOffset) else {
                 throw MCPToolError("Couldn't read audio from the camera files.")
+            }
+            if plan.entries.contains(where: { $0.status != "matched" && $0.status != "reference" }), args["accept_low_confidence"] as? Bool != true {
+                throw MCPToolError("Some camera audio could not be matched reliably. Review plan_multicam_sync, then call again with accept_low_confidence=true only for members you accept.")
             }
             let byID = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0.name) })
             return json(["reference_asset_id": plan.referenceID.uuidString, "resolution_seconds": round3(1 / plan.envelopeRate),
@@ -541,6 +627,9 @@ enum MCPTools {
                 throw MCPToolError("No multicam group with that group_id. Call get_project after create_multicam_group.")
             }
             let start = p.snapFrame(max(0, double(args["start"]) ?? 0))
+            if group.members.contains(where: { $0.status != "matched" && $0.status != "reference" }), args["accept_low_confidence"] as? Bool != true {
+                throw MCPToolError("This group contains low-confidence members. Review it before placing, or pass accept_low_confidence=true.")
+            }
             let minimumOffset = group.members.map(\.offsetMilliseconds).min() ?? 0
             let offsetBase = max(0, -minimumOffset)
             let videoTracks = group.members.map { _ in UUID() }
@@ -549,7 +638,7 @@ enum MCPTools {
                 + audioTracks.map { id in var track = Track(kind: .audio); track.id = id; return track }
             let members = group.members.enumerated().compactMap { index, member -> (Clip, Clip)? in
                 guard let asset = p.asset(member.assetID), asset.kind == .video, asset.hasAudio else { return nil }
-                let clipStart = start + Double(member.offsetMilliseconds + offsetBase) / 1_000
+                let clipStart = p.snapFrame(start + Double(member.offsetMilliseconds + offsetBase) / 1_000)
                 let linkID = UUID()
                 var video = Clip(trackID: videoTracks[index], kind: .video, assetID: member.assetID,
                                  start: clipStart, duration: asset.duration)
@@ -601,6 +690,7 @@ enum MCPTools {
             style.highlightColor = hex(track.style.highlightColor)
             style.outlineColor = hex(track.style.outlineColor)
             style.outline = track.style.outline
+            style.outlineWidth = track.style.outline ? 3 : 0
             style.shadow = track.style.showsShadow
             style.shadowColor = hex(track.style.shadow?.color ?? RGBA.black)
             style.shadowOpacity = track.style.shadow?.opacity ?? 0.6
@@ -643,7 +733,7 @@ enum MCPTools {
             }
             return json(["status": results.isEmpty ? "no_match" : "matched",
                          "reference_asset_id": reference.id.uuidString, "matches": results,
-                         "note": "On-device face similarity is a review aid. Confirm the representative frames before putting a result on the timeline."])
+                         "note": "On-device face-crop similarity is a review aid, not identity verification. Confirm representative frames before putting a result on the timeline."])
 
         case "plan_breath_cuts":
             guard let clipID = (args["clip_id"] as? String).flatMap(UUID.init(uuidString:)), let clip = p.clip(clipID) else {
@@ -653,19 +743,33 @@ enum MCPTools {
                   let transcript = model.media.transcript(assetID), !transcript.isEmpty else {
                 throw MCPToolError("That clip has no cached transcript. Import or transcribe its sound first.")
             }
+            guard !clip.isReversed, clip.ramp == nil, clip.speed > 0 else {
+                return json(["status": "unsupported_mapping", "clip_id": clip.id.uuidString,
+                             "note": "Breath-cut mapping currently needs a forward clip with constant positive speed. Review reversed, frozen or speed-ramped clips manually in the native timeline."])
+            }
             let minimumPause = Int64((min(1.5, max(0.25, double(args["minimum_pause"]) ?? 0.45)) * 1_000).rounded())
             let keep = Int64((min(0.3, max(0.03, double(args["keep"]) ?? 0.1)) * 1_000).rounded())
             let words = transcript.words.map { ZsirSpeechWord(startMilliseconds: Int64(($0.start * 1_000).rounded()),
                                                                endMilliseconds: Int64(($0.end * 1_000).rounded()), text: $0.text) }
+            let sourceStartMilliseconds = Int64((clip.sourceStart * 1_000).rounded())
+            let sourceEndMilliseconds = min(Int64((asset.duration * 1_000).rounded()),
+                                            sourceStartMilliseconds + Int64((clip.duration * clip.speed * 1_000).rounded()))
             let candidates = ZsirBreathCutPlanner.candidates(words: words, durationMilliseconds: Int64((asset.duration * 1_000).rounded()),
                                                              minimumPauseMilliseconds: minimumPause, keepMilliseconds: keep)
+                .compactMap { candidate -> ZsirBreathCut? in
+                    let start = max(candidate.startMilliseconds, sourceStartMilliseconds)
+                    let end = min(candidate.endMilliseconds, sourceEndMilliseconds)
+                    guard end > start else { return nil }
+                    return ZsirBreathCut(startMilliseconds: start, endMilliseconds: end, kind: candidate.kind,
+                                         reason: candidate.reason, confidence: candidate.confidence)
+                }
             let videoClip = clip.kind == .video ? clip : p.clips.first { $0.linkID == clip.linkID && $0.kind == .video }
             let names = Dictionary(uniqueKeysWithValues: p.clips.map { ($0.id, p.name(of: $0)) })
             let suggestions = candidates.map { candidate -> [String: Any] in
                 let sourceStart = Double(candidate.startMilliseconds) / 1_000
                 let sourceEnd = Double(candidate.endMilliseconds) / 1_000
-                let timelineStart = clip.start + (sourceStart - clip.sourceStart) / max(0.001, clip.speed)
-                let timelineEnd = clip.start + (sourceEnd - clip.sourceStart) / max(0.001, clip.speed)
+                let timelineStart = max(clip.start, min(clip.end, clip.start + (sourceStart - clip.sourceStart) / clip.speed))
+                let timelineEnd = max(timelineStart, min(clip.end, clip.start + (sourceEnd - clip.sourceStart) / clip.speed))
                 let alternates = p.clips.filter { other in
                     other.kind == .video && other.id != videoClip?.id && other.start < timelineEnd && other.end > timelineStart
                         && other.assetID != clip.assetID
@@ -685,16 +789,31 @@ enum MCPTools {
             guard let rawProfile = args["profile"] as? String, let profile = ZsirNLEProfile(rawValue: rawProfile) else {
                 throw MCPToolError("profile is final_cut_pro, davinci_resolve or premiere_pro.")
             }
+            let roomURL = model.fileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("unsaved.zsir.room")
+            let sidecar = ZsirProjectAdapter.makeSidecar(from: p, roomURL: roomURL)
+            let sidecarClips = Dictionary(uniqueKeysWithValues: sidecar.timeline.clips.map { ($0.id, $0) })
             let snapshots = p.clips.sorted { $0.id.uuidString < $1.id.uuidString }.map { clip in
                 var flags: [String] = []
                 if clip.isReversed { flags.append("reversed") }
                 if clip.isFreeze { flags.append("freeze") }
                 if clip.ramp != nil { flags.append("speed_ramp") }
+                if abs(clip.speed - 1) > 0.0001 { flags.append("constant_speed") }
                 if clip.linkID != nil { flags.append("linked_clip") }
                 if clip.transitionIn != nil { flags.append("transition_in") }
+                if clip.captioned == true { flags.append("captions") }
+                if clip.isTransformable, let transform = clip.transform, !transform.isIdentity { flags.append("transform") }
+                if clip.grade != nil || clip.mask != nil || clip.greenScreen != nil || clip.blend != nil || clip.eq != nil || clip.voiceIsolation != nil { flags.append("effects") }
+                if let assetID = clip.assetID, let asset = p.asset(assetID), !FileManager.default.fileExists(atPath: asset.path) { flags.append("offline_media") }
+                if let sidecarClip = sidecarClips["clip_\(clip.id.uuidString.lowercased())"], let nativeFlags = sidecarClip.lossFlags {
+                    flags.append(contentsOf: nativeFlags)
+                }
+                flags = Array(Set(flags)).sorted()
                 return ZsirHandoffClipSnapshot(id: clip.id.uuidString,
-                                               startFrame: Int64((clip.start * p.fps).rounded()),
-                                               endFrame: Int64((clip.end * p.fps).rounded()),
+                                               startFrame: sidecarClips["clip_\(clip.id.uuidString.lowercased())"]?.startFrame ?? 0,
+                                               endFrame: {
+                                                   guard let value = sidecarClips["clip_\(clip.id.uuidString.lowercased())"] else { return 0 }
+                                                   return value.startFrame + value.durationFrames
+                                               }(),
                                                lossFlags: flags)
             }
             let projectID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"

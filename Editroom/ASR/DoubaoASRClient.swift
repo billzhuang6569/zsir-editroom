@@ -98,7 +98,7 @@ actor DoubaoASRClient {
         request.httpMethod = "POST"
         let normalizedFormat = (format ?? publicAudioURL.pathExtension).lowercased()
         guard ["raw", "wav", "mp3", "ogg"].contains(normalizedFormat) else {
-            throw DoubaoASRError.requestFailed("豆包录音文件接口只接受 raw、wav、mp3 或 ogg。")
+            throw DoubaoASRError.requestFailed("豆包录音文件接口需要 raw、wav、mp3 或 ogg 音频。请先从视频提取音频，或通过上传桥接返回可访问的音频 URL。")
         }
         var audio: [String: Any] = ["url": publicAudioURL.absoluteString, "format": normalizedFormat]
         if normalizedFormat == "raw" { audio.merge(["codec": "raw", "rate": 16_000, "bits": 16, "channel": 1]) { _, new in new } }
@@ -160,6 +160,13 @@ actor DoubaoASRClient {
         throw DoubaoASRError.timedOut
     }
 
+    /// Polls one task without sleeping. MCP exposes this so a long recording can be handled by
+    /// short-lived calls instead of holding an agent connection open for hours.
+    func poll(taskID: String) async throws -> DoubaoTranscript? {
+        guard !taskID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw DoubaoASRError.invalidTaskID }
+        return try await query(taskID: taskID)
+    }
+
     private func query(taskID: String) async throws -> DoubaoTranscript? {
         var request = URLRequest(url: configuration.queryURL)
         request.httpMethod = "POST"
@@ -172,8 +179,9 @@ actor DoubaoASRClient {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         let status = http.value(forHTTPHeaderField: "X-Api-Status-Code") ?? (object["X-Api-Status-Code"] as? String)
         if status == "20000003" { return DoubaoTranscript(text: "", language: configuration.language, utterances: [], words: [], rawStatus: status) }
-        if status == nil || status == "20000000" || object["result"] != nil { return try DoubaoASRResponseParser.parse(data) }
+        if status == "20000000" || object["result"] != nil { return try DoubaoASRResponseParser.parse(data) }
         if status == "20000001" || status == "20000002" { return nil }
+        if status == nil { return nil }
         throw DoubaoASRError.requestFailed(http.value(forHTTPHeaderField: "X-Api-Message") ?? (object["X-Api-Message"] as? String) ?? "status \(status ?? "unknown")")
     }
 

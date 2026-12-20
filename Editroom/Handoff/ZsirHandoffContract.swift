@@ -47,6 +47,10 @@ enum ZsirHandoffPlanner {
                     severity = .error
                     message = "速度坡度需要目标 NLE 的专用时间映射，交换格式无法保证逐帧一致。"
                     recovery = "先渲染为中间片，或在目标 NLE 重新建立速度坡度。"
+                case "constant_speed":
+                    severity = .warning
+                    message = "变速片段需要目标 NLE 重新解释时间映射。"
+                    recovery = "导入后核对源入点、出点和播放速度。"
                 case "reversed":
                     severity = profile == .finalCutPro ? .warning : .error
                     message = "倒放片段的方向需要目标 NLE 重新解释。"
@@ -59,6 +63,18 @@ enum ZsirHandoffPlanner {
                     severity = .warning
                     message = "转场参数需要目标 NLE 重新映射。"
                     recovery = "导出后检查转场类型、中心点和持续帧数。"
+                case "captions":
+                    severity = .warning
+                    message = "字幕轨需要按目标 NLE 的字幕或透明叠层路径重新建立。"
+                    recovery = "同时交接字幕文件或透明字幕中间片，并在目标 NLE 核对样式。"
+                case "transform", "effects":
+                    severity = .warning
+                    message = "画面变换或效果参数可能无法在交换格式中逐项保留。"
+                    recovery = "查看损失报告，在目标 NLE 复核效果，必要时渲染中间片。"
+                case "offline_media":
+                    severity = .error
+                    message = "源媒体当前离线，不能保证目标 NLE 能重新连接。"
+                    recovery = "先重链接素材，再生成交接包。"
                 case "linked_clip":
                     severity = .info
                     message = "音视频链接将通过目标 NLE 的片段关系恢复。"
@@ -77,8 +93,9 @@ enum ZsirHandoffPlanner {
         }
         let errors = issues.filter { $0.severity == .error }.count
         let warnings = issues.filter { $0.severity == .warning }.count
+        let status = errors > 0 ? "blocked" : warnings > 0 ? "needs_acceptance" : "ready"
         return ZsirHandoffReport(schema: ZsirHandoffReport.schema, profile: profile, projectID: projectID,
-                                 status: errors == 0 ? "ready_with_review" : "blocked",
+                                 status: status,
                                  issues: issues, clipCount: clips.count, errorCount: errors, warningCount: warnings)
     }
 

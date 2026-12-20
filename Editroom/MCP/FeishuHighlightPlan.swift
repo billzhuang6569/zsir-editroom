@@ -13,7 +13,7 @@ enum FeishuHighlightParser {
     /// Parses `==marked text==` and `<mark>marked text</mark>` while keeping unmarked transcript text out.
     static func markdown(_ source: String) -> [FeishuHighlight] {
         let pattern = #"==(.+?)==|<mark(?:\s[^>]*)?>(.+?)</mark>|<span[^>]*background-color[^>]*>(.+?)</span>"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
         let ns = source as NSString
         return regex.matches(in: source, range: NSRange(location: 0, length: ns.length)).compactMap { match in
             for group in 1..<match.numberOfRanges {
@@ -67,15 +67,24 @@ enum FeishuHighlightParser {
         guard let object = value as? [String: Any] else { return }
         if let run = object["text_run"] as? [String: Any], let content = run["content"] as? String {
             let style = run["text_element_style"] as? [String: Any] ?? [:]
-            output.append((content, isHighlighted(style), style["color"] as? String, run["comment"] as? String))
+            let color = (style["background_color"] as? String) ?? (style["backgroundColor"] as? String)
+            let comment = (run["comment_ids"] as? [String])?.joined(separator: ",")
+                ?? (run["comment"] as? String)
+            output.append((content, isHighlighted(style), color, comment))
             return
         }
         if let content = object["content"] as? String {
             output.append((content, isHighlighted(object), object["color"] as? String, object["comment"] as? String))
         }
-        // Feishu keeps document order in arrays. Visit known containers in that order and skip metadata fields.
+        // Feishu keeps document order in arrays. A block separator prevents two adjacent highlighted
+        // paragraphs from becoming one transcript phrase while preserving adjacent runs in one block.
         for key in ["blocks", "children", "elements", "text", "items", "data"] {
-            if let child = object[key] { collect(child, into: &output) }
+            if key == "blocks", let blocks = object[key] as? [Any] {
+                for (index, block) in blocks.enumerated() {
+                    if index > 0 { output.append(("\n", false, nil, nil)) }
+                    collect(block, into: &output)
+                }
+            } else if let child = object[key] { collect(child, into: &output) }
         }
     }
 
