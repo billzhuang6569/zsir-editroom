@@ -512,7 +512,7 @@ enum MCPTools {
             style.highlight = track.style.highlight
             let sidecarID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
             let manifest = ZsirSubtitleOverlayManifest(projectID: sidecarID, width: p.width, height: p.height,
-                                                       frameRate: ZsirFrameRate.from(p.fps), style: style, cues: cues)
+                                                       frameRate: ZsirSubtitleFrameRate.from(p.fps), style: style, cues: cues)
             var result: [String: Any] = ["status": "planned", "cue_count": cues.count,
                                          "codec": manifest.codec, "pixel_format": manifest.pixelFormat,
                                          "transparent": manifest.transparent, "audio": manifest.audio]

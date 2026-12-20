@@ -12,7 +12,7 @@ private struct SubtitleExportSelfTest {
             ZsirSubtitleCue(id: "a", startMilliseconds: 0, endMilliseconds: 1_200, text: "第一句")
         ]
         let manifest = ZsirSubtitleOverlayManifest(projectID: "project-1", width: 1920, height: 1080,
-                                                   frameRate: ZsirFrameRate.from(23.976), style: ZsirSubtitleStyle(), cues: cues)
+                                                   frameRate: ZsirSubtitleFrameRate.from(23.976), style: ZsirSubtitleStyle(), cues: cues)
         let srt = ZsirSubtitleExport.srt(cues)
         check(srt.contains("00:00:00,000 --> 00:00:01,200"), "SRT millisecond timestamp")
         check(srt.range(of: "第一句")!.lowerBound < srt.range(of: "第二句")!.lowerBound, "SRT deterministic order")

@@ -32,7 +32,7 @@ struct ZsirSubtitleStyle: Codable, Equatable, Hashable {
     var highlight = true
 }
 
-struct ZsirFrameRate: Codable, Equatable, Hashable {
+struct ZsirSubtitleFrameRate: Codable, Equatable, Hashable {
     let numerator: Int
     let denominator: Int
 
@@ -42,16 +42,16 @@ struct ZsirFrameRate: Codable, Equatable, Hashable {
         self.denominator = denominator
     }
 
-    static func from(_ value: Double) -> ZsirFrameRate {
+    static func from(_ value: Double) -> ZsirSubtitleFrameRate {
         let known: [(Double, Int, Int)] = [
             (23.976, 24_000, 1_001), (29.97, 30_000, 1_001), (47.952, 48_000, 1_001),
             (59.94, 60_000, 1_001), (119.88, 120_000, 1_001)
         ]
         if let match = known.first(where: { abs($0.0 - value) < 0.0005 }) {
-            return ZsirFrameRate(numerator: match.1, denominator: match.2)
+            return ZsirSubtitleFrameRate(numerator: match.1, denominator: match.2)
         }
         let rounded = max(1, Int(value.rounded()))
-        return ZsirFrameRate(numerator: rounded)
+        return ZsirSubtitleFrameRate(numerator: rounded)
     }
 }
 
@@ -64,7 +64,7 @@ struct ZsirSubtitleOverlayManifest: Codable, Equatable {
     let projectID: String
     let width: Int
     let height: Int
-    let frameRate: ZsirFrameRate
+    let frameRate: ZsirSubtitleFrameRate
     let codec: String
     let pixelFormat: String
     let transparent: Bool
@@ -72,7 +72,7 @@ struct ZsirSubtitleOverlayManifest: Codable, Equatable {
     let style: ZsirSubtitleStyle
     let cues: [ZsirSubtitleCue]
 
-    init(projectID: String, width: Int, height: Int, frameRate: ZsirFrameRate,
+    init(projectID: String, width: Int, height: Int, frameRate: ZsirSubtitleFrameRate,
          style: ZsirSubtitleStyle, cues: [ZsirSubtitleCue]) {
         self.schema = Self.schema
         self.projectID = projectID
