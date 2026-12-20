@@ -19,6 +19,8 @@ struct ZsirSubtitleCue: Codable, Equatable, Hashable {
 struct ZsirSubtitleStyle: Codable, Equatable, Hashable {
     var fontFamily = "system"
     var fontSize = 64
+    var bold = true
+    var tracking = 0.0
     var textColor = "#FFFFFF"
     var highlightColor = "#FFD633"
     var outlineColor = "#000000"
@@ -27,9 +29,12 @@ struct ZsirSubtitleStyle: Codable, Equatable, Hashable {
     var shadowColor = "#000000"
     var shadowOpacity = 0.6
     var alignment = "center"
+    var positionX = 0.5
     var positionY = 0.78
     var reveal = false
     var highlight = true
+    var shadowBlur = 14.0
+    var shadowDistance = 5.0
 }
 
 struct ZsirSubtitleFrameRate: Codable, Equatable, Hashable {
@@ -104,14 +109,17 @@ enum ZsirSubtitleExport {
         let border = style.outline ? 3 : 0
         let alignment = style.alignment == "left" ? 7 : style.alignment == "right" ? 9 : 8
         let marginY = max(1, Int((Double(manifest.height) * (1 - style.positionY)).rounded()))
+        let font = style.fontFamily == "system" ? "Helvetica Neue" : style.fontFamily
+        let bold = style.bold ? -1 : 0
+        let tracking = String(format: "%.2f", style.tracking)
         let header = [
             "[Script Info]", "ScriptType: v4.00+", "PlayResX: \(manifest.width)", "PlayResY: \(manifest.height)", "WrapStyle: 2", "",
             "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            "Style: Default,\(style.fontFamily),\(style.fontSize),\(primary),\(assColor(style.highlightColor)),\(outline),&H99000000&,\(style.fontFamily == "system" ? -1 : 0),0,0,0,100,100,0,0,1,\(border),\(shadow),\(alignment),40,40,\(marginY),1", "",
+            "Style: Default,\(font),\(style.fontSize),\(primary),\(assColor(style.highlightColor)),\(outline),&H99000000&,\(bold),0,0,0,100,100,\(tracking),0,1,\(border),\(shadow),\(alignment),40,40,\(marginY),1", "",
             "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         ]
         let events = manifest.cues.map { cue in
-            "Dialogue: 0,\(assTime(cue.startMilliseconds)),\(assTime(cue.endMilliseconds)),Default,,0,0,0,,\(cue.text.replacingOccurrences(of: "\n", with: "\\N"))"
+                "Dialogue: 0,\(assTime(cue.startMilliseconds)),\(assTime(cue.endMilliseconds)),Default,,0,0,0,,\(assText(cue.text))"
         }
         return (header + events).joined(separator: "\n") + "\n"
     }
@@ -145,5 +153,12 @@ enum ZsirSubtitleExport {
         guard raw.count == 6, let rgb = UInt32(raw, radix: 16) else { return "&H00FFFFFF" }
         let r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF
         return String(format: "&H00%02X%02X%02X", b, g, r)
+    }
+
+    private static func assText(_ value: String) -> String {
+        value.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "{", with: "\\{" )
+            .replacingOccurrences(of: "}", with: "\\}")
+            .replacingOccurrences(of: "\n", with: "\\N")
     }
 }

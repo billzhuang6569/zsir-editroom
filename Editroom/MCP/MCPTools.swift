@@ -499,6 +499,8 @@ enum MCPTools {
             var style = ZsirSubtitleStyle()
             style.fontFamily = track.style.fontName ?? "system"
             style.fontSize = Int(track.style.size.rounded())
+            style.bold = track.style.isBold
+            style.tracking = track.style.tracking ?? 0
             style.textColor = hex(track.style.textColor)
             style.highlightColor = hex(track.style.highlightColor)
             style.outlineColor = hex(track.style.outlineColor)
@@ -507,9 +509,12 @@ enum MCPTools {
             style.shadowColor = hex(track.style.shadow?.color ?? RGBA.black)
             style.shadowOpacity = track.style.shadow?.opacity ?? 0.6
             style.alignment = track.style.alignment.rawValue
+            style.positionX = track.style.across
             style.positionY = track.style.y
             style.reveal = track.style.reveals
             style.highlight = track.style.highlight
+            style.shadowBlur = track.style.shadow?.blur ?? 14
+            style.shadowDistance = track.style.shadow?.distance ?? 5
             let sidecarID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
             let manifest = ZsirSubtitleOverlayManifest(projectID: sidecarID, width: p.width, height: p.height,
                                                        frameRate: ZsirSubtitleFrameRate.from(p.fps), style: style, cues: cues)
