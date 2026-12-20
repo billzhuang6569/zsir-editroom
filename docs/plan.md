@@ -73,8 +73,9 @@
 ## P4 三家 NLE 交接
 
 - [x] 建立统一 profile 和确定性损失报告合同，增加只读 `plan_handoff` 预检入口
+- [x] 增加 `export_handoff`，生成 FCPXML、基础 OTIO 和 FCP7 XML 文件
 - FCPXML、OTIO、FCP7 XML 导入
-- 规范化时间线到三种 profile 的导出
+- 规范化时间线到三种 profile 的完整导出和实机回读
 - 稳定 ID、素材指纹、剪辑表、参考预览和损失报告
 - 零帧偏差读回和不支持能力阻断
 - FCP、Resolve、Premiere 实机导入检查单

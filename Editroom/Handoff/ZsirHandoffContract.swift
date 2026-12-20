@@ -67,6 +67,10 @@ enum ZsirHandoffPlanner {
                     severity = .warning
                     message = "字幕轨需要按目标 NLE 的字幕或透明叠层路径重新建立。"
                     recovery = "同时交接字幕文件或透明字幕中间片，并在目标 NLE 核对样式。"
+                case "title":
+                    severity = .warning
+                    message = "原生标题样式需要目标 NLE 重新建立。"
+                    recovery = "交接标题文字和样式参数，或先渲染为带 alpha 的中间片。"
                 case "transform", "effects":
                     severity = .warning
                     message = "画面变换或效果参数可能无法在交换格式中逐项保留。"

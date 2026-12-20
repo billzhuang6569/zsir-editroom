@@ -134,6 +134,10 @@ enum MCPTools {
             tool("plan_handoff", "Plan NLE handoff", "Preflights the current timeline for Final Cut Pro, DaVinci Resolve or Premiere Pro and returns a deterministic loss report. It blocks only in the report and never writes an exchange file.",
                  ["profile": ["type": "string", "enum": ZsirNLEProfile.allCases.map(\.rawValue), "description": "final_cut_pro, davinci_resolve or premiere_pro."]],
                  required: ["profile"], readOnly: true),
+            tool("export_handoff", "Export NLE handoff", "Writes one deterministic exchange file after the current timeline has been reviewed. It never overwrites an existing file. Run plan_handoff first and resolve blocked losses before exporting.",
+                 ["profile": ["type": "string", "enum": ZsirNLEProfile.allCases.map(\.rawValue), "description": "final_cut_pro, davinci_resolve or premiere_pro."],
+                  "path": str("Absolute destination path. If no extension is provided, .fcpxml, .otio or .xml is added."),
+                  "title": str("Optional sequence title, default project title.")], required: ["profile", "path"]),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
                  required: ["asset_id", "notes"]),
@@ -801,6 +805,7 @@ enum MCPTools {
                 if clip.linkID != nil { flags.append("linked_clip") }
                 if clip.transitionIn != nil { flags.append("transition_in") }
                 if clip.captioned == true { flags.append("captions") }
+                if clip.kind == .text { flags.append("title") }
                 if clip.isTransformable, let transform = clip.transform, !transform.isIdentity { flags.append("transform") }
                 if clip.grade != nil || clip.mask != nil || clip.greenScreen != nil || clip.blend != nil || clip.eq != nil || clip.voiceIsolation != nil { flags.append("effects") }
                 if let assetID = clip.assetID, let asset = p.asset(assetID), !FileManager.default.fileExists(atPath: asset.path) { flags.append("offline_media") }
@@ -824,6 +829,31 @@ enum MCPTools {
                 throw MCPToolError("Couldn't serialize the handoff report.")
             }
             return json(object)
+
+        case "export_handoff":
+            try notInMagic()
+            guard let rawProfile = args["profile"] as? String, let profile = ZsirNLEProfile(rawValue: rawProfile) else {
+                throw MCPToolError("profile is final_cut_pro, davinci_resolve or premiere_pro.")
+            }
+            guard let rawPath = args["path"] as? String, !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw MCPToolError("Give an absolute destination path.")
+            }
+            var url = URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath)
+            guard url.path.hasPrefix("/") else { throw MCPToolError("path must be absolute.") }
+            if url.pathExtension.isEmpty {
+                url.appendPathExtension(profile == .finalCutPro ? "fcpxml" : profile == .davinciResolve ? "otio" : "xml")
+            }
+            let parent = url.deletingLastPathComponent()
+            guard FileManager.default.fileExists(atPath: parent.path) else { throw MCPToolError("The destination folder does not exist.") }
+            let projectID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
+            let title = (args["title"] as? String) ?? model.title
+            do {
+                try ZsirNLEExporters.write(project: p, title: title, profile: profile, to: url, projectID: projectID)
+            } catch {
+                throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+            return json(["status": "written", "profile": profile.rawValue, "path": url.path,
+                         "note": "Run plan_handoff and verify the import in the target NLE. Unsupported effects remain in the loss report."])
 
         case "note_media":
             let asset = try assetArg(args, p)

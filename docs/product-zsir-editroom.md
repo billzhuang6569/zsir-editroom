@@ -303,7 +303,7 @@ Agent 通过 MCP 和本机 Skill 调用应用。UI、MCP 和 CLI 若继续保留
 - 所有批准、拒绝和人工改动进入修订历史
 - 交接前显示未回答决定、素材离线、字幕未校对和损失风险
 
-当前实现增加只读 `plan_handoff`。它把项目片段的稳定 ID、帧范围和 sidecar 损失标记映射到三种 NLE profile，返回 `ready_with_review` 或 `blocked` 以及逐片段恢复建议。真正的 OTIO、FCP7 XML 导入导出和实机读回仍需要在这份合同上继续实现，报告不会把预检结果伪装成已经完成的交换。
+当前实现增加只读 `plan_handoff` 和写文件的 `export_handoff`。FCPXML 复用 Editroom 原生导出器，Resolve 生成基础 OTIO，Premiere 生成基础 FCP7 XML，文件带稳定 zsir 标识并拒绝覆盖已有文件。预检状态为 `ready`、`needs_acceptance` 或 `blocked`。三种格式的完整属性映射、导入解析和实机读回仍需继续验收，报告不会把基础文件生成伪装成无损交换。
 
 ### 6.8 跨 NLE 交接中心
 
