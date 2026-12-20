@@ -87,7 +87,7 @@ enum MCPTools {
                   "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30).")],
                  required: ["asset_ids"], readOnly: true),
             tool("create_multicam_group", "Create multicam group", "Stores a reviewed multicam group with source offsets and confidence. It leaves the existing timeline untouched so the editor can place and cut the group using the native Editroom interaction.",
-                 ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more video or audio asset ids from list_media."],
+                 ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more video asset ids with camera audio from list_media."],
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
                   "name": str("Optional group name."), "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30).")],
                  required: ["asset_ids"]),
