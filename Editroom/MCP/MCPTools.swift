@@ -97,6 +97,9 @@ enum MCPTools {
                   "minimum_pause": num("Minimum pause in seconds, 0.25...1.5 (default 0.45)."),
                   "keep": num("Natural milliseconds kept at both ends of a pause, 0.03...0.3 seconds (default 0.1).")],
                  required: ["clip_id"], readOnly: true),
+            tool("plan_handoff", "Plan NLE handoff", "Preflights the current timeline for Final Cut Pro, DaVinci Resolve or Premiere Pro and returns a deterministic loss report. It blocks only in the report and never writes an exchange file.",
+                 ["profile": ["type": "string", "enum": ZsirNLEProfile.allCases.map(\.rawValue), "description": "final_cut_pro, davinci_resolve or premiere_pro."]],
+                 required: ["profile"], readOnly: true),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
                  required: ["asset_id", "notes"]),
@@ -489,6 +492,31 @@ enum MCPTools {
             return json(["status": "planned", "clip_id": clip.id.uuidString, "asset_id": asset.id.uuidString,
                          "candidates": suggestions,
                          "note": "These are reviewable suggestions. Keep a natural tail and head around each breath. Use an angle candidate when available, then approve each remove_range or trim before changing the timeline."])
+
+        case "plan_handoff":
+            guard let rawProfile = args["profile"] as? String, let profile = ZsirNLEProfile(rawValue: rawProfile) else {
+                throw MCPToolError("profile is final_cut_pro, davinci_resolve or premiere_pro.")
+            }
+            let snapshots = p.clips.sorted { $0.id.uuidString < $1.id.uuidString }.map { clip in
+                var flags: [String] = []
+                if clip.isReversed { flags.append("reversed") }
+                if clip.isFreeze { flags.append("freeze") }
+                if clip.ramp != nil { flags.append("speed_ramp") }
+                if clip.linkID != nil { flags.append("linked_clip") }
+                if clip.transitionIn != nil { flags.append("transition_in") }
+                return ZsirHandoffClipSnapshot(id: clip.id.uuidString,
+                                               startFrame: Int64((clip.start * p.fps).rounded()),
+                                               endFrame: Int64((clip.end * p.fps).rounded()),
+                                               lossFlags: flags)
+            }
+            let projectID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
+            let report = ZsirHandoffPlanner.report(projectID: projectID, profile: profile, clips: snapshots)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            guard let data = try? encoder.encode(report), let object = try? JSONSerialization.jsonObject(with: data) else {
+                throw MCPToolError("Couldn't serialize the handoff report.")
+            }
+            return json(object)
 
         case "note_media":
             let asset = try assetArg(args, p)
