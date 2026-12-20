@@ -19,6 +19,9 @@ enum MCPTools {
     look_at_media shows you a clip or photo, get_media_frames returns exact source frames, and get_frame shows you the cut; search_media finds shots by what they \
     show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
     back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
+    plan_highlighted_transcript maps highlighted Feishu text to source ranges, plan_multicam_sync explains camera offsets, find_person_media reports similar faces, \
+    plan_breath_cuts suggests natural pause and filler-word cuts, plan_subtitle_overlay prepares SRT/ASS/transparent-overlay handoff data, and plan_handoff preflights \
+    FCP, Resolve or Premiere exchange before any export. These planning tools never change the timeline. \
     auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
     loudness target).
     """

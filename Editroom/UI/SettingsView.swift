@@ -673,6 +673,7 @@ private struct MagicSettings: View {
                 }
 
                 ZsirBridgeSection(server: server)
+                ZsirDoubaoSection()
             }
           }
           .padding(.horizontal, 24)
@@ -749,6 +750,56 @@ private struct ZsirBridgeSection: View {
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
         }
+    }
+}
+
+/// Stores the optional cloud speech key in macOS Keychain. The key is never shown again after saving.
+private struct ZsirDoubaoSection: View {
+    @State private var key = ""
+    @State private var configured = false
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "Doubao speech")
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    SecureField(configured ? "Enter a new API key to replace it" : "Paste API key", text: $key)
+                        .textFieldStyle(.roundedBorder)
+                    Button(configured ? "Replace" : "Save") { save() }
+                        .controlSize(.small)
+                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if configured {
+                        Button("Remove") { remove() }.controlSize(.small)
+                    }
+                }
+                Text(configured ? "API key stored in this Mac's Keychain. It is used only for speech recognition." : "Optional. The key is stored in Keychain and never saved in a project or sent to an Agent.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textDim)
+                if let message { Text(message).font(.system(size: 11.5)).foregroundStyle(Theme.textFaint) }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
+        }
+        .onAppear { configured = DoubaoAPIKeyStore.read()?.isEmpty == false }
+    }
+
+    private func save() {
+        do {
+            try DoubaoAPIKeyStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
+            key = ""
+            configured = true
+            message = "Saved securely."
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func remove() {
+        DoubaoAPIKeyStore.remove()
+        key = ""
+        configured = false
+        message = "Removed from Keychain."
     }
 }
 

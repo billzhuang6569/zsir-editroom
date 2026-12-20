@@ -14,6 +14,9 @@ private struct DoubaoASRSelfTest {
         check(transcript.utterances.count == 1 && transcript.words.count == 3, "utterances and words")
         check(transcript.words[0].start == 0.12 && transcript.words[0].end == 0.3, "milliseconds to seconds")
         check(transcript.words[0].speaker == "spk_1", "speaker additions")
+        let objectPayload = #"{"result":{"text":"对象结果","words":[{"text":"对象","start_time":0,"end_time":250},{"text":"结果","start_time":250,"end_time":500},{"text":"丢弃","end_time":700}]},"language":"zh-CN"}"#
+        let objectTranscript = try DoubaoASRResponseParser.parse(Data(objectPayload.utf8))
+        check(objectTranscript.text == "对象结果" && objectTranscript.words.count == 2, "object result and missing time handling")
         print("DOUBAO ASR SELFTEST PASSED")
     }
 }

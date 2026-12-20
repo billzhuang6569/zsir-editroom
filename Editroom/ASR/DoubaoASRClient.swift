@@ -20,6 +20,7 @@ enum DoubaoASRError: LocalizedError {
     case timedOut
     case invalidTaskID
     case keychainFailure
+    case uploadFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -29,8 +30,15 @@ enum DoubaoASRError: LocalizedError {
         case .timedOut: return "豆包语音识别等待超时。"
         case .invalidTaskID: return "豆包语音没有返回任务 ID。"
         case .keychainFailure: return "无法安全保存豆包语音 API Key。"
+        case .uploadFailed(let message): return "本地音频上传失败：(message)"
         }
     }
+}
+
+/// A host-provided uploader. It may use a short-lived signed URL or a user's own object storage,
+/// but it must return an HTTPS URL that the recording-file API can fetch. The API key never goes to it.
+protocol DoubaoASRAudioUploadBridge {
+    func upload(localFile: URL) async throws -> URL
 }
 
 /// Keychain-backed storage. API keys never enter project files, logs or MCP responses.
@@ -113,8 +121,36 @@ actor DoubaoASRClient {
         return requestID
     }
 
+    func submit(localAudioURL: URL, via bridge: DoubaoASRAudioUploadBridge, format: String? = nil) async throws -> String {
+        guard localAudioURL.isFileURL, FileManager.default.fileExists(atPath: localAudioURL.path) else {
+            throw DoubaoASRError.uploadFailed("找不到本地音频文件。")
+        }
+        let publicURL: URL
+        do {
+            publicURL = try await bridge.upload(localFile: localAudioURL)
+        } catch {
+            throw DoubaoASRError.uploadFailed(error.localizedDescription)
+        }
+        guard publicURL.scheme?.lowercased() == "https" else {
+            throw DoubaoASRError.uploadFailed("上传桥接必须返回 HTTPS URL。")
+        }
+        return try await submit(publicAudioURL: publicURL, format: format)
+    }
+
     func recognize(publicAudioURL: URL, format: String? = nil, pollEvery: Duration = .seconds(2), timeout: Duration = .seconds(10_800)) async throws -> DoubaoTranscript {
         let taskID = try await submit(publicAudioURL: publicAudioURL, format: format)
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while clock.now < deadline {
+            if let result = try await query(taskID: taskID) { return result }
+            try await clock.sleep(for: pollEvery)
+        }
+        throw DoubaoASRError.timedOut
+    }
+
+    func recognize(localAudioURL: URL, via bridge: DoubaoASRAudioUploadBridge, format: String? = nil,
+                   pollEvery: Duration = .seconds(2), timeout: Duration = .seconds(10_800)) async throws -> DoubaoTranscript {
+        let taskID = try await submit(localAudioURL: localAudioURL, via: bridge, format: format)
         let clock = ContinuousClock()
         let deadline = clock.now + timeout
         while clock.now < deadline {
