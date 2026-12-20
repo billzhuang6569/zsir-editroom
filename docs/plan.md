@@ -39,6 +39,7 @@
 - [x] 增加只读 `get_media_frames`，支持均匀采样和指定源时间，最多 12 帧
 - [x] 增加只读 `plan_highlighted_transcript`，匹配飞书高亮稿和词级转写并返回可审时间范围
 - [x] 增加只读 `plan_multicam_sync`，基于源音频相关性返回机位偏移和置信度
+- [x] 增加 `create_multicam_group` 和 `place_multicam_group`，保存对位结果并把机位放到独立链接轨道
 - 读取飞书文档正文、高亮、批注和段落层级
 - 将飞书高亮文本与词级 token 对齐，生成可审的粗剪计划
 - [x] 增加只读 `find_person_media`，用本机 Vision 人脸特征相似度返回跨素材报告

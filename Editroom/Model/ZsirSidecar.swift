@@ -17,20 +17,22 @@ struct ZsirSidecar: Codable, Equatable {
     var media: [ZsirMedia]
     var revisions: [ZsirRevision]
     var handoffs: [ZsirHandoff]
+    var multicamGroups: [ZsirMulticamGroup]?
 
     private enum CodingKeys: String, CodingKey {
         case schema, schemaVersion = "schema_version", projectID = "project_id", roomFile = "room_file"
-        case timeline, media, revisions, handoffs
+        case timeline, media, revisions, handoffs, multicamGroups = "multicam_groups"
     }
 
     init(projectID: String, roomFile: String, timeline: ZsirTimeline,
-         media: [ZsirMedia] = [], revisions: [ZsirRevision] = [], handoffs: [ZsirHandoff] = []) {
+         media: [ZsirMedia] = [], revisions: [ZsirRevision] = [], handoffs: [ZsirHandoff] = [], multicamGroups: [ZsirMulticamGroup]? = nil) {
         self.projectID = projectID
         self.roomFile = roomFile
         self.timeline = timeline
         self.media = media
         self.revisions = revisions
         self.handoffs = handoffs
+        self.multicamGroups = multicamGroups
     }
 }
 
@@ -158,6 +160,28 @@ struct ZsirHandoff: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, target, revisionID = "revision_id", status
+    }
+}
+
+struct ZsirMulticamGroup: Codable, Equatable {
+    struct Member: Codable, Equatable {
+        var assetID: String
+        var offsetMilliseconds: Int64
+        var confidence: Double
+        var status: String
+
+        private enum CodingKeys: String, CodingKey {
+            case assetID = "asset_id", offsetMilliseconds = "offset_ms", confidence, status
+        }
+    }
+
+    var id: String
+    var name: String
+    var referenceAssetID: String
+    var members: [Member]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, referenceAssetID = "reference_asset_id", members
     }
 }
 

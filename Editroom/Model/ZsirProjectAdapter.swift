@@ -42,8 +42,18 @@ enum ZsirProjectAdapter {
         }
         let timeline = ZsirTimeline(id: timelineID, width: project.width, height: project.height,
                                     frameRate: frameRate, tracks: allTracks, clips: clips)
+        let multicamGroups = project.multicamGroups?.map { group in
+            ZsirMulticamGroup(id: prefixed("mc", group.id), name: group.name,
+                              referenceAssetID: prefixed("med", group.referenceAssetID),
+                              members: group.members.map { member in
+                                  ZsirMulticamGroup.Member(assetID: prefixed("med", member.assetID),
+                                                           offsetMilliseconds: member.offsetMilliseconds,
+                                                           confidence: member.confidence, status: member.status)
+                              })
+        }
         return ZsirSidecar(projectID: projectID, roomFile: roomFile, timeline: timeline,
-                           media: media, revisions: existing?.revisions ?? [], handoffs: existing?.handoffs ?? [])
+                           media: media, revisions: existing?.revisions ?? [], handoffs: existing?.handoffs ?? [],
+                           multicamGroups: multicamGroups)
     }
 
     private static func prefixed(_ prefix: String, _ id: UUID) -> String { "\(prefix)_\(id.uuidString.lowercased())" }

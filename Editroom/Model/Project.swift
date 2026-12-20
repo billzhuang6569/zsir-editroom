@@ -637,6 +637,8 @@ struct Project: Codable, Equatable {
     /// Files (or whole folders) in those folders taken out of the project, so they don't come back when
     /// the folder is next looked at.
     var hiddenMedia: [String]?
+    /// Reviewed camera groups created by the zsir multicam planner.
+    var multicamGroups: [MulticamGroup]?
 }
 
 struct Marker: Codable, Hashable, Identifiable {
@@ -658,6 +660,22 @@ struct Marker: Codable, Hashable, Identifiable {
     var time: Double
     var name: String
     var tint: Tint = .yellow
+}
+
+/// A reviewed camera group. Offsets are source milliseconds relative to the reference camera.
+/// The native timeline stays unchanged until a user chooses to place the group.
+struct MulticamGroup: Codable, Hashable, Identifiable {
+    struct Member: Codable, Hashable {
+        var assetID: UUID
+        var offsetMilliseconds: Int64
+        var confidence: Double
+        var status: String
+    }
+
+    var id = UUID()
+    var name: String
+    var referenceAssetID: UUID
+    var members: [Member]
 }
 
 extension Project {

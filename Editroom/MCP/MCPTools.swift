@@ -86,6 +86,15 @@ enum MCPTools {
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
                   "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30).")],
                  required: ["asset_ids"], readOnly: true),
+            tool("create_multicam_group", "Create multicam group", "Stores a reviewed multicam group with source offsets and confidence. It leaves the existing timeline untouched so the editor can place and cut the group using the native Editroom interaction.",
+                 ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more video or audio asset ids from list_media."],
+                  "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
+                  "name": str("Optional group name."), "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30).")],
+                 required: ["asset_ids"]),
+            tool("place_multicam_group", "Place multicam group", "Places the reviewed camera members on new video and audio tracks with their analyzed offsets. It keeps the original media linked and leaves the group metadata for later angle switching.",
+                 ["group_id": str("A group id returned by create_multicam_group or get_project."),
+                  "start": num("Timeline start in seconds, default 0.")],
+                 required: ["group_id"]),
             tool("plan_subtitle_overlay", "Plan subtitle overlay", "Builds deterministic SRT, ASS and a transparent ProRes 4444 overlay manifest from the caption track. It uses the captions already edited in Editroom, does not change the timeline and does not write a render file.",
                  ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Optional captioned clip ids. Leave empty for every captioned clip."],
                   "format": ["type": "string", "enum": ["srt", "ass", "manifest", "all"], "description": "Which deterministic handoff payload to return. Default all."]],
@@ -392,6 +401,81 @@ enum MCPTools {
                                                          "offset_seconds": round3($0.offsetSeconds), "score": round3($0.score),
                                                          "status": $0.status] as [String: Any] },
                          "note": "reference_time = asset_time + offset_seconds. Negative offsets mean a camera began earlier. Review low-confidence entries before creating a multicam group, then shift the whole group so its earliest start is zero."])
+
+        case "create_multicam_group":
+            let rawIDs = args["asset_ids"] as? [String] ?? []
+            let ids = rawIDs.compactMap(UUID.init(uuidString:))
+            guard ids.count >= 2, ids.count == rawIDs.count, Set(ids).count == ids.count else {
+                throw MCPToolError("asset_ids must contain at least two distinct ids from list_media.")
+            }
+            let assetsByID = Dictionary(uniqueKeysWithValues: p.assets.map { ($0.id, $0) })
+            let assets = ids.compactMap { assetsByID[$0] }
+            guard assets.count == ids.count, assets.allSatisfy({ $0.kind == .video && $0.hasAudio }) else {
+                throw MCPToolError("Every multicam member must be a video asset with audio.")
+            }
+            let referenceID = (args["reference_asset_id"] as? String).flatMap(UUID.init(uuidString:)) ?? ids[0]
+            guard ids.contains(referenceID), let reference = assets.first(where: { $0.id == referenceID }) else {
+                throw MCPToolError("reference_asset_id must be one of asset_ids.")
+            }
+            let maximumOffset = min(60, max(1, double(args["max_offset"]) ?? 30))
+            guard let plan = await MulticamSyncRuntime.fromAssets(reference: reference, others: assets, maximumOffset: maximumOffset) else {
+                throw MCPToolError("Couldn't read audio from the camera files.")
+            }
+            let providedName = (args["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let groupName = providedName.flatMap { $0.isEmpty ? nil : $0 } ?? "Multicam \((p.multicamGroups?.count ?? 0) + 1)"
+            let group = MulticamGroup(id: UUID(), name: groupName,
+                                     referenceAssetID: plan.referenceID,
+                                     members: plan.entries.map { .init(assetID: $0.assetID,
+                                                                        offsetMilliseconds: Int64(($0.offsetSeconds * 1_000).rounded()),
+                                                                        confidence: $0.score, status: $0.status) })
+            try await perform([.change(nil, "Create multicam group") { project in
+                project.multicamGroups = (project.multicamGroups ?? []) + [group]
+            }], model, who, draft)
+            return json(["status": "created", "group_id": group.id.uuidString, "name": group.name,
+                         "reference_asset_id": group.referenceAssetID.uuidString,
+                         "members": group.members.map { ["asset_id": $0.assetID.uuidString,
+                                                            "offset_ms": $0.offsetMilliseconds,
+                                                            "confidence": round3($0.confidence), "status": $0.status] as [String: Any] },
+                         "note": "The group metadata is saved and the existing timeline is untouched. Place the camera files or use the native multicam UI after reviewing low-confidence members."])
+
+        case "place_multicam_group":
+            guard let groupString = args["group_id"] as? String,
+                  let groupID = UUID(uuidString: groupString),
+                  let group = p.multicamGroups?.first(where: { $0.id == groupID }) else {
+                throw MCPToolError("No multicam group with that group_id. Call get_project after create_multicam_group.")
+            }
+            let start = p.snapFrame(max(0, double(args["start"]) ?? 0))
+            let minimumOffset = group.members.map(\.offsetMilliseconds).min() ?? 0
+            let offsetBase = max(0, -minimumOffset)
+            let videoTracks = group.members.map { _ in UUID() }
+            let audioTracks = group.members.map { _ in UUID() }
+            var newTracks: [Track] = videoTracks.map { id in var track = Track(kind: .video); track.id = id; return track }
+                + audioTracks.map { id in var track = Track(kind: .audio); track.id = id; return track }
+            let members = group.members.enumerated().compactMap { index, member -> (Clip, Clip)? in
+                guard let asset = p.asset(member.assetID), asset.kind == .video, asset.hasAudio else { return nil }
+                let clipStart = start + Double(member.offsetMilliseconds + offsetBase) / 1_000
+                let linkID = UUID()
+                var video = Clip(trackID: videoTracks[index], kind: .video, assetID: member.assetID,
+                                 start: clipStart, duration: asset.duration)
+                video.linkID = linkID
+                var audio = Clip(trackID: audioTracks[index], kind: .audio, assetID: member.assetID,
+                                 start: clipStart, duration: asset.duration)
+                audio.linkID = linkID
+                return (video, audio)
+            }
+            guard members.count == group.members.count else { throw MCPToolError("One or more group members are offline or no longer video with audio.") }
+            let clips = members.flatMap { [$0.0, $0.1] }
+            try await perform([
+                .change(nil, "Add multicam tracks") { project in
+                    project.videoTracks.append(contentsOf: newTracks.filter { $0.kind == .video })
+                    project.audioTracks.append(contentsOf: newTracks.filter { $0.kind == .audio })
+                },
+                .place(clips, asset: nil)
+            ], model, who, draft)
+            return json(["status": "placed", "group_id": group.id.uuidString, "start": round3(start),
+                         "clip_ids": clips.map(\.id.uuidString), "video_tracks": videoTracks.map(\.uuidString),
+                         "audio_tracks": audioTracks.map(\.uuidString),
+                         "note": "Camera members were placed on separate linked tracks. The group metadata remains available for a future angle-switching surface."])
 
         case "plan_subtitle_overlay":
             guard let track = p.captions else {
@@ -1194,6 +1278,13 @@ enum MCPTools {
                 d["clip_ids"] = p.captionedClips.map(\.id.uuidString)
                 return d
             } ?? NSNull(),
+            "multicam_groups": p.multicamGroups?.map { group in
+                ["id": group.id.uuidString, "name": group.name,
+                 "reference_asset_id": group.referenceAssetID.uuidString,
+                 "members": group.members.map { ["asset_id": $0.assetID.uuidString,
+                                                   "offset_ms": $0.offsetMilliseconds,
+                                                   "confidence": round3($0.confidence), "status": $0.status] as [String: Any] }] as [String: Any]
+            } ?? [],
         ]
     }
 

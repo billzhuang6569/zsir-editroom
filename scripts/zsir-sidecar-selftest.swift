@@ -21,10 +21,14 @@ private struct SidecarSelfTest {
         let rate = ZsirFrameRate(numerator: 30000, denominator: 1001)
         let timeline = ZsirTimeline(id: "tl_test", width: 1920, height: 1080, frameRate: rate, tracks: [], clips: [])
         let projectID = UUID().uuidString
-        let sidecar = ZsirSidecar(projectID: projectID, roomFile: room.lastPathComponent, timeline: timeline)
+        let group = ZsirMulticamGroup(id: "mc_test", name: "Four cameras", referenceAssetID: "med_ref",
+                                      members: [ZsirMulticamGroup.Member(assetID: "med_ref", offsetMilliseconds: 0, confidence: 1, status: "reference")])
+        let sidecar = ZsirSidecar(projectID: projectID, roomFile: room.lastPathComponent, timeline: timeline,
+                                  multicamGroups: [group])
         try ZsirSidecarStore.write(sidecar, to: sidecarURL)
         let roundTrip = try ZsirSidecarStore.read(from: sidecarURL)
         check(roundTrip == sidecar, "round trip")
+        check(roundTrip.multicamGroups?.first?.name == "Four cameras", "multicam group round trip")
 
         var changed = sidecar
         changed.timeline.width = 3840

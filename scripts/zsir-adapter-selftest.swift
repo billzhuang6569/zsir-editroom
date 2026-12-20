@@ -18,9 +18,14 @@ struct Clip {
     var isReversed: Bool { reversed == true || reversedFrom != nil }
     var isFreeze: Bool { freeze == true }
 }
+struct MulticamGroup {
+    struct Member { var assetID: UUID; var offsetMilliseconds: Int64; var confidence: Double; var status: String }
+    var id: UUID; var name: String; var referenceAssetID: UUID; var members: [Member]
+}
 struct Project {
     var width: Int; var height: Int; var fps: Double
     var videoTracks: [Track]; var audioTracks: [Track]; var clips: [Clip]; var assets: [MediaAsset]
+    var multicamGroups: [MulticamGroup]? = nil
 }
 
 private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
