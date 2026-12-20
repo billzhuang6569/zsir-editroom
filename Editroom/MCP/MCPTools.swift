@@ -78,6 +78,11 @@ enum MCPTools {
                   "format": str("Optional: markdown or json. Auto-detected when omitted."),
                   "padding": num("Seconds to include before and after each matched highlight, 0...2 (default 0.15).")],
                  required: ["asset_id", "document"], readOnly: true),
+            tool("plan_multicam_sync", "Plan multicam sync", "Compares the audio of two or more camera files and returns an explainable offset and confidence for each camera. It reads source audio only and does not create or change a timeline or multicam group.",
+                 ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more media asset ids from list_media."],
+                  "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
+                  "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30).")],
+                 required: ["asset_ids"], readOnly: true),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
                  required: ["asset_id", "notes"]),
@@ -335,6 +340,38 @@ enum MCPTools {
                          "highlights": highlights.count, "matched": plan.matches.count,
                          "unmatched": plan.unmatched.map { ["index": $0.index, "text": $0.text] as [String: Any] },
                          "cut_ranges": ranges, "note": "These are source-file seconds. Review the ranges before using timeline edit tools."])
+
+        case "plan_multicam_sync":
+            let rawIDs = args["asset_ids"] as? [String] ?? []
+            let ids = rawIDs.compactMap(UUID.init(uuidString:))
+            guard ids.count >= 2 else { throw MCPToolError("Give at least two asset ids from list_media.") }
+            guard ids.count == rawIDs.count else {
+                throw MCPToolError("asset_ids must be ids from list_media.")
+            }
+            guard Set(ids).count == ids.count else { throw MCPToolError("asset_ids contains a duplicate.") }
+            let assetsByID = Dictionary(uniqueKeysWithValues: p.assets.map { ($0.id, $0) })
+            let assets = ids.compactMap { assetsByID[$0] }
+            guard assets.count == ids.count else { throw MCPToolError("One or more asset ids aren't in this project.") }
+            guard assets.filter({ $0.kind != .image }).count >= 2 else {
+                throw MCPToolError("Give at least two video or audio assets with sound.")
+            }
+            let referenceID = (args["reference_asset_id"] as? String).flatMap(UUID.init(uuidString:)) ?? ids[0]
+            guard ids.contains(referenceID), let reference = assets.first(where: { $0.id == referenceID }) else {
+                throw MCPToolError("reference_asset_id must be one of asset_ids.")
+            }
+            guard reference.kind == .audio || (reference.kind == .video && reference.hasAudio) else {
+                throw MCPToolError("The reference asset must contain audio.")
+            }
+            let maximumOffset = min(60, max(1, (args["max_offset"] as? Double) ?? 30))
+            guard let plan = await MulticamSyncRuntime.fromAssets(reference: reference, others: assets, maximumOffset: maximumOffset) else {
+                throw MCPToolError("Couldn't read audio from the camera files.")
+            }
+            let byID = Dictionary(uniqueKeysWithValues: assets.map { ($0.id, $0.name) })
+            return json(["reference_asset_id": plan.referenceID.uuidString, "resolution_seconds": round3(1 / plan.envelopeRate),
+                         "entries": plan.entries.map { ["asset_id": $0.assetID.uuidString, "name": byID[$0.assetID] ?? "",
+                                                         "offset_seconds": round3($0.offsetSeconds), "score": round3($0.score),
+                                                         "status": $0.status] as [String: Any] },
+                         "note": "reference_time = asset_time + offset_seconds. Negative offsets mean a camera began earlier. Review low-confidence entries before creating a multicam group, then shift the whole group so its earliest start is zero."])
 
         case "note_media":
             let asset = try assetArg(args, p)
