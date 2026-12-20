@@ -87,6 +87,16 @@ enum MCPTools {
                  ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Optional captioned clip ids. Leave empty for every captioned clip."],
                   "format": ["type": "string", "enum": ["srt", "ass", "manifest", "all"], "description": "Which deterministic handoff payload to return. Default all."]],
                  readOnly: true),
+            tool("find_person_media", "Find person in media", "Uses on-device Vision face similarity to find the same visible person in other library items. Returns a review report with source times and confidence. It never writes a face database and never changes the timeline.",
+                 ["reference_asset_id": str("The media item containing the person to find."),
+                  "reference_time": num("Optional source time in the reference video. Defaults to the middle."),
+                  "max_assets": ["type": "integer", "description": "Maximum number of other media items to scan, 1...200 (default 200)."]],
+                 required: ["reference_asset_id"], readOnly: true),
+            tool("plan_breath_cuts", "Plan breath cuts", "Finds natural pauses and filler words in a spoken clip and returns reviewable source and timeline ranges. It suggests overlapping alternate camera clips when available and never changes the timeline.",
+                 ["clip_id": str("The spoken audio or linked video clip to inspect."),
+                  "minimum_pause": num("Minimum pause in seconds, 0.25...1.5 (default 0.45)."),
+                  "keep": num("Natural milliseconds kept at both ends of a pause, 0.03...0.3 seconds (default 0.1).")],
+                 required: ["clip_id"], readOnly: true),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
                  required: ["asset_id", "notes"]),
@@ -423,6 +433,62 @@ enum MCPTools {
             }
             result["note"] = "This is a reviewable handoff contract. A later render job will use the manifest to produce the transparent movie beside the project without changing the captions."
             return json(result)
+
+        case "find_person_media":
+            let reference = try assetArg(args, p)
+            guard reference.kind != .audio else { throw MCPToolError("The reference item needs a picture with a visible person.") }
+            let referenceTime = double(args["reference_time"])
+            let maximumAssets = min(200, max(1, Int(double(args["max_assets"]) ?? 200)))
+            guard let matches = await PersonSearch.find(reference: reference, referenceTime: referenceTime,
+                                                        candidates: p.assets, maximumAssets: maximumAssets) else {
+                return json(["status": "no_reference_face", "reference_asset_id": reference.id.uuidString,
+                             "note": "No sufficiently visible face was found at the reference frame. Give reference_time for a clearer frame."])
+            }
+            let names = Dictionary(uniqueKeysWithValues: p.assets.map { ($0.id, $0.name) })
+            let results = matches.map { match in
+                ["asset_id": match.assetID.uuidString, "name": names[match.assetID] ?? "",
+                 "times": match.times.map(round3), "confidence": round3(match.confidence),
+                 "distance": round3(Double(match.distance)), "faces_sampled": match.faceCount] as [String: Any]
+            }
+            return json(["status": results.isEmpty ? "no_match" : "matched",
+                         "reference_asset_id": reference.id.uuidString, "matches": results,
+                         "note": "On-device face similarity is a review aid. Confirm the representative frames before putting a result on the timeline."])
+
+        case "plan_breath_cuts":
+            guard let clipID = (args["clip_id"] as? String).flatMap(UUID.init(uuidString:)), let clip = p.clip(clipID) else {
+                throw MCPToolError("No clip with that clip_id. get_project has the clip ids.")
+            }
+            guard let assetID = clip.assetID, let asset = p.asset(assetID), asset.kind != .image,
+                  let transcript = model.media.transcript(assetID), !transcript.isEmpty else {
+                throw MCPToolError("That clip has no cached transcript. Import or transcribe its sound first.")
+            }
+            let minimumPause = Int64((min(1.5, max(0.25, double(args["minimum_pause"]) ?? 0.45)) * 1_000).rounded())
+            let keep = Int64((min(0.3, max(0.03, double(args["keep"]) ?? 0.1)) * 1_000).rounded())
+            let words = transcript.words.map { ZsirSpeechWord(startMilliseconds: Int64(($0.start * 1_000).rounded()),
+                                                               endMilliseconds: Int64(($0.end * 1_000).rounded()), text: $0.text) }
+            let candidates = ZsirBreathCutPlanner.candidates(words: words, durationMilliseconds: Int64((asset.duration * 1_000).rounded()),
+                                                             minimumPauseMilliseconds: minimumPause, keepMilliseconds: keep)
+            let videoClip = clip.kind == .video ? clip : p.clips.first { $0.linkID == clip.linkID && $0.kind == .video }
+            let names = Dictionary(uniqueKeysWithValues: p.clips.map { ($0.id, p.name(of: $0)) })
+            let suggestions = candidates.map { candidate -> [String: Any] in
+                let sourceStart = Double(candidate.startMilliseconds) / 1_000
+                let sourceEnd = Double(candidate.endMilliseconds) / 1_000
+                let timelineStart = clip.start + (sourceStart - clip.sourceStart) / max(0.001, clip.speed)
+                let timelineEnd = clip.start + (sourceEnd - clip.sourceStart) / max(0.001, clip.speed)
+                let alternates = p.clips.filter { other in
+                    other.kind == .video && other.id != videoClip?.id && other.start < timelineEnd && other.end > timelineStart
+                        && other.assetID != clip.assetID
+                }.prefix(6).map { ["clip_id": $0.id.uuidString, "name": names[$0.id] ?? "",
+                                    "track": trackName($0.trackID, p), "start": round3($0.start), "end": round3($0.end)] as [String: Any] }
+                return ["kind": candidate.kind, "reason": candidate.reason,
+                        "confidence": round3(candidate.confidence), "source_start": round3(sourceStart),
+                        "source_end": round3(sourceEnd), "timeline_start": round3(timelineStart),
+                        "timeline_end": round3(timelineEnd), "angle_candidates": Array(alternates),
+                        "risk": alternates.isEmpty ? "jump_cut_review" : "cut_to_angle_review"]
+            }
+            return json(["status": "planned", "clip_id": clip.id.uuidString, "asset_id": asset.id.uuidString,
+                         "candidates": suggestions,
+                         "note": "These are reviewable suggestions. Keep a natural tail and head around each breath. Use an angle candidate when available, then approve each remove_range or trim before changing the timeline."])
 
         case "note_media":
             let asset = try assetArg(args, p)
