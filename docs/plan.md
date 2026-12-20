@@ -38,6 +38,7 @@
 - MCP 增加素材清单、转写、宫格、指定帧和区间帧查询
 - [x] 增加只读 `get_media_frames`，支持均匀采样和指定源时间，最多 12 帧
 - [x] 增加只读 `plan_highlighted_transcript`，匹配飞书高亮稿和词级转写并返回可审时间范围
+- [x] 增加 `apply_highlighted_transcript`，把已匹配高亮按顺序放成带链接音频的粗剪
 - [x] 增加只读 `plan_multicam_sync`，基于源音频相关性返回机位偏移和置信度
 - [x] 增加 `create_multicam_group` 和 `place_multicam_group`，保存对位结果并把机位放到独立链接轨道
 - 读取飞书文档正文、高亮、批注和段落层级

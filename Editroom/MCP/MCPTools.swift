@@ -81,6 +81,12 @@ enum MCPTools {
                   "format": str("Optional: markdown or json. Auto-detected when omitted."),
                   "padding": num("Seconds to include before and after each matched highlight, 0...2 (default 0.15).")],
                  required: ["asset_id", "document"], readOnly: true),
+            tool("apply_highlighted_transcript", "Apply highlighted transcript", "Builds a reviewable rough cut from Feishu highlights after matching them to word-level source times. Matched ranges are placed in document order on the selected track, with linked audio when available. Unmatched highlights are reported and nothing is silently guessed.",
+                 ["asset_id": str("A library item's id."), "document": str("The Feishu document text or lark-cli JSON export."),
+                  "format": str("Optional: markdown or json. Auto-detected when omitted."),
+                  "padding": num("Seconds to include before and after each matched highlight, 0...2 (default 0.15)."),
+                  "start": num("Timeline start in seconds (default 0)."), "track": str("Video track such as V1 (default first unlocked video track).")],
+                 required: ["asset_id", "document"]),
             tool("plan_multicam_sync", "Plan multicam sync", "Compares the audio of two or more camera files and returns an explainable offset and confidence for each camera. It reads source audio only and does not create or change a timeline or multicam group.",
                  ["asset_ids": ["type": "array", "items": ["type": "string"], "description": "Two or more media asset ids from list_media."],
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
@@ -369,6 +375,56 @@ enum MCPTools {
                          "highlights": highlights.count, "matched": plan.matches.count,
                          "unmatched": plan.unmatched.map { ["index": $0.index, "text": $0.text] as [String: Any] },
                          "cut_ranges": ranges, "note": "These are source-file seconds. Review the ranges before using timeline edit tools."])
+
+        case "apply_highlighted_transcript":
+            let asset = try assetArg(args, p)
+            guard asset.kind == .video else { throw MCPToolError("The highlighted rough cut needs a video asset.") }
+            guard let document = args["document"] as? String, !document.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw MCPToolError("Give the Feishu document text or lark-cli JSON export in document.")
+            }
+            guard Transcripts.available else { throw MCPToolError("Speech matching needs macOS 26 on this Mac.") }
+            guard let transcript = await Transcripts.shared.ready(asset.url) else {
+                throw MCPToolError("Couldn't read the word-level transcript for \(asset.name).")
+            }
+            let highlights = FeishuHighlightParser.parse(document, format: args["format"] as? String)
+            guard !highlights.isEmpty else { throw MCPToolError("No highlighted text was found.") }
+            let plan = FeishuHighlightMatcher.match(highlights,
+                                                    words: transcript.words.map { FeishuTranscriptWord(start: $0.start, end: $0.end, text: $0.text) })
+            guard !plan.matches.isEmpty else { throw MCPToolError("None of the highlights matched the transcript.") }
+            let padding = min(2, max(0, double(args["padding"]) ?? 0.15))
+            let videoTrack: UUID
+            if let track = args["track"] as? String {
+                videoTrack = try trackArg(track, p, kind: .video)
+            } else {
+                guard let free = p.videoTracks.first(where: { !$0.locked }) else { throw MCPToolError("Every video track is locked.") }
+                videoTrack = free.id
+            }
+            let audioTrack = p.audioTracks.first(where: { !$0.locked })?.id
+            var cursor = p.snapFrame(max(0, double(args["start"]) ?? 0))
+            var clips: [Clip] = []
+            for match in plan.matches.sorted(by: { $0.start < $1.start }) {
+                let sourceStart = max(0, match.start - padding)
+                let sourceEnd = min(asset.duration, match.end + padding)
+                let duration = max(1 / p.fps, p.snapFrame(sourceEnd - sourceStart))
+                let linkID = asset.hasAudio ? UUID() : nil
+                var video = Clip(trackID: videoTrack, kind: .video, assetID: asset.id,
+                                 start: cursor, duration: duration, sourceStart: sourceStart)
+                video.linkID = linkID
+                clips.append(video)
+                if asset.hasAudio, let audioTrack {
+                    var audio = Clip(trackID: audioTrack, kind: .audio, assetID: asset.id,
+                                     start: cursor, duration: duration, sourceStart: sourceStart)
+                    audio.linkID = linkID
+                    clips.append(audio)
+                }
+                cursor += duration
+            }
+            try await perform([.place(clips, asset: asset.id)], model, who, draft)
+            return json(["status": "applied", "asset_id": asset.id.uuidString,
+                         "matched": plan.matches.count, "unmatched": plan.unmatched.map { ["index": $0.index, "text": $0.text] as [String: Any] },
+                         "clip_ids": clips.map(\.id.uuidString), "start": round3(clips.map(\.start).min() ?? 0),
+                         "end": round3(clips.map(\.end).max() ?? 0),
+                         "note": "The rough cut follows highlight order. Review the placed ranges, especially low-confidence matches, before continuing the edit."])
 
         case "plan_multicam_sync":
             let rawIDs = args["asset_ids"] as? [String] ?? []
