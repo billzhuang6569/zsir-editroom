@@ -83,6 +83,10 @@ enum MCPTools {
                   "reference_asset_id": str("Optional reference camera. Defaults to the first asset."),
                   "max_offset": num("Maximum offset to search in seconds, 1...60 (default 30).")],
                  required: ["asset_ids"], readOnly: true),
+            tool("plan_subtitle_overlay", "Plan subtitle overlay", "Builds deterministic SRT, ASS and a transparent ProRes 4444 overlay manifest from the caption track. It uses the captions already edited in Editroom, does not change the timeline and does not write a render file.",
+                 ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Optional captioned clip ids. Leave empty for every captioned clip."],
+                  "format": ["type": "string", "enum": ["srt", "ass", "manifest", "all"], "description": "Which deterministic handoff payload to return. Default all."]],
+                 readOnly: true),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
                  required: ["asset_id", "notes"]),
@@ -372,6 +376,53 @@ enum MCPTools {
                                                          "offset_seconds": round3($0.offsetSeconds), "score": round3($0.score),
                                                          "status": $0.status] as [String: Any] },
                          "note": "reference_time = asset_time + offset_seconds. Negative offsets mean a camera began earlier. Review low-confidence entries before creating a multicam group, then shift the whole group so its earliest start is zero."])
+
+        case "plan_subtitle_overlay":
+            guard let track = p.captions else {
+                return json(["status": "no_captions", "note": "Add captions in Editroom before planning an overlay."])
+            }
+            let rawClipIDs = args["clip_ids"] as? [String] ?? []
+            let requested = Set(rawClipIDs.compactMap(UUID.init(uuidString:)))
+            guard requested.count == rawClipIDs.count else { throw MCPToolError("clip_ids must be clip ids from get_project.") }
+            let format = (args["format"] as? String)?.lowercased() ?? "all"
+            guard ["all", "srt", "ass", "manifest"].contains(format) else {
+                throw MCPToolError("format is all, srt, ass or manifest.")
+            }
+            let blocks = CaptionLayout.blocks(p) { model.media.transcript($0.id) }
+                .filter { requested.isEmpty || requested.contains($0.clipID) }
+            let cues = blocks.map { block in
+                ZsirSubtitleCue(id: block.id,
+                                startMilliseconds: Int64((block.start * 1_000).rounded()),
+                                endMilliseconds: Int64((block.end * 1_000).rounded()),
+                                text: block.text)
+            }
+            var style = ZsirSubtitleStyle()
+            style.fontFamily = track.style.fontName ?? "system"
+            style.fontSize = Int(track.style.size.rounded())
+            style.textColor = hex(track.style.textColor)
+            style.highlightColor = hex(track.style.highlightColor)
+            style.outlineColor = hex(track.style.outlineColor)
+            style.outline = track.style.outline
+            style.shadow = track.style.showsShadow
+            style.shadowColor = hex(track.style.shadow?.color ?? RGBA.black)
+            style.shadowOpacity = track.style.shadow?.opacity ?? 0.6
+            style.alignment = track.style.alignment.rawValue
+            style.positionY = track.style.y
+            style.reveal = track.style.reveals
+            style.highlight = track.style.highlight
+            let sidecarID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
+            let manifest = ZsirSubtitleOverlayManifest(projectID: sidecarID, width: p.width, height: p.height,
+                                                       frameRate: ZsirFrameRate.from(p.fps), style: style, cues: cues)
+            var result: [String: Any] = ["status": "planned", "cue_count": cues.count,
+                                         "codec": manifest.codec, "pixel_format": manifest.pixelFormat,
+                                         "transparent": manifest.transparent, "audio": manifest.audio]
+            if format == "all" || format == "srt" { result["srt"] = ZsirSubtitleExport.srt(cues) }
+            if format == "all" || format == "ass" { result["ass"] = ZsirSubtitleExport.ass(manifest) }
+            if format == "all" || format == "manifest", let data = try? ZsirSubtitleExport.manifestData(manifest) {
+                result["manifest"] = String(data: data, encoding: .utf8) ?? "{}"
+            }
+            result["note"] = "This is a reviewable handoff contract. A later render job will use the manifest to produce the transparent movie beside the project without changing the captions."
+            return json(result)
 
         case "note_media":
             let asset = try assetArg(args, p)

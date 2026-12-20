@@ -1,0 +1,149 @@
+import Foundation
+
+/// A subtitle cue with integer millisecond timing. The export layer never rounds a floating-point
+/// time while serializing a project, so repeated exports produce identical bytes.
+struct ZsirSubtitleCue: Codable, Equatable, Hashable {
+    let id: String
+    let startMilliseconds: Int64
+    let endMilliseconds: Int64
+    let text: String
+
+    init(id: String, startMilliseconds: Int64, endMilliseconds: Int64, text: String) {
+        self.id = id
+        self.startMilliseconds = max(0, startMilliseconds)
+        self.endMilliseconds = max(self.startMilliseconds + 1, endMilliseconds)
+        self.text = text
+    }
+}
+
+struct ZsirSubtitleStyle: Codable, Equatable, Hashable {
+    var fontFamily = "system"
+    var fontSize = 64
+    var textColor = "#FFFFFF"
+    var highlightColor = "#FFD633"
+    var outlineColor = "#000000"
+    var outline = true
+    var shadow = false
+    var shadowColor = "#000000"
+    var shadowOpacity = 0.6
+    var alignment = "center"
+    var positionY = 0.78
+    var reveal = false
+    var highlight = true
+}
+
+struct ZsirFrameRate: Codable, Equatable, Hashable {
+    let numerator: Int
+    let denominator: Int
+
+    init(numerator: Int, denominator: Int = 1) {
+        precondition(numerator > 0 && denominator > 0)
+        self.numerator = numerator
+        self.denominator = denominator
+    }
+
+    static func from(_ value: Double) -> ZsirFrameRate {
+        let known: [(Double, Int, Int)] = [
+            (23.976, 24_000, 1_001), (29.97, 30_000, 1_001), (47.952, 48_000, 1_001),
+            (59.94, 60_000, 1_001), (119.88, 120_000, 1_001)
+        ]
+        if let match = known.first(where: { abs($0.0 - value) < 0.0005 }) {
+            return ZsirFrameRate(numerator: match.1, denominator: match.2)
+        }
+        let rounded = max(1, Int(value.rounded()))
+        return ZsirFrameRate(numerator: rounded)
+    }
+}
+
+/// The handoff contract for a transparent subtitle movie. Rendering is deliberately separate from
+/// this manifest, so a failed encoder never changes the project's captions or source media.
+struct ZsirSubtitleOverlayManifest: Codable, Equatable {
+    static let schema = "zsir.subtitle-overlay.v1"
+
+    let schema: String
+    let projectID: String
+    let width: Int
+    let height: Int
+    let frameRate: ZsirFrameRate
+    let codec: String
+    let pixelFormat: String
+    let transparent: Bool
+    let audio: Bool
+    let style: ZsirSubtitleStyle
+    let cues: [ZsirSubtitleCue]
+
+    init(projectID: String, width: Int, height: Int, frameRate: ZsirFrameRate,
+         style: ZsirSubtitleStyle, cues: [ZsirSubtitleCue]) {
+        self.schema = Self.schema
+        self.projectID = projectID
+        self.width = width
+        self.height = height
+        self.frameRate = frameRate
+        self.codec = "prores4444"
+        self.pixelFormat = "yuva444p10le"
+        self.transparent = true
+        self.audio = false
+        self.style = style
+        self.cues = cues.sorted { $0.startMilliseconds == $1.startMilliseconds ? $0.id < $1.id : $0.startMilliseconds < $1.startMilliseconds }
+    }
+}
+
+enum ZsirSubtitleExport {
+    static func srt(_ cues: [ZsirSubtitleCue]) -> String {
+        cues.sorted { $0.startMilliseconds == $1.startMilliseconds ? $0.id < $1.id : $0.startMilliseconds < $1.startMilliseconds }
+            .enumerated().map { index, cue in
+                "\(index + 1)\n\(timestamp(cue.startMilliseconds)) --> \(timestamp(cue.endMilliseconds))\n\(cue.text.replacingOccurrences(of: "\n", with: "\n"))\n"
+            }.joined(separator: "\n")
+    }
+
+    static func ass(_ manifest: ZsirSubtitleOverlayManifest) -> String {
+        let style = manifest.style
+        let primary = assColor(style.textColor)
+        let outline = assColor(style.outlineColor)
+        let shadow = style.shadow ? 1 : 0
+        let border = style.outline ? 3 : 0
+        let alignment = style.alignment == "left" ? 7 : style.alignment == "right" ? 9 : 8
+        let marginY = max(1, Int((Double(manifest.height) * (1 - style.positionY)).rounded()))
+        let header = [
+            "[Script Info]", "ScriptType: v4.00+", "PlayResX: \(manifest.width)", "PlayResY: \(manifest.height)", "WrapStyle: 2", "",
+            "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+            "Style: Default,\(style.fontFamily),\(style.fontSize),\(primary),\(assColor(style.highlightColor)),\(outline),&H99000000&,\(style.fontFamily == "system" ? -1 : 0),0,0,0,100,100,0,0,1,\(border),\(shadow),\(alignment),40,40,\(marginY),1", "",
+            "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+        ]
+        let events = manifest.cues.map { cue in
+            "Dialogue: 0,\(assTime(cue.startMilliseconds)),\(assTime(cue.endMilliseconds)),Default,,0,0,0,,\(cue.text.replacingOccurrences(of: "\n", with: "\\N"))"
+        }
+        return (header + events).joined(separator: "\n") + "\n"
+    }
+
+    static func manifestData(_ manifest: ZsirSubtitleOverlayManifest) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
+        return try encoder.encode(manifest)
+    }
+
+    private static func timestamp(_ milliseconds: Int64) -> String {
+        let total = max(0, milliseconds)
+        let hours = total / 3_600_000
+        let minutes = (total / 60_000) % 60
+        let seconds = (total / 1_000) % 60
+        let millis = total % 1_000
+        return String(format: "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+    }
+
+    private static func assTime(_ milliseconds: Int64) -> String {
+        let total = max(0, milliseconds)
+        let hours = total / 3_600_000
+        let minutes = (total / 60_000) % 60
+        let seconds = (total / 1_000) % 60
+        let centiseconds = (total % 1_000) / 10
+        return String(format: "%d:%02d:%02d.%02d", hours, minutes, seconds, centiseconds)
+    }
+
+    private static func assColor(_ value: String) -> String {
+        let raw = value.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard raw.count == 6, let rgb = UInt32(raw, radix: 16) else { return "&H00FFFFFF" }
+        let r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF
+        return String(format: "&H00%02X%02X%02X", b, g, r)
+    }
+}
