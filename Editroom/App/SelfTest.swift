@@ -3344,10 +3344,10 @@ enum SelfTest {
             [mcp_servers.other]
             command = "other"
 
-            [mcp_servers.editroom]
+            [mcp_servers.zsir-editroom]
             command = "old"
 
-            [mcp_servers.editroom.env]
+            [mcp_servers.zsir-editroom.env]
             A = "1"
 
             [features]
@@ -3368,11 +3368,11 @@ enum SelfTest {
                 let sections = on.components(separatedBy: "\n").filter { $0.hasPrefix("[") }
                 let codexOK = c.codexConnected && on.contains("command = \"other\"") && on.contains("js_repl = false")
                     && !on.contains("\"old\"") && !on.contains("A = \"1\"")
-                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.editroom]"]
+                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.zsir-editroom]"]
                 try c.disconnectCodex()
                 let off = try String(contentsOf: config, encoding: .utf8)
                 let offOK = !c.codexConnected && off.contains("[mcp_servers.other]") && off.contains("[features]")
-                let backupOK = fm.fileExists(atPath: fake.appendingPathComponent(".codex/config.toml.before-editroom").path)
+                let backupOK = fm.fileExists(atPath: fake.appendingPathComponent(".codex/config.toml.before-zsir-editroom").path)
 
                 // Antigravity: Editroom's entry in and out, its other servers and settings left alone.
                 let agy = fake.appendingPathComponent(".gemini/config/mcp_config.json")
@@ -3383,8 +3383,8 @@ enum SelfTest {
                 let agyServers = agyOn?["mcpServers"] as? [String: Any]
                 try c.setAntigravity(on: false)
                 let agyOff = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: agy))) as? [String: Any])?["mcpServers"] as? [String: Any]
-                let antigravityOK = agyServers?["editroom"] != nil && agyServers?["other"] != nil && agyOn?["keep"] as? Int == 1
-                    && agyOff?["editroom"] == nil && agyOff?["other"] != nil && !c.antigravityConnected
+                let antigravityOK = agyServers?["zsir-editroom"] != nil && agyServers?["other"] != nil && agyOn?["keep"] as? Int == 1
+                    && agyOff?["zsir-editroom"] == nil && agyOff?["other"] != nil && !c.antigravityConnected
 
                 let mcpb = try c.makeClaudeExtension()
                 let unzip = Process()
@@ -3395,9 +3395,9 @@ enum SelfTest {
                 let manifest = (try? Data(contentsOf: out.appendingPathComponent("manifest.json")))
                     .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
                 let server = manifest["server"] as? [String: Any]
-                let launcher = out.appendingPathComponent("server/editroom-mcp")
+                let launcher = out.appendingPathComponent("server/zsir-editroom-mcp")
                 let script = (try? String(contentsOf: launcher, encoding: .utf8)) ?? ""
-                let claudeOK = manifest["name"] as? String == "editroom" && manifest["manifest_version"] as? String == "0.3"
+                let claudeOK = manifest["name"] as? String == "zsir-editroom" && manifest["manifest_version"] as? String == "0.3"
                     && server?["type"] as? String == "binary" && (manifest["tools"] as? [Any])?.count == MCPTools.definitions.count
                     && script.contains("--mcp") && fm.isExecutableFile(atPath: launcher.path)
                     && fm.fileExists(atPath: out.appendingPathComponent("icon.png").path)
@@ -3424,7 +3424,7 @@ enum SelfTest {
                     probe.waitUntilExit()
                     return String(data: data, encoding: .utf8) ?? ""
                 }.value
-                let launchOK = reply.contains("\"editroom\"")
+                let launchOK = reply.contains("\"zsir-editroom\"")
                 good = codexOK && offOK && backupOK && claudeOK && launchOK && antigravityOK
                 detail = "codex=\(codexOK) off=\(offOK) backup=\(backupOK) claude=\(claudeOK) launcher=\(launchOK) antigravity=\(antigravityOK)"
             } catch {
@@ -3459,7 +3459,7 @@ enum SelfTest {
                 Thread.sleep(forTimeInterval: MCPServer.toolWait + 2)
                 let (h, hTime) = await hello.value
                 let (t, tTime) = await tool.value
-                let helloOK = h.contains("\"editroom\"") && hTime < MCPServer.handshakeWait + 2
+                let helloOK = h.contains("\"zsir-editroom\"") && hTime < MCPServer.handshakeWait + 2
                 let toolOK = t.contains("busy") && tTime < MCPServer.toolWait + 2
                 good = helloOK && toolOK
                 detail = String(format: "hello=%@ (%.1fs) tool=%@ (%.1fs)", helloOK.description, hTime, toolOK.description, tTime)

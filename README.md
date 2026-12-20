@@ -1,90 +1,38 @@
-<p align="left"><img src="docs/readme-icon.png" width="108" alt="Editroom icon"></p>
+<p align="left"><img src="docs/readme-icon.png" width="108" alt="zsir-editroom icon"></p>
 
-# Editroom
+# zsir-editroom
 
-Fast and powerful video editing for Mac. Free, open source, and always yours.
+剪辑师的预操作台和跨软件中转站，基于 [Editroom](https://github.com/robbietilton/Editroom) fork 开发。
 
-Editroom has the pro editing tools you need — color grading, speed ramps, transitions, audio mixing, loudness targets and exports in any shape — in a 7.5 MB app that plays 4K in realtime, with no proxies or buffering. Say what you want and watch Claude, ChatGPT or your Mac cut it for you.
+zsir-editroom 保留 Editroom 已有的原生 macOS 剪辑交互、时间线、预览、素材库、检查器、快捷键和剪辑手感。它把素材整理、豆包语音转写、字幕校对、Agent 粗剪和三家 NLE 交接能力接在这套成熟体验上。
 
-Because it's open source, you can download the Xcode project and add, remove, or modify any feature to fit your workflow.
+## 产品定位
 
-![Editroom](docs/screenshot.webp)
+剪辑师在 zsir-editroom 里完成素材理解、字幕和预剪，再回到 Final Cut Pro、DaVinci Resolve 或 Premiere Pro 做最终剪辑、调色、混音、包装和交付。
 
-## Installation
+## 规划中的核心能力
 
-Download the latest release from [GitHub Releases](https://github.com/robbietilton/Editroom/releases/latest), open the DMG and drag Editroom to Applications. Editroom checks for updates itself (Editroom › Check for Updates…).
+- 保留 Editroom 原有的实时播放、多轨时间线、剪切、修剪、转场、调色和音频工具
+- 使用豆包语音 API 生成准确的词级转写和字幕
+- 从飞书高亮原始转写稿中定位素材并建立粗剪
+- 为素材生成转写、波形、关键帧宫格和 Agent 可读的画面摘要
+- 多机位素材音频对位、分组和继续使用 Editroom 的多机位剪辑交互
+- 剪映式字幕样式、动画和透明通道字幕渲染
+- 人物素材检索、宫格报告和指定帧 MCP 查询
+- 气口剪辑、自然停顿处理和切角度建议
+- FCPXML、OTIO 和 FCP7 XML 的导入、导出、读回和无损回套
+- Claude、Codex 和内置 Agent 通过同一套 MCP 能力协同剪辑
 
-## Features
+## 状态
 
-### Editing
-- Sharp from edit to export in 4K, in realtime: no lag, buffering, or proxies
-- Opens any format: iPhone, Canon, Sony, Nikon and Fuji footage, and files macOS can't open itself (MXF, MKV, WebM…)
-- Markers and in/out points, to mark the moments that matter and work on or export just part of your edit
-- Split, ripple delete, close gaps, detach audio, duplicate, freeze frame and reverse
-- Text and solids, on as many video and audio tracks as you need
-- Transparent video overlays (ProRes 4444 and HEVC with alpha) in playback, scrubbing and export
-- Editable keyboard shortcuts
+项目处于 fork 后的 P0 基线阶段。产品合同见 [`docs/product-zsir-editroom.md`](docs/product-zsir-editroom.md)。
 
-### Color
-- Color grading: load your own LUTs or pick a look, then fine-tune exposure, contrast, white balance and saturation
-- Copy a grade from one clip and paste it onto others
+## 构建
 
-### Speed and transitions
-- Speed ramps: slow down part of a clip, then ease back to normal speed
-- Dissolve, dip to black or wipe between clips
-- Fade picture and sound in and out, with a choice of curves
+需要 macOS 14 或更高版本和 Apple Silicon。打开 `Editroom.xcodeproj`，运行 `zsir-editroom` scheme。
 
-### Audio
-- Cut to the beat: cuts land on the beat of your music automatically
-- Solo, mute and set levels per track, with meters and waveforms
-- Even out audio levels across clips
-- Equalizer on any sound clip: presets like Clearer Voice and Background Music, or set Bass, Mid and Treble yourself
-- Voice Isolation: keep the voice and take out background noise
+当前开发机的命令行工具环境没有完整 Xcode，因此尚未在本机完成 `xcodebuild` 验证。真实 Mac 验收以完整 Xcode、签名和三家 NLE 实机导入为准。
 
-### Export
-- Loudness targets: export at the right level for YouTube, podcasts or broadcast (-14 LUFS and others), no audio know-how needed
-- Export any shape: turn one edit into vertical, square or portrait, and choose what stays in frame
+## 许可证
 
-### Find any moment
-- Search for what's in a clip: people, places and things (beach, car, night, laughing, dog…)
-- Every clip is transcribed, so you can search what was said
-
-### Magic
-Say what you want, and watch it get cut. Type a request like *"Make an intro montage from the best moments. Cut to the beat. Slow-mo on @birthday-party when cake is thrown"* and pick who does the work:
-
-- **Claude** — uses your Claude plan, through the Claude app
-- **ChatGPT** — uses your ChatGPT plan, through ChatGPT or Codex
-- **Local** — runs entirely on your Mac with Apple's on-device model, with nothing sent anywhere
-
-Mention a clip with `@` or point at the playhead with `@playhead`. Every Magic edit can be undone.
-
-### Works with AI agents
-- Claude and ChatGPT can edit an open project directly over MCP, with their own cursor on the timeline. Connect them in Settings › Magic; no API keys needed.
-
-## Requirements
-
-- macOS 14 or later on a Mac with Apple silicon
-- Magic's Local option needs Apple Intelligence (macOS 26 or later)
-- Magic's Claude and ChatGPT options need the Claude app, or ChatGPT / Codex, signed in to your plan
-- Xcode 26 or later (to build from source)
-
-## Building
-
-Open `Editroom.xcodeproj` and run the **Editroom** scheme.
-
-## Releasing
-
-`scripts/release.sh` builds a Release version, signs it with Developer ID, notarizes and staples it, and packages it into `dist/Editroom-<version>.dmg`. `scripts/publish.sh` then creates the GitHub Release and updates the Sparkle feed (`appcast.xml`).
-
-They need, all kept outside this repository:
-
-- a **Developer ID Application** certificate in the login keychain
-- notarization credentials saved with `xcrun notarytool store-credentials "editroom-notary" …`
-- the Sparkle signing key in the login keychain (`generate_keys --account editroom`)
-- [`create-dmg`](https://github.com/create-dmg/create-dmg) (`brew install create-dmg`) and [`gh`](https://cli.github.com)
-
-## License
-
-MIT — see [LICENSE](LICENSE).
-
-Editroom includes [FFmpeg](https://ffmpeg.org) 9.1, licensed under the GNU LGPL 2.1 or later, which it runs as a separate program to open formats macOS can't. See [Vendor/ffmpeg](Vendor/ffmpeg/README.md) for its source and build options. Updates are handled by [Sparkle](https://sparkle-project.org) (MIT).
+本项目保留上游 Editroom 的 MIT 许可证。应用内继续使用 FFmpeg 独立子进程，并保留其 LGPL 说明，详见 `Vendor/ffmpeg/README.md`。

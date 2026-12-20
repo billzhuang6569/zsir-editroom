@@ -6,14 +6,14 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Editroom Project</string>
+			<string>zsir-editroom Project</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.wonderassembly.editroom.project</string>
+				<string>com.billzhuang.zsir.editroom.project</string>
 			</array>
 		</dict>
 		<dict>
@@ -34,11 +34,9 @@
 		</dict>
 	</array>
 	<key>SUEnableAutomaticChecks</key>
-	<true/>
+	<false/>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/robbietilton/Editroom/main/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>vbFPYYiK4V1vHIpbrWv3a1N7qQwOQVRpeqEuWGmh9QA=</string>
+	<string>https://raw.githubusercontent.com/billzhuang6569/zsir-editroom/main/appcast.xml</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -48,7 +46,7 @@
 				<string>public.content</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>Editroom Project</string>
+			<string>zsir-editroom Project</string>
 			<key>UTTypeIcons</key>
 			<dict>
 				<key>UTTypeIconBadgeName</key>
@@ -57,7 +55,7 @@
 				<string>ROOM</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.wonderassembly.editroom.project</string>
+			<string>com.billzhuang.zsir.editroom.project</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

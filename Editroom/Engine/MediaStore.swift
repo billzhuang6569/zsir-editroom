@@ -641,7 +641,7 @@ final class MediaStore: ObservableObject {
 enum WaveformReader {
     static var folder: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Editroom/Waveforms", isDirectory: true)
+            .appendingPathComponent("zsir-editroom/Waveforms", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -778,7 +778,7 @@ enum FFmpeg {
 
     static var cacheDir: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Editroom/Converted", isDirectory: true)
+            .appendingPathComponent("zsir-editroom/Converted", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

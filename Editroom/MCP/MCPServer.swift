@@ -13,7 +13,9 @@ import Network
 @MainActor
 final class MCPServer: ObservableObject {
     static let shared = MCPServer()
-    nonisolated static let port: UInt16 = 47920
+    /// Fork-specific endpoint. Keeping a different fixed port prevents an installed upstream Editroom
+    /// from receiving this fork's MCP requests when both applications are open.
+    nonisolated static let port: UInt16 = 47921
     nonisolated static var endpoint: String { "http://127.0.0.1:\(port)/mcp" }
 
     struct Client: Identifiable {
@@ -43,12 +45,11 @@ final class MCPServer: ObservableObject {
     /// questions quickly; a tool call is given longer, since a moment's busy is normal.
     nonisolated static let handshakeWait: Double = 3
     nonisolated static let toolWait: Double = 15
-    nonisolated static let claudeOffMessage = "Editroom is disconnected from Claude. To use it again, connect Claude in Editroom > Settings > Magic."
+    nonisolated static let claudeOffMessage = "zsir-editroom is disconnected from Claude. To use it again, connect Claude in zsir-editroom > Settings > Magic."
 
     private var listener: NWListener?
     private(set) weak var model: EditorModel?
-    /// The port this copy is listening on: the usual one, or (when another copy of Editroom has it)
-    /// any free one, for this copy's own Magic runs.
+    /// The port this copy is listening on. It remains stable so every registered Agent reaches this fork.
     private(set) var listeningPort: UInt16?
     /// Where this copy's own Magic runs reach it.
     var localEndpoint: String? { listeningPort.map { "http://127.0.0.1:\($0)/mcp" } }
@@ -87,8 +88,9 @@ final class MCPServer: ObservableObject {
                         s.listener = nil
                         s.listeningPort = nil
                         if number != 0, case .posix(let code) = e, code == .EADDRINUSE {
-                            // Someone else (another copy of Editroom) has the usual port.
-                            s.listen(on: 0)
+                            // Do not silently fall back to a random port. A registered Agent must never be
+                            // redirected to an unknown endpoint or another application's server.
+                            s.problem = "Port \(Self.port) is already in use. Close the other local service and retry."
                         } else {
                             s.problem = "Couldn't listen on port \(Self.port): \(e.localizedDescription)"
                         }
@@ -337,7 +339,7 @@ enum MCPHandler {
             return ok([
                 "protocolVersion": versions.contains(asked) ? asked : versions[0],
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "editroom", "title": "Editroom", "version": "1.0"],
+                "serverInfo": ["name": "zsir-editroom", "title": "zsir-editroom", "version": "1.0"],
                 "instructions": instructions,
             ])
         case "ping":
@@ -384,7 +386,7 @@ enum MCPHandler {
             // A Magic run's tool calls drive its thinking show.
             if let draft, let show = MagicThinking.current {
                 switch name {
-                case "look_at_media", "analyze_media":
+                case "look_at_media", "get_media_frames", "analyze_media":
                     if let id = (args["asset_id"] as? String).flatMap(UUID.init(uuidString:)) { show.focus(asset: id) }
                 case "list_media", "get_project", "list_looks": show.look()
                 case "get_frame": show.think()
@@ -439,6 +441,7 @@ enum MCPHandler {
         case "get_project": return "reading the timeline"
         case "list_looks": return "browsing looks"
         case "look_at_media": return on("looking at", asset())
+        case "get_media_frames": return on("reading frames from", asset())
         case "note_media": return on("taking notes on", asset())
         case "analyze_media": return on("studying", asset())
         case "get_transcript": return on("reading what’s said in", asset())

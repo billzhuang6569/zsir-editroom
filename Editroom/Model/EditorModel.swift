@@ -692,7 +692,7 @@ final class EditorModel: ObservableObject {
     /// Unsaved work on an untitled project is kept here, and reopened on the next launch (one for each tab).
     var recoveryURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Editroom/Recovery", isDirectory: true)
+            .appendingPathComponent("zsir-editroom/Recovery", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Test launches (`--open`, `--selftest`) keep theirs apart, so they never touch a real tab's.
         let args = CommandLine.arguments
@@ -3368,6 +3368,32 @@ final class EditorModel: ObservableObject {
             var saved = project
             saved.stampRelativePaths(projectDir: url.deletingLastPathComponent())
             try encoder.encode(SavedDocument(project: saved)).write(to: url, options: .atomic)
+            // Keep zsir metadata beside the native .room file. The native project remains authoritative for
+            // playback, while the sidecar gives agents and interchange tools stable IDs and integer frames.
+            // A destination with an existing valid sidecar keeps its identity. Save As without one starts a
+            // separate project identity so two copies cannot collide during later collaboration or handoff.
+            let destinationSidecar = ZsirSidecarStore.sidecarURL(for: url)
+            let fm = FileManager.default
+            var canWriteSidecar = true
+            var existingSidecar: ZsirSidecar?
+            if fm.fileExists(atPath: destinationSidecar.path) {
+                do {
+                    existingSidecar = try ZsirSidecarStore.read(from: destinationSidecar)
+                } catch {
+                    // Never replace a sidecar we cannot understand. A future zsir version may own it.
+                    canWriteSidecar = false
+                    importError = "Saved \(url.lastPathComponent), but its zsir metadata was left unchanged because it could not be read."
+                }
+            }
+            do {
+                // Save As creates an independent project identity unless the destination already has one.
+                if canWriteSidecar {
+                    let sidecar = ZsirProjectAdapter.makeSidecar(from: saved, roomURL: url, existing: existingSidecar)
+                    try ZsirSidecarStore.write(sidecar, to: destinationSidecar)
+                }
+            } catch {
+                importError = "Saved \(url.lastPathComponent), but zsir metadata could not be saved."
+            }
             if fileURL == nil || recoveryFor != nil { try? FileManager.default.removeItem(at: recoveryURL) }
             recoveryFor = nil
             lastRecovered = nil

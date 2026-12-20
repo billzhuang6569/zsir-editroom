@@ -112,7 +112,7 @@ enum MCPBridge {
             }
             if reply == nil, id != nil {
                 let err: [String: Any] = ["jsonrpc": "2.0", "id": id ?? NSNull(),
-                                          "error": ["code": -32000, "message": "Editroom isn't answering. Open Editroom and turn on AI Agents (Editroom menu > AI Agents…)."]]
+                                          "error": ["code": -32000, "message": "zsir-editroom isn't answering. Open zsir-editroom and turn on AI Agents (zsir-editroom menu > AI Agents…)."]]
                 reply = try? JSONSerialization.data(withJSONObject: err)
             }
             if let reply, id != nil, var out = String(data: reply, encoding: .utf8) {

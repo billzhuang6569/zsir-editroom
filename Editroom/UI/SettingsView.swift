@@ -671,6 +671,8 @@ private struct MagicSettings: View {
                         }
                     }
                 }
+
+                ZsirBridgeSection(server: server)
             }
           }
           .padding(.horizontal, 24)
@@ -684,19 +686,85 @@ private struct MagicSettings: View {
     }
 }
 
+/// A small, non-invasive status entry for zsir-editroom. It reflects the existing local MCP server and
+/// gives the user the address needed by the headless bridge without changing the editor layout.
+private struct ZsirBridgeSection: View {
+    @ObservedObject var server: MCPServer
+    @State private var copied = false
+
+    private func statusText(at now: Date) -> String {
+        if !server.enabled { return "MCP disabled" }
+        if !server.running { return server.problem != nil ? "MCP unavailable" : "MCP starting…" }
+        let active = server.clients.values.filter { now.timeIntervalSince($0.lastSeen) < 60 }
+        if active.count == 1 { return "MCP connected · 1 client" }
+        if active.count > 1 { return "MCP connected · \(active.count) clients" }
+        return "MCP ready · waiting for an Agent"
+    }
+
+    private var statusColor: Color {
+        if !server.enabled { return Theme.textFaint }
+        if server.problem != nil { return Color(hex: 0xE5735C) }
+        if server.running { return Color(hex: 0x7FC48A) }
+        return Color(hex: 0xE5A75C)
+    }
+
+    private var endpoint: String { server.localEndpoint ?? MCPServer.endpoint }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "zsir-editroom")
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    TimelineView(.periodic(from: .now, by: 5)) { context in
+                        HStack(spacing: 7) {
+                            Circle().fill(statusColor).frame(width: 7, height: 7)
+                            Text(statusText(at: context.date))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                        }
+                    }
+                    Text("Local MCP bridge for the zsir-editroom timeline handoff.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(endpoint)
+                        .font(Theme.mono(10.5))
+                        .foregroundStyle(Theme.textFaint)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: 10)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(endpoint, forType: .string)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                } label: {
+                    ZStack {
+                        Text("Copy address").hidden()
+                        Text(copied ? "Copied" : "Copy address")
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
+        }
+    }
+}
+
 /// For AI apps without a Connect button: one prompt to paste into them, which they follow to connect and start.
 private struct OwnAgentRow: View {
     let enabled: Bool
     @State private var copied = false
 
     private var prompt: String {
-        let launcher = Bundle.main.executablePath ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
+        let launcher = Bundle.main.executablePath ?? "/Applications/zsir-editroom.app/Contents/MacOS/zsir-editroom"
         return """
-        Connect to Editroom, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
-        Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens Editroom when needed), \
-        or at \(MCPServer.endpoint) (Streamable HTTP) while Editroom is open. Add it to your MCP settings as "editroom" \
+        Connect to zsir-editroom, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
+        Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens zsir-editroom when needed), \
+        or at \(MCPServer.endpoint) (Streamable HTTP) while zsir-editroom is open. Add it to your MCP settings as "zsir-editroom" \
         (or use the entry if it's already there). Until its tools appear in a new session, call the address directly. \
-        Then call get_project and list_media, and follow the instructions Editroom sends when you connect.
+        Then call get_project and list_media, and follow the instructions zsir-editroom sends when you connect.
         """
     }
 
@@ -917,7 +985,7 @@ private struct UpdateSettings: View {
                             .foregroundStyle(Theme.textDim)
                             .fixedSize(horizontal: false, vertical: true)
                         PillButton(title: "View GitHub Releases", prominent: false) {
-                            NSWorkspace.shared.open(URL(string: "https://github.com/robbietilton/Editroom/releases")!)
+                            NSWorkspace.shared.open(URL(string: "https://github.com/billzhuang6569/zsir-editroom/releases")!)
                         }
                     }
                 }

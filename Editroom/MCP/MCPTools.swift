@@ -11,12 +11,12 @@ struct MCPToolError: Error {
 @MainActor
 enum MCPTools {
     static let instructions = """
-    Editroom is a video editor. Times are in seconds. Video tracks are V1, V2, … (V1 is the bottom; \
+    zsir-editroom is a video editor. Times are in seconds. Video tracks are V1, V2, … (V1 is the bottom; \
     higher tracks cover lower ones) and audio tracks are A1, A2, …. A video with sound is placed as a \
     linked pair: moving, trimming or deleting either moves both. Placing, moving or trimming a clip, \
     title or solid over another on the same track overwrites what's underneath, as on the timeline. Start with \
     get_project and list_media; analyze_media finds a clip's best moments or a song's beats; \
-    look_at_media shows you a clip or photo, and get_frame shows you the cut; search_media finds shots by what they \
+    look_at_media shows you a clip or photo, get_media_frames returns exact source frames, and get_frame shows you the cut; search_media finds shots by what they \
     show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
     back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
     auto_edit builds a whole cut on its own, and export delivers it to a file (vertical, square or portrait too, at a \
@@ -68,6 +68,10 @@ enum MCPTools {
             tool("look_at_media", "Look at media", "Shows you a library item: a photo, or frames from across a video in a grid, each marked with its time in the file. Use it to see what's in each shot before choosing.",
                  ["asset_id": str("A library item's id."), "frames": ["type": "integer", "description": "How many frames from across a video (default 6, at most 12)."],
                   "times": ["type": "array", "items": ["type": "number"], "description": "Or exactly which times in the file to show, in seconds (at most 12)."]],
+                 required: ["asset_id"], readOnly: true),
+            tool("get_media_frames", "Get media frames", "Returns separate JPEG frames from a photo or video in the media library. Use times for exact source-frame queries, or frames for an evenly spaced sample. Times are in the source file, are clamped to its duration, and at most 12 frames are returned.",
+                 ["asset_id": str("A library item's id."), "frames": ["type": "integer", "description": "How many evenly spaced frames from a video (default 6, at most 12)."],
+                  "times": ["type": "array", "items": ["type": "number"], "description": "Exact source times in seconds, at most 12."]],
                  required: ["asset_id"], readOnly: true),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
@@ -267,6 +271,25 @@ enum MCPTools {
             let saved = MediaNotes.note(for: asset.path).map { " Its saved notes: \($0.text) Update them with note_media if you see more." }
                 ?? " Save what you see with note_media."
             return [["type": "image", "data": sheet.jpeg.base64EncodedString(), "mimeType": "image/jpeg"], ["type": "text", "text": note + saved]]
+
+        case "get_media_frames":
+            let asset = try assetArg(args, p)
+            guard asset.kind != .audio else { throw MCPToolError("\(asset.name) is sound only; analyze_media finds its beats.") }
+            let frames = (args["frames"] as? Int) ?? FrameRequest.defaultCount
+            let times = (args["times"] as? [Any])?.compactMap { ($0 as? Double) ?? ($0 as? Int).map(Double.init) }
+            guard let images = await MediaFrames.make(asset, frames: frames, at: times) else {
+                throw MCPToolError("Couldn't read frames from \(asset.name).")
+            }
+            var content: [[String: Any]] = images.map {
+                ["type": "image", "data": $0.jpeg.base64EncodedString(), "mimeType": "image/jpeg"]
+            }
+            let metadata: [[String: Any]] = images.enumerated().map { index, frame in
+                ["index": index, "source_time": frame.sourceTime.map(round3) ?? NSNull()]
+            }
+            content.append(["type": "text", "text": String(data: (try? JSONSerialization.data(
+                withJSONObject: ["asset_id": asset.id.uuidString, "name": asset.name, "frames": metadata],
+                options: [.prettyPrinted, .sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"])
+            return content
 
         case "note_media":
             let asset = try assetArg(args, p)
