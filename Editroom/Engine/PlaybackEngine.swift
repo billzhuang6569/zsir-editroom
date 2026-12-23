@@ -10,6 +10,9 @@ final class PlaybackEngine {
     /// The player being watched (silent: the sound is `audio`'s). While looping it swaps with `spare` at each loop.
     private(set) var player = AVPlayer()
     let audio = AudioStream()
+    /// A disposable interview monitor has a fresh renderer, unlike the warmed editor.
+    /// Schedule picture and sound together; never pad a cut or shift source words.
+    var interviewStartMargin: Double = 0
     /// What the sound was last made from, so it's only built and read again when something audible changed.
     private var audioKey: Int?
     private var audioDuration: Double = 0
@@ -189,7 +192,7 @@ final class PlaybackEngine {
 
         // The picture, silent.
         guard let built = CompositionBuilder.build(project: project, media: media,
-                                                   renderSize: CompositionBuilder.previewSize(for: project), includeAudio: false, keepAllTracks: true) else {
+                                                   renderSize: CompositionBuilder.previewSize(for: project), includeAudio: false, keepAllTracks: false) else {
             abandonHandoff()
             cancelAudioPrime()
         audio.stop()
@@ -264,6 +267,8 @@ final class PlaybackEngine {
         for var c in audioClips {
             // An equalizer is heard without reading the sound again.
             c.eq = nil
+            c.captioned = nil
+            c.captionTake = nil
             h.combine(c)
             if let id = c.assetID, let rt = media.runtimes[id] {
                 h.combine(ObjectIdentifier(rt))
@@ -304,7 +309,9 @@ final class PlaybackEngine {
                 h.combine(media.waveform(vc)?.peaks.count ?? 0)
             }
         }
-        for c in clips {
+        for var c in clips {
+            c.captioned = nil
+            c.captionTake = nil
             h.combine(c)
             if let id = c.assetID, let rt = media.runtimes[id] {
                 h.combine(ObjectIdentifier(rt))
@@ -343,13 +350,17 @@ final class PlaybackEngine {
                 }
             }
         }
-        h.combine(project.captions)
-        if let cap = project.captions, !cap.hidden {
+        h.combine(project.captionTracks)
+        if project.captionTracks.contains(where:{ !$0.hidden }) {
             h.combine(project.captionFixes)
+            h.combine(project.captionSplits)
+            h.combine(project.audioTracks.map { project.isAudible($0) })
             for c in project.captionedClips {
                 h.combine(c.id); h.combine(c.start); h.combine(c.duration); h.combine(c.sourceStart)
                 h.combine(c.speed); h.combine(c.ramp); h.combine(c.reversed)
-                if let id = c.assetID, let tr = media.transcript(id) {
+                h.combine(c.captionTake)
+                h.combine(c.captionSheet); h.combine(c.captionDubs)
+                if c.captionTake == nil, let id = c.assetID, let tr = media.transcript(id) {
                     h.combine(tr.words.count)
                     h.combine(tr.language)
                 }
@@ -384,6 +395,10 @@ final class PlaybackEngine {
 
     /// Picture and sound start together, a moment from now (time for the sound to be read and queued).
     func play(from overrideTime: Double? = nil) {
+        beginPlayback(from: overrideTime, preroll: true)
+    }
+
+    private func beginPlayback(from overrideTime: Double?, preroll: Bool) {
         guard player.currentItem != nil else { return }
         cancelAudioPrime()
         endScrubFrames()
@@ -413,6 +428,24 @@ final class PlaybackEngine {
         playToken &+= 1
         let token = playToken
         awaitingAudioStart = false
+        // Long-GOP multicam edits need the picture decoder warm before launching the sound
+        // clock. Bound the wait, and never resume a superseded seek or a paused player.
+        if preroll, duration > 600, !playerRunning, player.currentItem?.status == .readyToPlay {
+            targetTime = t
+            awaitingAudioStart = true
+            let active = player
+            let resume: @MainActor () -> Void = { [weak self, weak active] in
+                guard let self, self.playToken == token, self.player === active, self.awaitingAudioStart else { return }
+                self.beginPlayback(from: t, preroll: false)
+            }
+            active.preroll(atRate: 1) { _ in Task { @MainActor in resume() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self, self.playToken == token else { return }
+                self.player.cancelPendingPrerolls()
+                resume()
+            }
+            return
+        }
         if hasAudio { AudioKeepAlive.shared.touch() }
         // CoreAudio's HAL pulls audio `outputLatency` ahead of when it's heard, so `host` must always be
         // at least `outputLatency` in the future or the opening transient at `t` gets clipped. When
@@ -423,7 +456,7 @@ final class PlaybackEngine {
         let dacIdle = !keepAliveHot && (CACurrentMediaTime() - lastPausedAt > 2.0)
         let primed = hasAudio && audio.isPrimed(at: t)
         let margin = primed ? (dacIdle ? 0.035 : 0.014) : (dacIdle ? 0.045 : 0.025)
-        let lead = lat + margin
+        let lead = lat + max(margin, interviewStartMargin)
         let host = CMTimeAdd(CMClockGetTime(CMClockGetHostTimeClock()), CMTime(seconds: lead, preferredTimescale: 1_000_000_000))
         audio.setLoop(loopSpan)
 
@@ -1051,7 +1084,7 @@ final class PlaybackEngine {
     private var lastTaken = 0.0
     private var seekLanded = 0.0
     private var lastHeal = 0.0
-    private static let log = Logger(subsystem: "com.wonderassembly.Editroom", category: "playback")
+    private static let log = Logger(subsystem: "com.billzhuang.zsir.editroom", category: "playback")
 
     /// Now and then (rarely, after quick jumps made while playing) the frame output stops handing out frames: the
     /// player plays on and the playhead moves, but the viewer keeps the last picture. Seen as the playhead getting
@@ -1094,7 +1127,13 @@ final class PlaybackEngine {
 
     /// The newest frame from `output` for now, if there's one not yet shown.
     private func take(from output: AVPlayerItemVideoOutput, display: Bool = true) -> CVPixelBuffer? {
-        let t = output.itemTime(forHostTime: CACurrentMediaTime())
+        // The picture player follows AudioStream's clock. Asking the video output
+        // with host time in that setup can keep returning the first decoded frame
+        // on some Macs because the output's host-time conversion is not the same
+        // clock as the player's current item. Prefer the player's timeline time,
+        // and only fall back to host time while the player has no numeric time.
+        let playerTime = player.currentTime()
+        let t = playerTime.isNumeric ? playerTime : output.itemTime(forHostTime: CACurrentMediaTime())
         guard output.hasNewPixelBuffer(forItemTime: t) else { return nil }
         var shown = CMTime.zero
         let frame = output.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: &shown)

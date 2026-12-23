@@ -200,7 +200,7 @@ final class MagicShow: NSObject {
             if let done, recipe.isFocused {
                 done("\(recipe.mediaNames.joined(separator: ", ")) \(recipe.mediaNames.count == 1 ? "isn't" : "aren't") in your \(improving ? "edit" : "Media"), so there was nothing to keep.", false)
             } else {
-                NSSound.beep()
+                if !TestRuntime.silent { NSSound.beep() }
             }
             return
         }
@@ -326,7 +326,8 @@ final class MagicShow: NSObject {
                 state.busy = false
                 state.status = nil
                 MagicThinking.current?.end()
-                if let done, plan == nil { done(said.isEmpty ? "Magic couldn't find anything to make a cut from." : said, false) } else { NSSound.beep() }
+                if let done, plan == nil { done(said.isEmpty ? "Magic couldn't find anything to make a cut from." : said, false) }
+                else if !TestRuntime.silent { NSSound.beep() }
                 return
             }
             // Spawn from the click if it was quick; after a wait (or after the thinking show), from the button.
@@ -373,8 +374,9 @@ final class MagicShow: NSObject {
     /// Plays a finished plan (an AI agent's Magic edit) with the swarm, as one undo step. Calls
     /// `done` when the show is over. Returns false if there's no timeline to play it on.
     @discardableResult
-    static func play(model: EditorModel, plan: MagicPlan, done: (() -> Void)? = nil) -> Bool {
+    static func play(model: EditorModel, plan: MagicPlan, alreadyCommitted: Bool = false, done: (() -> Void)? = nil) -> Bool {
         if !animated, !plan.tasks.isEmpty, current == nil {
+            if alreadyCommitted { done?(); return true }
             applyAtOnce(model: model, plan: plan)
             done?()
             return true
@@ -384,6 +386,7 @@ final class MagicShow: NSObject {
         }
         let show = MagicShow(model: model, plan: plan, window: window, canvas: canvas, click: nil, performer: nil)
         show.onFinish = done
+        show.alreadyCommitted = alreadyCommitted
         current = show
         show.begin()
         return true
@@ -545,6 +548,8 @@ final class MagicShow: NSObject {
     private var agentMode: Bool { performer != nil }
     /// Called once a played plan's show is over.
     private var onFinish: (() -> Void)?
+    // An Agent receipt is durable before effects begin. This show is visual only.
+    private var alreadyCommitted = false
 
     private init(model: EditorModel, plan: MagicPlan, window: NSWindow, canvas: TimelineCanvas, click: NSPoint?, performer: Performer?) {
         self.performer = performer
@@ -583,7 +588,7 @@ final class MagicShow: NSObject {
 
         // Lay the timeline out for the finished cut before anything lands on it. An agent's edits
         // happen on the timeline as the person left it.
-        model.live(autoCommit: false) { $0 = plan.base }
+        if !alreadyCommitted { model.live(autoCommit: false) { $0 = plan.base } }
         if !agentMode { fitTimeline() }
 
         spawn = performer?.start ?? spawnPoint()
@@ -1230,7 +1235,7 @@ final class MagicShow: NSObject {
         for c in cards.values where t >= c.vanish - 0.1 {
             for i in c.slots { slots[i].edit.apply(&p, 1) }
         }
-        model.live(autoCommit: false) { $0 = p }
+        if !alreadyCommitted { model.live(autoCommit: false) { $0 = p } }
         canvas.magicMarks = marks(t)
         if !agentMode, t > workEnd, finalProject.duration > 0 {
             // Zoom out to fit the finished cut as the cursors head home.
@@ -1575,8 +1580,9 @@ final class MagicShow: NSObject {
         unseen = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        let callback = alreadyCommitted ? onFinish : nil
         onFinish = nil
-        model.discardLive()
+        if !alreadyCommitted { model.discardLive() }
         model.sourcePreview.clear()
         canvas.magicMarks = MagicMarks()
         window.removeChildWindow(overlay)
@@ -1586,6 +1592,7 @@ final class MagicShow: NSObject {
         MagicState.shared.busy = false
         MagicState.shared.status = nil
         if MagicThinking.current == nil { MagicState.shared.stage = nil }
+        callback?()
         if CommandLine.arguments.contains("--magic") {
             FileHandle.standardError.write("MAGIC STOPPED clips back to \(model.project.clips.count), can undo \(model.canUndo)\n".data(using: .utf8)!)
         }
@@ -1602,8 +1609,10 @@ final class MagicShow: NSObject {
         monitor = nil
         var p = plan.base
         for i in order { slots[i].edit.apply(&p, 1) }
-        model.live(autoCommit: false) { $0 = p }
-        model.commitLive()
+        if !alreadyCommitted {
+            model.live(autoCommit: false) { $0 = p }
+            model.commitLive()
+        }
         model.sourcePreview.clear()
         canvas.magicMarks = MagicMarks()
         if let performer {
@@ -1641,5 +1650,35 @@ final class MagicShow: NSObject {
             model.undo()
             FileHandle.standardError.write("MAGIC UNDO built \(built) clips, after undo \(model.project.clips.count)\n".data(using: .utf8)!)
         }
+    }
+}
+
+extension MagicShow {
+    /// MCP auto_edit uses the same analysis and planner. The agent's result is
+    /// projected once instead of playing individual mutations onto a live tab.
+    static func automaticProjection(_ model: EditorModel) async throws -> Project {
+        let p = model.project
+        let visible = p.assets.filter { !model.media.isOffline($0) }
+        let used = Set(p.clips.filter { $0.kind == .video || $0.kind == .image }.compactMap(\.assetID))
+        let visuals = visible.filter { ($0.kind == .image || ($0.kind == .video && $0.duration >= 1)) &&
+            (used.isEmpty || used.contains($0.id)) }
+        guard !visuals.isEmpty else { throw MCPToolError("没有在线且可剪的画面。") }
+        let songs = Set(p.clips.filter { $0.kind == .audio && $0.linkID == nil }.compactMap(\.assetID))
+        let music = visible.filter { $0.kind == .audio && $0.duration >= 8 && (used.isEmpty || songs.contains($0.id)) }
+            .max { $0.duration < $1.duration }
+        let found = await analyze(visuals,song:music) { _,_ in }
+        try Task.checkCancellation()
+        let plan: MagicPlan?
+        if used.isEmpty {
+            plan = AutoPlanner.decide(project:p,clips:found.clips,music:found.music,recipe:.plain)
+                .flatMap { Choreographer.plan(project:p,decision:$0) }
+        } else {
+            let analyses = Dictionary(found.clips.map { ($0.0.id,$0.1) },uniquingKeysWith:{ a,_ in a })
+            plan = LocalImprover.plan(project:p,analyses:analyses,music:found.music?.1,recipe:.plain,newSong:nil)?.plan
+        }
+        guard let plan else { return p }
+        var result = plan.base
+        for task in plan.tasks { task.edit.apply(&result,1) }
+        return result
     }
 }

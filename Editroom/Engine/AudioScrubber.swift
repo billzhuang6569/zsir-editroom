@@ -65,6 +65,7 @@ final class AudioScrubber: @unchecked Sendable {
 
     /// Starts the audio output ahead of time, so the first scrub isn't delayed.
     func warmUp() {
+        guard !TestRuntime.silent else { return }
         guard !engine.isRunning else { return }
         try? engine.start()
     }
@@ -110,6 +111,7 @@ final class AudioScrubber: @unchecked Sendable {
 
     /// Plays from a time on the timeline. Each call restarts the short burst from the new place.
     func play(at time: Double) {
+        guard !TestRuntime.silent else { return }
         let frame = Int(max(0, time) * Self.rate)
         os_unfair_lock_lock(&lock)
         readFrame = frame

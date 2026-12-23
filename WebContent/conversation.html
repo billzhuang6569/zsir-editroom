@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/*WORKSPACE*/
+* { box-sizing:border-box }
+body { margin:0; font:normal 400 var(--er-reading)/var(--er-reading-line) -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif; overflow:hidden; user-select:text; text-rendering:optimizeLegibility; -webkit-font-smoothing:antialiased }
+#dialog { position:relative; --aui-font:-apple-system,BlinkMacSystemFont,sans-serif; color:var(--aui-ink); padding:1px }
+article { display:flex; flex-direction:column; align-items:flex-start; gap:13px; min-width:0 }
+article + article { margin-top:21px }
+.message { display:flex; flex-direction:column; min-width:0; max-width:100%; align-items:flex-start; gap:5px }
+.message-content { min-width:0; max-width:100%; white-space:pre-wrap; word-break:normal; overflow-wrap:anywhere }
+.is-user { align-self:flex-end; max-width:92%; align-items:flex-end }
+.is-user time { padding-right:4px; font:400 var(--er-micro)/var(--er-micro-line) ui-monospace,"SF Mono",monospace; color:var(--aui-muted); font-variant-numeric:tabular-nums; user-select:all }
+.request { background:var(--bubble); border-radius:var(--er-radius-popover) var(--er-radius-popover) var(--er-radius-clip) var(--er-radius-popover); padding:var(--er-space-item) var(--er-space-inset); font-weight:400; line-height:1.5 }
+.mention { font-weight:500; padding:1px 4px; border-radius:4px; background:color-mix(in srgb,var(--accent) 13%, transparent); -webkit-box-decoration-break:clone }
+.mention > span { margin-right:2px; font-weight:600 }
+.is-assistant { align-self:stretch; padding:0 1px }
+.delivery { width:100%; pointer-events:none }
+.response { color:var(--aui-ink); width:100% }
+.markdown { white-space:normal; line-height:1.65; font-variant-numeric:tabular-nums; --rule:color-mix(in srgb,var(--aui-ink) 14%,transparent); --tint:color-mix(in srgb,var(--aui-ink) 6%,transparent) }
+.markdown :is(p,h1,h2,h3,h4,h5,h6,ol,ul,table,blockquote,pre,hr) { margin:0 0 .82em }
+.markdown :last-child { margin-bottom:0 }
+.markdown :is(h1,h2,h3,h4,h5,h6) { font-size:1.06em; font-weight:640; line-height:1.4; margin-top:1.2em; margin-bottom:.5em }
+.markdown h1 { font-size:1.24em }
+.markdown h2 { font-size:1.14em }
+.markdown > :first-child { margin-top:0 }
+.markdown strong { font-weight:650 }
+.markdown :is(ul,ol) { padding-inline-start:1.45em }
+.markdown li+li { margin-top:.36em }
+.markdown li::marker { color:var(--aui-muted) }
+.markdown blockquote { margin-inline:0; padding-inline-start:.82em; border-inline-start:2px solid var(--aui-muted); color:var(--aui-muted) }
+.markdown hr { height:1px; border:0; background:var(--rule) }
+.markdown code { font: .92em/1.6 ui-monospace,monospace; padding:.12em .3em; border-radius:4px; background:var(--tint); white-space:pre-wrap }
+.markdown pre { padding:10px; background:var(--tint); border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere }
+.markdown pre code { background:none; padding:0 }
+.markdown table { width:100%; border-collapse:separate; border-spacing:0; border:1px solid var(--rule); border-radius:8px; overflow:hidden; font-size:.95em; line-height:1.55 }
+.markdown :is(th,td) { text-align:start; vertical-align:top; padding:.56em .62em; overflow-wrap:anywhere }
+.markdown th { background:var(--tint); font-weight:600 }
+.markdown td { border-top:1px solid var(--rule) }
+.markdown :is(td,th)+:is(td,th) { border-inline-start:1px solid var(--rule) }
+.markdown table:has(tr:first-child>th:nth-child(2):last-child) :is(th,td):first-child { width:34%; min-width:7.65em; font-variant-numeric:tabular-nums }
+.markdown table:has(tr:first-child>th:nth-child(2):last-child) td:first-child { color:var(--aui-muted); font-size:.96em }
+@media (max-width:305px) { body {font-size:var(--er-control)} .request {padding:8px 10px} article+article {margin-top:16px} }
+@media (prefers-contrast:more) { .request {box-shadow:inset 0 0 0 1px var(--aui-muted)} }
+#dialog .ui-tlc { --ui-tlc-accent:var(--accent); --ui-tlc-shine:var(--shine); max-width:100%; overflow:hidden }
+#dialog[data-reduce] *, #dialog[data-reduce] *:before, #dialog[data-reduce] *:after { animation:none!important; transition:none!important }
+@media (prefers-reduced-motion: reduce) { *, *:before, *:after { animation:none!important; transition:none!important } }
+</style>
+</head><body><div id="dialog" role="log" aria-live="polite"></div><script>/*BUNDLE*/</script></body></html>

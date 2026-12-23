@@ -8,6 +8,11 @@ final class PreviewSurface: NSView {
     private let model: EditorModel
     private var link: CADisplayLink?
     private var current: CVPixelBuffer?
+    /// During live playback let AVPlayerLayer consume the player's video clock
+    /// directly. AVPlayerItemVideoOutput is still used for paused frames and
+    /// scrubbing, but on some long-GOP camera originals its host-time polling
+    /// can keep presenting the first buffer while the player continues to run.
+    private var playbackLayer: AVPlayerLayer?
 
     init(model: EditorModel) {
         self.model = model
@@ -16,6 +21,11 @@ final class PreviewSurface: NSView {
         layer?.backgroundColor = NSColor.black.cgColor
         layer?.contentsGravity = .resize
         layer?.minificationFilter = .trilinear
+        let playback = AVPlayerLayer(player: model.engine.player)
+        playback.videoGravity = .resizeAspect
+        playback.isHidden = true
+        layer?.addSublayer(playback)
+        playbackLayer = playback
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -68,11 +78,31 @@ final class PreviewSurface: NSView {
     // Resized to a new shape: the frame showing is hidden if it no longer fits (the new one follows).
     override func layout() {
         super.layout()
+        playbackLayer?.frame = bounds
         if let current, !fits(current) { show(nil) }
+    }
+
+    private func updatePlaybackLayer(isPlaying: Bool, empty: Bool) {
+        guard let playbackLayer else { return }
+        let player = model.engine.player
+        if playbackLayer.player !== player { playbackLayer.player = player }
+        let live = isPlaying && !empty
+        playbackLayer.isHidden = !live
+        if live {
+            // The AVPlayerLayer is the source of truth while playing. Clear the
+            // paused pixel-buffer contents so the two render paths never stack.
+            layer?.contents = nil
+        }
     }
 
     @objc private func step(_ sender: CADisplayLink) {
         let empty = model.engine.isEmpty
+        let isPlaying = model.engine.isPlaying
+        updatePlaybackLayer(isPlaying: isPlaying, empty: empty)
+        if isPlaying && !empty {
+            model.tick()
+            return
+        }
         let buffer = empty ? nil : model.engine.pullFrame()
         if let buffer {
             current = buffer
@@ -123,7 +153,19 @@ struct PreviewView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        GeometryReader { bounds in
+            preview(size:bounds.size)
+        }
+        .background(model.viewerOnly ? Color.black : Theme.bg)
+    }
+
+    private func preview(size:CGSize) -> some View {
+        let short = size.height < 355
+        let stripHeight:CGFloat = short ? 79 : 96
+        let available = max(1,size.width - 32)
+        let pictureHeight = max(1,size.height - 16 - stripHeight - 14)
+        let width = min(available,max(480,pictureHeight * model.project.aspect))
+        return VStack(spacing: 0) {
             GeometryReader { geo in
                 let aspect = model.project.aspect
                 let fit = min(geo.size.width, geo.size.height * aspect)
@@ -146,10 +188,14 @@ struct PreviewView: View {
             .padding(.horizontal, 16)
             .padding(.top, 16)
 
-            // The bar takes the whole space under the picture, so its controls sit in the middle of it.
-            TransportBar(model: model, clock: model.clock, meters: model.meters, zoom: $zoom)
+            if model.sourceReviewID != nil {
+                SourceShelf(model:model,browser:model.browser,width:width,short:short,zoom:$zoom)
+                    .frame(maxWidth:.infinity,alignment:.center)
+                    .frame(height:stripHeight).padding(.horizontal,16).padding(.top,6).padding(.bottom,8)
+            } else {
+                TransportBar(browser:model.browser, model: model, clock: model.clock, meters: model.meters, zoom: $zoom)
+            }
         }
-        .background(model.viewerOnly ? Color.black : Theme.bg)
     }
 
     @ViewBuilder private func picture(w: CGFloat, h: CGFloat) -> some View {
@@ -159,6 +205,9 @@ struct PreviewView: View {
                         .frame(width: w, height: h)
                         // Square, as the export is, with its faint edge drawn just outside the picture, not over it.
                         .overlay(Rectangle().inset(by: -0.5).stroke(Theme.ink.opacity(0.05), lineWidth: 1))
+                    if !model.isPlaying, source.current == nil, !model.project.captionTracks.isEmpty {
+                        CaptionSelection(model:model,clock:model.clock,frame:CGSize(width:w,height:h))
+                    }
                     // A hovered media frame replaces the import prompt even on an empty timeline.
                     if model.project.clips.isEmpty, source.current == nil {
                         EmptyViewerPrompt(hasMedia: !model.project.assets.isEmpty) { model.showImportPanel() }
@@ -175,24 +224,15 @@ struct PreviewView: View {
                 }
                 .frame(width: w, height: h, alignment: .topLeading)
                 .coordinateSpace(name: "viewer")
+                .onTapGesture {
+                    if model.sourceReviewID != nil { model.focusSourceControls() }
+                    else { model.focusArea(.timeline) }
+                }
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 2, coordinateSpace: .named("viewer"))
                         .onChanged { v in
-                            // Picked captions: all of them move together, as they share one place.
-                            if target == nil, model.captionsFocused || !model.captionSelection.isEmpty, let style = model.project.captions?.style {
-                                if moveStart == nil { moveStart = (style.across, style.y) }
-                                guard let s = moveStart else { return }
-                                let width = Double(model.project.width), height = Double(model.project.height)
-                                let nx = (min(1, max(0, s.x + Double(v.translation.width / w))) * width).rounded() / width
-                                let ny = (min(0.95, max(0.1, s.y + Double(v.translation.height / h))) * height).rounded() / height
-                                model.setCaptionStyle(live: true) {
-                                    $0.x = abs(nx - CaptionStyle.restingAcross($0.alignment)) * width < 0.5 ? nil : nx
-                                    $0.y = ny
-                                }
-                                return
-                            }
-                            guard let c = target else { return }
+                            guard model.captionMove == nil, source.current == nil, model.sourceReviewID == nil, let c = target else { return }
                             if c.kind == .text {
                                 if moveStart == nil { moveStart = (c.text.x, c.text.y) }
                                 guard let s = moveStart else { return }
@@ -369,6 +409,7 @@ private struct MaskHandles: View {
 }
 
 struct TransportBar: View {
+    @ObservedObject var browser: SourceBrowser
     @ObservedObject var model: EditorModel
     let clock: Clock
     /// Redraws the times when Show time as changes.
@@ -376,65 +417,106 @@ struct TransportBar: View {
     let meters: MeterState
     @Binding var zoom: Double?
 
-    private static let zooms: [(String, Double?)] = [("Fit", nil), ("25%", 0.25), ("50%", 0.5), ("100%", 1), ("200%", 2)]
+    private static let zooms: [(String, Double?)] = [(ui("适应","Fit"), nil), ("25%", 0.25), ("50%", 0.5), ("100%", 1), ("200%", 2)]
 
     var body: some View {
-        let fps = model.project.fps
-        ZStack {
-            HStack(alignment: .center, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    LiveTimecodeField(clock: clock, fps: fps) { model.seek(to: $0) }
-                    Text("/ " + Timecode.string(model.project.duration, fps: fps))
-                        .font(Theme.mono(11.5, .regular))
-                        .foregroundStyle(Theme.textFaint)
-                }
-                Spacer()
-                IconButton(symbol: "repeat", active: model.loop, size: 28, help: "Loop Playback (L)") { model.loop.toggle() }
-                // Output level, left and right.
-                HStack(spacing: 2) {
-                    LevelMeter(meters: meters, side: .left).frame(width: 4)
-                    LevelMeter(meters: meters, side: .right).frame(width: 4)
-                }
-                .frame(height: 24)
-                .padding(.horizontal, 4)
-                .help("Output level, left and right")
-                Menu {
-                    ForEach(Self.zooms, id: \.0) { item in
-                        Button(item.0) { zoom = item.1 }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(Self.zooms.first { $0.1 == zoom }?.0 ?? "Fit")
-                            .font(.system(size: 11.5, weight: .medium))
-                        Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold))
-                    }
-                    .foregroundStyle(Theme.textDim)
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.field))
-                    .contentShape(Rectangle())
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Viewer zoom")
-                IconButton(symbol: model.viewerOnly ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                           size: 28, help: model.viewerOnly ? "Exit Full Screen (F or Esc)" : "Full Screen Viewer (F)") {
-                    model.toggleViewerFullScreen()
+        GeometryReader { geo in
+            let narrow = geo.size.width < 790
+            let compact = geo.size.width < 620
+            HStack(spacing:8) {
+                times(stacked:narrow)
+                Spacer(minLength:0)
+                if compact {
+                    transport(compact:true)
+                    Spacer(minLength:0)
+                    Menu {
+                        Button(ui("上一个剪辑点","Previous edit")) { if !model.performSource(.goToStart) { model.jumpToEdit(forward:false) } }
+                        Button(ui("下一个剪辑点","Next edit")) { if !model.performSource(.goToEnd) { model.jumpToEdit(forward:true) } }
+                        Toggle(ui("循环播放","Loop"),isOn:$model.loop)
+                        Menu(ui("预览缩放","Viewer zoom")) {
+                            ForEach(Self.zooms,id:\.0) { item in Button(item.0) { zoom = item.1 } }
+                        }
+                        Button(model.viewerOnly ? ui("退出全屏","Exit full screen") : ui("全屏预览","Full screen")) { model.toggleViewerFullScreen() }
+                    } label: { Image(systemName:"ellipsis") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel(ui("播放和缩放选项","Playback and zoom options"))
+                } else {
+                    options
                 }
             }
-            HStack(alignment: .center, spacing: 4) {
-                IconButton(symbol: "backward.end.fill", size: 32, help: "Previous Edit (↑ or ⇧←)") { model.jumpToEdit(forward: false) }
-                IconButton(symbol: "backward.frame.fill", size: 32, help: "Back One Frame (←)") { model.step(frames: -1) }
-                PlayButton(playing: model.isPlaying) { model.togglePlay() }
-                    .padding(.horizontal, 10)
-                IconButton(symbol: "forward.frame.fill", size: 32, help: "Forward One Frame (→)") { model.step(frames: 1) }
-                IconButton(symbol: "forward.end.fill", size: 32, help: "Next Edit (↓ or ⇧→)") { model.jumpToEdit(forward: true) }
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+            .overlay { if !compact { transport(compact:false) } }
+            .padding(.horizontal,compact ? 10 : 16)
+        }
+        .frame(height:76)
+    }
+
+    private func times(stacked: Bool) -> some View {
+        let fps = model.project.fps
+        let layout = stacked ? AnyLayout(VStackLayout(alignment:.leading,spacing:1))
+                             : AnyLayout(HStackLayout(alignment:.firstTextBaseline,spacing:10))
+        return layout {
+            if model.editorArea == .media, let a = browser.target {
+                Text(Timecode.string(browser.range.time, fps:a.fps > 0 ? a.fps : fps))
+                    .font(Theme.mono(16,.medium)).foregroundStyle(Theme.text)
+                WorkspaceLabel(text:ui("源素材","Source"))
+            } else {
+            LiveTimecodeField(clock:clock,fps:fps) { model.seek(to:$0) }
+            Text((stacked ? "" : "/ ") + Timecode.string(model.project.duration,fps:fps))
+                .font(Theme.mono(11.5,.regular)).foregroundStyle(Theme.textFaint)
+                .accessibilityLabel(ui("总时长 ","Duration ") + Timecode.string(model.project.duration,fps:fps))
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 76)
+    }
+
+    private var options: some View {
+        HStack(spacing:10) {
+            IconButton(symbol: "repeat", active: model.loop, size: 28, help: ui("循环播放 (L)","Loop (L)")) { model.loop.toggle() }
+            // Output level, left and right.
+            HStack(spacing: 2) {
+                LevelMeter(meters: meters, side: .left).frame(width: 4)
+                LevelMeter(meters: meters, side: .right).frame(width: 4)
+            }
+            .frame(height: 24)
+            .padding(.horizontal, 4)
+            .help(ui("左右声道电平","Stereo levels"))
+            Menu {
+                ForEach(Self.zooms, id: \.0) { item in
+                    Button(item.0) { zoom = item.1 }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(Self.zooms.first { $0.1 == zoom }?.0 ?? ui("适应","Fit"))
+                        .font(.system(size: 11.5, weight: .medium))
+                    Image(systemName: "chevron.down").font(.system(size: 7.5, weight: .bold))
+                }
+                .foregroundStyle(Theme.textDim)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.field))
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help(ui("预览缩放","Viewer zoom"))
+            IconButton(symbol: model.viewerOnly ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                       size: 28, help: model.viewerOnly ? ui("退出全屏（F 或 Esc）","Exit Full Screen (F or Esc)") : ui("全屏预览 (F)","Full screen (F)")) {
+                model.toggleViewerFullScreen()
+            }
+        }
+    }
+
+    private func transport(compact: Bool) -> some View {
+        HStack(alignment: .center, spacing: 4) {
+            if !compact { IconButton(symbol: "backward.end.fill", size: 32, help: ui("上一个剪辑点 (↑ 或 ⇧←)","Previous edit (↑ or ⇧←)")) { model.jumpToEdit(forward:false) } }
+            IconButton(symbol: "backward.frame.fill", size: 32, help: ui("后退一帧 (←)","Previous frame (←)")) { KeyCommands.perform(.stepBack,model) }
+            PlayButton(playing: model.editorArea == .media ? browser.playing : model.isPlaying) { model.togglePlay() }
+                .padding(.horizontal,compact ? 0 : 10)
+            IconButton(symbol: "forward.frame.fill", size: 32, help: ui("前进一帧 (→)","Next frame (→)")) { KeyCommands.perform(.stepForward,model) }
+            if !compact { IconButton(symbol: "forward.end.fill", size: 32, help: ui("下一个剪辑点 (↓ 或 ⇧→)","Next edit (↓ or ⇧→)")) { model.jumpToEdit(forward:true) } }
+        }
     }
 }
 
@@ -454,10 +536,14 @@ private struct SourceFrame: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if a.kind == .audio {
+                Color.black
+                Image(systemName:"waveform").font(.system(size:40,weight:.light))
+                    .foregroundStyle(.white.opacity(0.5)).frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             HStack(spacing: 6) {
                 // Trimming a clip's edge: just the time (the clip is the one being dragged).
-                if current.note == nil { Text(a.name).font(.system(size: 11.5, weight: .semibold)) }
+                if current.note == nil || current.note == ui("源素材","Source") { Text(a.name).font(.system(size: 11.5, weight: .semibold)) }
                 Text(Timecode.string(current.time, fps: fps)).font(Theme.mono(11.5, .regular))
                     .foregroundStyle(Color(hex: current.note == nil ? 0x9A9A96 : 0xF2F2F0))
             }
@@ -507,13 +593,13 @@ private struct EmptyViewerPrompt: View {
                 }
                 .frame(width: 96, height: 70)
                 // Centred when they wrap (a vertical frame is narrow), and kept off the dashed edge.
-                Text(hasMedia ? "Drag media from the library to the timeline" : "Drop video, audio or images anywhere")
+                Text(hasMedia ? ui("将素材拖到时间线","Drag media from the library to the timeline") : ui("在这里放入视频、音频或图片","Drop video, audio or images anywhere"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(text)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(hasMedia ? "or double-click it to add it at the playhead"
-                              : "or press ⌘I to import  ·  MP4, MOV, MKV, WebM, WAV, MP3, JPG, PNG")
+                Text(hasMedia ? ui("或双击素材，将它加到播放头处","or double-click it to add it at the playhead")
+                              : ui("或按 ⌘I 导入  ·  MP4、MOV、MKV、WebM、WAV、MP3、JPG、PNG","or press ⌘I to import  ·  MP4, MOV, MKV, WebM, WAV, MP3, JPG, PNG"))
                     .font(.system(size: 11.5))
                     .foregroundStyle(faint)
                     .multilineTextAlignment(.center)
@@ -528,7 +614,7 @@ private struct EmptyViewerPrompt: View {
             )
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(WorkspaceMotion.control(hovering), value: hovering)
             .onTapGesture { if !hasMedia { onImport() } }
             .frame(width: g.size.width, height: g.size.height)
         }
@@ -582,7 +668,7 @@ private struct TimecodeField: View {
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.text.opacity(editing ? 0.85 : 0)))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .onTapGesture {
             guard !editing else { return }
             text = Timecode.string(time, fps: fps)
@@ -590,7 +676,7 @@ private struct TimecodeField: View {
             focused = true
         }
         .padding(.leading, -7)
-        .help("Click to type a time")
+        .help(ui("点击输入时间码","Click to enter timecode"))
     }
 
     private func commit() {
@@ -616,12 +702,12 @@ private struct PlayButton: View {
                 .padding(5)
                 .background(Circle().fill(Theme.transport).overlay(Circle().strokeBorder(Theme.ink.opacity(0.05))))
                 .scaleEffect(hovering ? 1.05 : 1)
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(WorkspaceMotion.control(hovering), value: hovering)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .help("Play / Pause (Space)")
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
+        .help(ui("播放或暂停（空格）","Play or pause (Space)"))
     }
 }

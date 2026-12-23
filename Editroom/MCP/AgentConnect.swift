@@ -38,10 +38,10 @@ enum AgentApp: String, CaseIterable, Identifiable {
 ///
 /// - Claude: Editroom makes a Claude extension (an .mcpb file) and opens it in Claude, which asks the
 ///   person to install it.
-/// - ChatGPT: adds an `[mcp_servers.editroom]` section to Codex's settings (~/.codex/config.toml),
+/// - ChatGPT: adds an `[mcp_servers.zsir-editroom]` section to Codex's settings (~/.codex/config.toml),
 ///   used by Codex in the ChatGPT app.
 /// - Claude Code: runs `claude mcp add` for this user.
-/// - Antigravity: adds `editroom` to its MCP servers (~/.gemini/config/mcp_config.json).
+/// - Antigravity: adds `zsir-editroom` to its MCP servers (~/.gemini/config/mcp_config.json).
 ///
 /// Every route starts Editroom's own connection program, `Editroom --mcp` (see MCPBridge).
 @MainActor
@@ -67,14 +67,15 @@ final class AgentConnect: ObservableObject {
     static let claudeBundleID = "com.anthropic.claudefordesktop"
     static let chatgptBundleIDs = ["com.openai.codex", "com.openai.chat"]
     static let antigravityBundleID = "com.google.antigravity"
-    static let editroomBundleID = Bundle.main.bundleIdentifier ?? "com.wonderassembly.Editroom"
+    static let editroomBundleID = Bundle.main.bundleIdentifier ?? "com.billzhuang.zsir.editroom"
 
     private var watch: Timer?
 
     // MARK: Status
 
+    /// Reading availability (including opening the interview panel) never
+    /// repoints external clients to the app that's doing the check.
     func refresh() {
-        followMove()
         for app in AgentApp.allCases {
             if case .working = states[app] { continue }
             states[app] = status(of: app)
@@ -121,10 +122,13 @@ final class AgentConnect: ObservableObject {
                 switch app {
                 case .claude:
                     claudeAppOff = false
+                    try registrations.issue("claude-app")
                     // Installed already (and only turned off here): nothing more to do.
                     if !claudeExtensionInstalled { try connectClaude() }
                 case .chatgpt: try connectCodex()
-                case .claudeCode: try await runClaudeCLI(["mcp", "add", "--scope", "user", "--transport", "http", "editroom", MCPServer.endpoint])
+                case .claudeCode:
+                    let launcher = try writeLauncher(in:supportFolder.appendingPathComponent("claude-code",isDirectory:true), from:"claude-code")
+                    try await runClaudeCLI(["mcp","add","--scope","user","--transport","stdio","zsir-editroom","--","/bin/sh",launcher.path])
                 case .antigravity: try setAntigravity(on: true)
                 }
                 if app == .claude, openInClaude, !claudeExtensionInstalled {
@@ -141,6 +145,9 @@ final class AgentConnect: ObservableObject {
 
     func disconnect(_ app: AgentApp) {
         states[app] = .working
+        MCPServer.shared.revoke(app.connectionName)
+        do { try registrations.revoke(app.connectionName) }
+        catch { states[app] = .failed("连接未能完全移除，请重试。"); return }
         Task {
             do {
                 switch app {
@@ -148,7 +155,7 @@ final class AgentConnect: ObservableObject {
                     // Claude keeps its own list of extensions; Editroom stops answering this one.
                     claudeAppOff = true
                 case .chatgpt: try disconnectCodex()
-                case .claudeCode: try await runClaudeCLI(["mcp", "remove", "--scope", "user", "editroom"])
+                case .claudeCode: try await runClaudeCLI(["mcp", "remove", "--scope", "user", "zsir-editroom"])
                 case .antigravity: try setAntigravity(on: false)
                 }
                 states[app] = status(of: app)
@@ -168,7 +175,7 @@ final class AgentConnect: ObservableObject {
 
     /// Opens the Claude extension in Claude again (if its install box was closed).
     func reopenClaude() {
-        let file = supportFolder.appendingPathComponent("Editroom.mcpb")
+        let file = supportFolder.appendingPathComponent("zsir-editroom.mcpb")
         guard let claude = Self.appURL(Self.claudeBundleID), FileManager.default.fileExists(atPath: file.path) else { return connect(.claude) }
         NSWorkspace.shared.open([file], withApplicationAt: claude, configuration: NSWorkspace.OpenConfiguration())
     }
@@ -193,23 +200,28 @@ final class AgentConnect: ObservableObject {
 
     // MARK: The program each app starts
 
+    var registrations: AgentRegistration { AgentRegistration(home:home) }
+
     private var supportFolder: URL {
-        home.appendingPathComponent("Library/Application Support/Editroom/Agents", isDirectory: true)
+        home.appendingPathComponent("Library/Application Support/zsir-editroom/Agents", isDirectory: true)
     }
 
     /// A small script that starts Editroom's connection program, finding Editroom even if it has moved.
     /// `from` tells Editroom which app is calling (so a disconnected one can be turned away).
-    static func launcherScript(from: String = "") -> String {
-        let binary = Bundle.main.executableURL?.path ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
+    static func launcherScript(from: String = "",registration: URL? = nil) -> String {
+        let identity = registration.map { "export EDITROOM_CONNECTION=\"$(/bin/cat " + shellQuote($0.path) + " 2>/dev/null)\"" } ?? ""
+        let executable = (Bundle.main.object(forInfoDictionaryKey: "CFBundleExecutable") as? String) ?? Bundle.main.executableURL?.lastPathComponent ?? "zsir-editroom"
+        let binary = Bundle.main.executableURL?.path ?? "/Applications/zsir-editroom.app/Contents/MacOS/\(executable)"
         return """
         #!/bin/sh
-        # Starts Editroom's connection for AI apps (Claude, ChatGPT's Codex).
+        # Starts zsir-editroom's connection for AI apps (Claude, ChatGPT's Codex).
         app=\(shellQuote(binary))
         if [ ! -x "$app" ]; then
           found=$(/usr/bin/mdfind 'kMDItemCFBundleIdentifier == "\(editroomBundleID)"' | /usr/bin/head -n 1)
-          [ -n "$found" ] && app="$found/Contents/MacOS/Editroom"
+          [ -n "$found" ] && app="$found/Contents/MacOS/\(executable)"
         fi
-        [ -x "$app" ] || app="/Applications/Editroom.app/Contents/MacOS/Editroom"
+        [ -x "$app" ] || app="/Applications/zsir-editroom.app/Contents/MacOS/\(executable)"
+        \(identity)
         exec "$app" --mcp\(from.isEmpty ? "" : " --from \(from)")
 
         """
@@ -222,33 +234,66 @@ final class AgentConnect: ObservableObject {
     /// Writes the launcher (refreshed every time, in case Editroom moved) and returns its path.
     private func writeLauncher(in folder: URL, from: String = "") throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent("editroom-mcp")
-        try Self.launcherScript(from: from).write(to: url, atomically: true, encoding: .utf8)
+        let url = folder.appendingPathComponent("zsir-editroom-mcp")
+        try registrations.issue(from)
+        try Self.launcherScript(from:from,registration:registrations.file(from)).write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         return url
     }
 
     private static var followed = false
 
-    /// Editroom moved, or a new copy runs from somewhere else: the launchers the AI apps already have
-    /// are pointed at this copy (once a launch), so they don't go on starting an old one.
-    private func followMove() {
-        guard !Self.followed, !CommandLine.arguments.contains("--selftest") else { return }
+    /// Only the primary external MCP host may update its own linked launchers.
+    /// Test windows, secondary copies and the built-in CLI have no such role.
+    static func canFollowMove(arguments: [String], bundle: String, enabled: Bool,
+                              listeningPort: UInt16?, fromSettings: Bool) -> Bool {
+        guard enabled, listeningPort == MCPServer.port,
+              !arguments.contains(where: { ["--open","--selftest","--mcp"].contains($0) }) else { return false }
+        return bundle == "com.billzhuang.zsir.editroom" ||
+            (fromSettings && bundle == "com.billzhuang.zsir.editroom.dev")
+    }
+
+    func followMove(fromSettings: Bool) {
+        let server = MCPServer.shared
+        guard !Self.followed, Self.canFollowMove(arguments:CommandLine.arguments,bundle:Self.editroomBundleID,
+            enabled:server.enabled,listeningPort:server.listeningPort,fromSettings:fromSettings) else { return }
         Self.followed = true
         let fm = FileManager.default
-        var launchers = [(supportFolder.appendingPathComponent("editroom-mcp"), "codex"),
-                         (supportFolder.appendingPathComponent("antigravity/editroom-mcp"), "antigravity")]
+        var launchers = [(supportFolder.appendingPathComponent("zsir-editroom-mcp"), "codex"),
+                         (supportFolder.appendingPathComponent("antigravity/zsir-editroom-mcp"), "antigravity"),
+                         (supportFolder.appendingPathComponent("claude-code/zsir-editroom-mcp"), "claude-code")]
         let extensions = claudeSupport.appendingPathComponent("Claude Extensions", isDirectory: true)
         for item in (try? fm.contentsOfDirectory(at: extensions, includingPropertiesForKeys: nil)) ?? [] {
             if let data = try? Data(contentsOf: item.appendingPathComponent("manifest.json")),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               json["name"] as? String == "editroom" {
-                launchers.append((item.appendingPathComponent("server/editroom-mcp"), "claude-app"))
+               json["name"] as? String == "zsir-editroom" {
+                launchers.append((item.appendingPathComponent("server/zsir-editroom-mcp"), "claude-app"))
             }
         }
         for (url, from) in launchers {
             guard let now = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            let want = Self.launcherScript(from: from)
+            // Migrate only launchers generated by Editroom that are still linked
+            // in that client's configuration. Revoked launchers are never revived.
+            guard now.contains("# Starts zsir-editroom's connection for AI apps"),
+                  now.contains("exec \"$app\" --mcp --from \(from)") else { continue }
+            if !registrations.exists(from) {
+                guard !now.contains("EDITROOM_CONNECTION") else { continue }
+                let linked: Bool
+                switch from {
+                case "codex":
+                    let text = (try? String(contentsOf:codexConfig,encoding:.utf8)) ?? ""
+                    let section = text.components(separatedBy:Self.codexHeader).dropFirst().first?.components(separatedBy:"\n[")[0] ?? ""
+                    linked = section.contains("args = [\(Self.tomlString(url.path))]") && section.contains("command = \"/bin/sh\"")
+                case "antigravity":
+                    let config = antigravityServers().servers["zsir-editroom"] as? [String:Any]
+                    linked = config?["args"] as? [String] == [url.path] && config?["command"] as? String == "/bin/sh"
+                case "claude-app": linked = claudeExtensionInstalled && !claudeAppOff
+                default: linked = false
+                }
+                guard linked else { continue }
+                do { try registrations.issue(from) } catch { continue }
+            }
+            let want = Self.launcherScript(from:from,registration:registrations.file(from))
             guard now != want else { continue }
             try? want.write(to: url, atomically: true, encoding: .utf8)
             try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
@@ -265,16 +310,16 @@ final class AgentConnect: ObservableObject {
         return (all, all["mcpServers"] as? [String: Any] ?? [:])
     }
 
-    var antigravityConnected: Bool { antigravityServers().servers["editroom"] != nil }
+    var antigravityConnected: Bool { antigravityServers().servers["zsir-editroom"] != nil }
 
     /// Adds or takes out Editroom's entry; every other server, and anything else in the file, stays as it was.
     func setAntigravity(on: Bool) throws {
         var (all, servers) = antigravityServers()
         if on {
             let launcher = try writeLauncher(in: supportFolder.appendingPathComponent("antigravity", isDirectory: true), from: "antigravity")
-            servers["editroom"] = ["command": "/bin/sh", "args": [launcher.path]]
+            servers["zsir-editroom"] = ["command": "/bin/sh", "args": [launcher.path]]
         } else {
-            servers["editroom"] = nil
+            servers["zsir-editroom"] = nil
         }
         all["mcpServers"] = servers
         try FileManager.default.createDirectory(at: antigravityConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -295,13 +340,13 @@ final class AgentConnect: ObservableObject {
             let manifest = item.appendingPathComponent("manifest.json")
             if let data = try? Data(contentsOf: manifest),
                let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               json["name"] as? String == "editroom" { return true }
+               json["name"] as? String == "zsir-editroom" { return true }
         }
         // Set up by hand in Claude's settings file.
         let config = claudeSupport.appendingPathComponent("claude_desktop_config.json")
         if let data = try? Data(contentsOf: config),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           (json["mcpServers"] as? [String: Any])?["editroom"] != nil { return true }
+           (json["mcpServers"] as? [String: Any])?["zsir-editroom"] != nil { return true }
         return false
     }
 
@@ -327,26 +372,26 @@ final class AgentConnect: ObservableObject {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         var manifest: [String: Any] = [
             "manifest_version": "0.3",
-            "name": "editroom",
-            "display_name": "Editroom",
+            "name": "zsir-editroom",
+            "display_name": "zsir-editroom",
             "version": Self.semver(version),
-            "description": "Edit your videos in Editroom: cut, trim, arrange, grade, add titles and music.",
-            "long_description": "Lets Claude edit in Editroom, the video editor on your Mac. Claude gets its own cursor in Editroom, so you can watch every edit, and each one can be undone. Editroom opens by itself when Claude needs it.",
-            "author": ["name": "Editroom"],
+            "description": "Inspect media and prepare edits in zsir-editroom, the editor's pre-operation desk on your Mac.",
+            "long_description": "Lets an AI Agent inspect the open zsir-editroom project through its local MCP tools. It can read the timeline, list media, inspect contact sheets and exact source frames, and make reversible edits through the existing editor interaction model. Transcript, subtitle, multicam and NLE handoff workflows are being added in staged releases.",
+            "author": ["name": "zsir-editroom"],
             "server": [
                 "type": "binary",
-                "entry_point": "server/editroom-mcp",
-                "mcp_config": ["command": "/bin/sh", "args": ["${__dirname}/server/editroom-mcp"]],
+                "entry_point": "server/zsir-editroom-mcp",
+                "mcp_config": ["command": "/bin/sh", "args": ["${__dirname}/server/zsir-editroom-mcp"]],
             ],
             "tools": tools,
-            "keywords": ["video", "editing", "editroom"],
+            "keywords": ["video", "editing", "zsir-editroom", "media-understanding", "pre-edit"],
             "compatibility": ["platforms": ["darwin"]],
         ]
         if fm.fileExists(atPath: stage.appendingPathComponent("icon.png").path) { manifest["icon"] = "icon.png" }
         let json = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try json.write(to: stage.appendingPathComponent("manifest.json"))
 
-        let out = supportFolder.appendingPathComponent("Editroom.mcpb")
+        let out = supportFolder.appendingPathComponent("zsir-editroom.mcpb")
         try? fm.removeItem(at: out)
         let zip = Process()
         zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
@@ -391,14 +436,14 @@ final class AgentConnect: ObservableObject {
 
     var codexHome: URL { home.appendingPathComponent(".codex", isDirectory: true) }
     private var codexConfig: URL { codexHome.appendingPathComponent("config.toml") }
-    private static let codexHeader = "[mcp_servers.editroom]"
+    private static let codexHeader = "[mcp_servers.zsir-editroom]"
 
     var codexConnected: Bool {
         guard let text = try? String(contentsOf: codexConfig, encoding: .utf8) else { return false }
         return text.components(separatedBy: .newlines).contains { $0.trimmingCharacters(in: .whitespaces) == Self.codexHeader }
     }
 
-    /// The config with Editroom's section (and any `[mcp_servers.editroom.*]` under it) taken out.
+    /// The config with Editroom's section (and any `[mcp_servers.zsir-editroom.*]` under it) taken out.
     /// Every other line is left exactly as it was.
     static func removingEditroom(from text: String) -> String {
         var out: [String] = []
@@ -406,7 +451,7 @@ final class AgentConnect: ObservableObject {
         for line in text.components(separatedBy: "\n") {
             let t = line.trimmingCharacters(in: .whitespaces)
             if t.hasPrefix("[") {
-                skipping = t == codexHeader || t.hasPrefix("[mcp_servers.editroom.")
+                skipping = t == codexHeader || t.hasPrefix("[mcp_servers.zsir-editroom.")
             }
             if !skipping { out.append(line) }
         }
@@ -422,7 +467,7 @@ final class AgentConnect: ObservableObject {
         let existing = (try? String(contentsOf: codexConfig, encoding: .utf8)) ?? ""
         if !existing.isEmpty {
             // A copy of their settings as they were, just in case.
-            let backup = codexHome.appendingPathComponent("config.toml.before-editroom")
+            let backup = codexHome.appendingPathComponent("config.toml.before-zsir-editroom")
             if !fm.fileExists(atPath: backup.path) { try existing.write(to: backup, atomically: true, encoding: .utf8) }
         }
         var text = Self.removingEditroom(from: existing)
@@ -439,6 +484,7 @@ final class AgentConnect: ObservableObject {
     }
 
     func disconnectCodex() throws {
+        try registrations.revoke("codex")
         guard let existing = try? String(contentsOf: codexConfig, encoding: .utf8) else { return }
         try (Self.removingEditroom(from: existing) + "\n").write(to: codexConfig, atomically: true, encoding: .utf8)
     }
@@ -453,7 +499,7 @@ final class AgentConnect: ObservableObject {
         let file = home.appendingPathComponent(".claude.json")
         guard let data = try? Data(contentsOf: file),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return (json["mcpServers"] as? [String: Any])?["editroom"] != nil
+        return (json["mcpServers"] as? [String: Any])?["zsir-editroom"] != nil
     }
 
     /// The `codex` program: the one the ChatGPT app ships, or one installed on its own.

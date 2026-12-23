@@ -516,7 +516,7 @@ private struct MenuIcon: View {
             .background(Circle().fill(Theme.ink.opacity(hovering ? 0.12 : 0.07)))
             .contentShape(Circle())
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(WorkspaceMotion.control(hovering), value: hovering)
     }
 }
 

@@ -68,9 +68,11 @@ final class SourcePreviewState: ObservableObject {
         fetch(request, media: media)
     }
 
-    func endHover(owner: UUID? = nil) {
-        guard let active = hoverOwner, owner == nil || owner == active else { return }
-        clear()
+    @discardableResult func endHover(owner: UUID? = nil, keeping asset: UUID? = nil) -> Bool {
+        guard let active = hoverOwner, owner == nil || owner == active else { return false }
+        // Leaving the thumbnail for the filmstrip should not briefly uncover the timeline.
+        if let asset, current?.asset.id == asset { endFetch() } else { clear() }
+        return true
     }
 
     /// A trim without a cached frame uses the same coalesced file reads.

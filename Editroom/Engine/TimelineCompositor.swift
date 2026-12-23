@@ -446,8 +446,11 @@ class TimelineCompositor: NSObject, AVVideoCompositing {
             composed = composed.transformed(by: CGAffineTransform(translationX: -instruction.offset.x, y: -instruction.offset.y))
         }
         composed = composed.cropped(to: CGRect(origin: .zero, size: output))
-        for caption in instruction.captions where t >= caption.start && t < caption.end {
-            if let image = caption.image(output: output) { composed = image.composited(over: composed) }
+        if !instruction.captions.isEmpty {
+            let active = instruction.captions.filter { t >= $0.start && t < $0.end }
+            for placed in CaptionStack.compose(active,output:output) {
+                composed = placed.image.composited(over:composed)
+            }
         }
         return composed.cropped(to: CGRect(origin: .zero, size: output))
     }

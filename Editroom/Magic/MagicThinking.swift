@@ -148,7 +148,7 @@ final class MagicThinking: NSObject {
         hint.backgroundColor = NSColor.black.withAlphaComponent(0.7).cgColor
         hint.cornerRadius = 11
         hint.opacity = 0
-        hintText.string = "Press esc to cancel"
+        hintText.string = "按 Esc 停止"
         hintText.font = NSFont.systemFont(ofSize: 11, weight: .medium)
         hintText.fontSize = 11
         hintText.foregroundColor = NSColor.white.withAlphaComponent(0.75).cgColor
@@ -385,11 +385,14 @@ final class MagicThinking: NSObject {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let size = root.bounds.size
-        // The app dims, all but the Magic button (Stop).
+        // Keep conversation progress, panel navigation and the distinct stop action readable.
         let path = CGMutablePath()
         path.addRect(CGRect(origin: .zero, size: size))
         if let b = buttonRect {
             path.addRoundedRect(in: b.insetBy(dx: -3, dy: -3), cornerWidth: b.height / 2 + 3, cornerHeight: b.height / 2 + 3)
+        }
+        for key in ["magicStop", "agentPanel"] {
+            if let rect = MagicAnchors.rect(key) { path.addRect(toOverlay(rect)) }
         }
         dim.path = path
         dim.frame = root.bounds
@@ -561,6 +564,13 @@ enum MagicLock {
     static func judge(_ e: NSEvent, in window: NSWindow?, allowSpace: Bool) -> Verdict {
         guard let window, e.window === window else { return .pass }
         let button = MagicAnchors.rect("magicButton")
+        if e.type == .leftMouseDown || e.type == .scrollWheel {
+            let position = e.locationInWindow
+            if e.type == .leftMouseDown, MagicAnchors.rect("magicStop")?.contains(position) == true { return .stop }
+            if button?.contains(position) == true || MagicAnchors.rect("agentPanel")?.contains(position) == true {
+                return .pass
+            }
+        }
         switch e.type {
         case .keyDown:
             if e.keyCode == 53 { return .stop }
@@ -569,7 +579,6 @@ enum MagicLock {
             if allowSpace, e.keyCode == 49, mods.isEmpty { return .pass }
             return .blocked
         case .leftMouseDown:
-            if let button, button.contains(e.locationInWindow) { return .stop }
             // The title strip, left of the Magic button (Export is to its right).
             let fromTop = window.frame.height - e.locationInWindow.y
             if fromTop < 50, e.locationInWindow.x < (button?.minX ?? window.frame.width - 200) { return .pass }

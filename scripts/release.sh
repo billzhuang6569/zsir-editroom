@@ -1,28 +1,34 @@
 #!/bin/zsh
-# Builds a signed, notarized Editroom DMG that opens without warnings on any Mac: dist/Editroom-<version>.dmg.
+# Builds a signed, notarized zsir-editroom DMG that opens without warnings on any Mac.
 # Then scripts/publish.sh puts it on GitHub and in the update feed.
 #
 # Needs, all kept out of this repository:
 #   - a "Developer ID Application" certificate in the login keychain
 #   - notarization credentials saved once with:
-#       xcrun notarytool store-credentials "editroom-notary" --apple-id "…" --team-id 3E4X3B9Z9T
+#       xcrun notarytool store-credentials "zsir-editroom-notary" --apple-id "…" --team-id "…"
 #   - create-dmg (brew install create-dmg)
 # Raise MARKETING_VERSION and CURRENT_PROJECT_VERSION in the project before each release: Sparkle compares the build number.
 # The DMG window background is scripts/dmg/background.png (600 × 380) and background@2x.png (1200 × 760).
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP=Editroom
-TEAM=3E4X3B9Z9T
+XCODEPROJ="$PROJECT_DIR/Editroom.xcodeproj"
+APP=zsir-editroom
 IDENTITY="Developer ID Application"
-NOTARY_PROFILE=editroom-notary
+NOTARY_PROFILE="${NOTARY_PROFILE:-zsir-editroom-notary}"
 # Built outside Dropbox: the extended attributes it adds to files make code signing fail.
-WORK="$HOME/Library/Caches/EditroomRelease"
+WORK="$HOME/Library/Caches/ZsirEditroomRelease"
 DIST="$PROJECT_DIR/dist"
+
+if [[ -z "${DEVELOPMENT_TEAM:-}" ]]; then
+  echo "Set DEVELOPMENT_TEAM to the Team ID used for this signed release." >&2
+  exit 1
+fi
+SIGNING_ARGS=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" "DEVELOPMENT_TEAM=$DEVELOPMENT_TEAM")
 
 command -v create-dmg >/dev/null || { echo "create-dmg is missing: brew install create-dmg"; exit 1 }
 
-settings=$(xcodebuild -project "$PROJECT_DIR/$APP.xcodeproj" -scheme "$APP" -configuration Release -showBuildSettings 2>/dev/null)
+settings=$(xcodebuild -project "$XCODEPROJ" -scheme "$APP" -configuration Release -showBuildSettings 2>/dev/null)
 VERSION=$(print -r -- "$settings" | awk -F' = ' '/ MARKETING_VERSION = /{print $2; exit}')
 BUILD=$(print -r -- "$settings" | awk -F' = ' '/ CURRENT_PROJECT_VERSION = /{print $2; exit}')
 echo "==> $APP $VERSION ($BUILD)"
@@ -32,15 +38,18 @@ mkdir -p "$WORK" "$DIST"
 
 echo "==> Archiving a Release build"
 xcodebuild archive -quiet \
-  -project "$PROJECT_DIR/$APP.xcodeproj" -scheme "$APP" -configuration Release \
+  -project "$XCODEPROJ" -scheme "$APP" -configuration Release \
   -destination "generic/platform=macOS" \
   -archivePath "$WORK/$APP.xcarchive" -derivedDataPath "$WORK/DerivedData" \
-  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM="$TEAM"
+  "${SIGNING_ARGS[@]}"
 
 echo "==> Exporting, signed with Developer ID"
+EXPORT_OPTIONS="$WORK/ExportOptions.plist"
+cp "$PROJECT_DIR/scripts/ExportOptions.plist" "$EXPORT_OPTIONS"
+/usr/libexec/PlistBuddy -c "Add :teamID string $DEVELOPMENT_TEAM" "$EXPORT_OPTIONS"
 xcodebuild -exportArchive -quiet \
   -archivePath "$WORK/$APP.xcarchive" \
-  -exportOptionsPlist "$PROJECT_DIR/scripts/ExportOptions.plist" \
+  -exportOptionsPlist "$EXPORT_OPTIONS" \
   -exportPath "$WORK/export"
 APP_PATH="$WORK/export/$APP.app"
 # The bundled ffmpeg is signed on copy without a secure timestamp, which notarization refuses. Signed again with one,

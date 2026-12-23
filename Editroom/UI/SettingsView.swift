@@ -18,6 +18,14 @@ struct SettingsView: View {
         }
         /// The tab's name kept in UserDefaults ("general", "shortcuts", "magic", "updates").
         var key: String { rawValue.lowercased() }
+        var label:String {
+            switch self {
+            case .general: ui("通用","General")
+            case .shortcuts: ui("快捷键","Shortcuts")
+            case .magic: "Agent"
+            case .updates: ui("更新","Updates")
+            }
+        }
     }
 
     @AppStorage("settingsTab") private var tabKey = "shortcuts"
@@ -52,7 +60,7 @@ struct SettingsView: View {
         .id(themes.look)
         .frame(width: 600, height: 640)
         .background(Theme.panel)
-        .navigationTitle("Settings")
+        .navigationTitle(ui("设置","Settings"))
         .preferredColorScheme(Theme.scheme)
     }
 
@@ -61,7 +69,7 @@ struct SettingsView: View {
         return Button { tabKey = item.key } label: {
             VStack(spacing: 3) {
                 Image(systemName: item.symbol).font(.system(size: 20)).frame(width: 28, height: 26)
-                Text(item.rawValue).font(.system(size: 13))
+                Text(item.label).font(.system(size: WorkspaceTokens.TypeSize.control))
             }
             .foregroundStyle(selected ? Theme.text : Theme.textDim)
             .padding(.horizontal, 10)
@@ -109,9 +117,9 @@ private struct GeneralSettings: View {
     var body: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-        PageTitle("General")
+        PageTitle(ui("通用","General"))
         VStack(alignment: .leading, spacing: 18) {
-            SettingsSection("Theme") {
+            SettingsSection(ui("外观","Theme")) {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(AppTheme.allCases) { theme in
                         ThemeChoice(theme: theme, selected: themes.theme == theme) { themes.theme = theme }
@@ -121,19 +129,24 @@ private struct GeneralSettings: View {
                 .padding(.top, 12)
                 .padding(.bottom, 10)
             }
-            SettingsSection("View") {
-                SettingsRow("Media") {
+            SettingsSection(ui("显示","View")) {
+                SettingsRow(ui("界面语言","Interface language")) {
+                    SegmentedChoice(options: [("system", ui("跟随系统","System")), ("zh", "简体中文"), ("en", "English")],
+                                    selection: $themes.language)
+                }
+                Divider().overlay(Theme.stroke)
+                SettingsRow(ui("素材","Media")) {
                     SegmentedChoice(options: MediaLayout.allCases.map { ($0, $0.name) }, selection: $mediaLayout)
                 }
                 Divider().overlay(Theme.stroke)
-                SettingsRow("Show time as") {
+                SettingsRow(ui("时间显示","Show time as")) {
                     SegmentedChoice(options: [(TimeStyle.timecode, "00:00:05:15"), (TimeStyle.simple, "0:05.50")],
                                     selection: $themes.timeStyle, mono: true)
                 }
             }
-            SettingsSection("Saving") {
-                SettingsRow("Auto-save", detail: autosave ? "Saved projects save themselves as you edit."
-                                                          : "Projects change only when you save (⌘S).") {
+            SettingsSection(ui("存储","Saving")) {
+                SettingsRow(ui("自动保存","Auto-save"), detail: autosave ? ui("编辑时会自动保存已命名的项目。","Saved projects save themselves as you edit.")
+                                                          : ui("按 ⌘S 时才会保存至项目文件。","Projects change only when you save (⌘S).")) {
                     Toggle("", isOn: $autosave)
                         .toggleStyle(.switch)
                         .labelsHidden()
@@ -141,11 +154,11 @@ private struct GeneralSettings: View {
                         .tint(Theme.accent)
                 }
             }
-            SettingsSection("Transcription") {
+            SettingsSection(ui("语音转写","Transcription")) {
                 SpeechLanguageRow()
             }
-            SettingsSection("Export") {
-                SettingsRow("FCPXML timeline", detail: "Adds FCPXML (.fcpxml) to the Export format list for Final Cut Pro and DaVinci Resolve.") {
+            SettingsSection(ui("导出","Export")) {
+                SettingsRow(ui("FCPXML 时间线","FCPXML timeline"), detail: ui("在导出中增加 FCPXML，供 Final Cut Pro 和 DaVinci Resolve 使用。","Adds FCPXML (.fcpxml) to the Export format list for Final Cut Pro and DaVinci Resolve.")) {
                     Toggle("", isOn: $fcpxmlExport)
                         .toggleStyle(.switch)
                         .labelsHidden()
@@ -168,23 +181,23 @@ private struct SpeechLanguageRow: View {
     @State private var languages: [Locale] = []
     @State private var unavailable: [String] = []
 
-    private static func name(_ l: Locale) -> String { Locale.current.localizedString(forIdentifier: l.identifier) ?? l.identifier }
+    private static func name(_ l: Locale) -> String { UIStrings.locale.localizedString(forIdentifier: l.identifier) ?? l.identifier }
     private var macLanguage: String {
-        Locale.current.localizedString(forLanguageCode: Locale.current.language.languageCode?.identifier ?? "") ?? "your Mac's"
+        UIStrings.locale.localizedString(forLanguageCode: Locale.current.language.languageCode?.identifier ?? "") ?? ui("系统语言","your Mac's")
     }
 
     private var detail: String {
-        var lines = [chosen.isEmpty ? "Automatic uses your Mac's language (\(macLanguage))." : "Captions and search hear speech in this language."]
+        var lines = [chosen.isEmpty ? ui("自动模式使用系统语言（\(macLanguage)）。","Automatic uses your Mac's language (\(macLanguage)).") : ui("本机生成字幕和搜索原话时使用此语言。","Captions and search hear speech in this language.")]
         if !unavailable.isEmpty {
-            lines.append("\(unavailable.joined(separator: ", ")) can't be transcribed on this Mac.")
+            lines.append(ui("这台 Mac 暂不支持转写" + unavailable.joined(separator:"、"), "Unavailable on this Mac · " + unavailable.joined(separator:", ")))
         }
         return lines.joined(separator: " ")
     }
 
     var body: some View {
-        SettingsRow("Speech language", detail: detail) {
+        SettingsRow(ui("语音语言","Speech language"), detail: detail) {
             Picker("", selection: $chosen) {
-                Text("Automatic").tag("")
+                Text(ui("自动","Automatic")).tag("")
                 Divider()
                 ForEach(languages, id: \.identifier) { l in Text(Self.name(l)).tag(l.identifier) }
             }
@@ -200,7 +213,7 @@ private struct SpeechLanguageRow: View {
             var seen = Set<String>()
             unavailable = Locale.preferredLanguages.compactMap { id -> String? in
                 guard let code = Locale(identifier: id).language.languageCode?.identifier, !codes.contains(code), seen.insert(code).inserted else { return nil }
-                return Locale.current.localizedString(forLanguageCode: code)
+                return UIStrings.locale.localizedString(forLanguageCode: code)
             }
         }
         .onChange(of: chosen) { _, _ in Transcripts.shared.languageChanged() }
@@ -246,8 +259,8 @@ private struct SettingsRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13)).foregroundStyle(Theme.text)
-                if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Theme.textDim) }
+                Text(title).font(.system(size: WorkspaceTokens.TypeSize.control)).foregroundStyle(Theme.text)
+                if let detail { Text(detail).font(.system(size: WorkspaceTokens.TypeSize.micro)).foregroundStyle(Theme.textDim) }
             }
             Spacer(minLength: 0)
             control
@@ -268,7 +281,7 @@ private struct SegmentedChoice<Value: Hashable>: View {
             ForEach(options, id: \.0) { value, name in
                 Button { selection = value } label: {
                     Text(name)
-                        .font(mono ? Theme.mono(11.5) : .system(size: 12))
+                        .font(mono ? Theme.mono(11.5) : .system(size: WorkspaceTokens.TypeSize.support))
                         .foregroundStyle(selection == value ? Theme.text : Theme.textDim)
                         .padding(.horizontal, 11)
                         .frame(height: 22)
@@ -315,7 +328,7 @@ private struct ThemeChoice: View {
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(selected ? Theme.accent : (hovering ? Theme.ink.opacity(0.25) : .clear), lineWidth: 2))
                 Text(theme.name)
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Theme.text : Theme.textDim)
             }
             .contentShape(Rectangle())
@@ -412,7 +425,7 @@ private final class ShortcutRecorder: ObservableObject {
                 // Escape cancels.
                 if let combo = KeyCombo(event: e) {
                     if let taken = ShortcutStore.shared.set(action, to: combo) {
-                        self.show("\(combo.display) was \(taken.title)'s shortcut, so \(taken.title) no longer has it.")
+                        self.show(ui("\(combo.display) 已从「\(taken.title)」移至当前操作。","\(combo.display) was \(taken.title)'s shortcut, so \(taken.title) no longer has it."))
                     }
                 }
                 self.stop()
@@ -457,12 +470,12 @@ private struct ShortcutSettings: View {
         VStack(spacing: 0) {
             ScrollView {
               VStack(alignment: .leading, spacing: 0) {
-                PageTitle("Shortcuts")
+                PageTitle(ui("快捷键","Shortcuts"))
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                    TextField("Search shortcuts", text: $search)
+                    TextField(ui("搜索快捷键","Search shortcuts"), text: $search)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: WorkspaceTokens.TypeSize.control))
                         .foregroundStyle(Theme.text)
                 }
                 .padding(.horizontal, 10)
@@ -475,7 +488,7 @@ private struct ShortcutSettings: View {
                         let skim = group == .playback && showsSkim
                         if !actions.isEmpty || skim {
                             VStack(alignment: .leading, spacing: 4) {
-                                SectionLabel(text: group.rawValue).padding(.leading, 10)
+                                SectionLabel(text: group.title).padding(.leading, 10)
                                 VStack(spacing: 0) {
                                     if skim && !actions.contains(.playPause) { SkimPlayRow() }
                                     ForEach(actions) { a in
@@ -495,12 +508,12 @@ private struct ShortcutSettings: View {
 
             Divider().overlay(Theme.stroke)
             HStack {
-                Text(recorder.note ?? (keys.recording != nil ? "Press the new shortcut, or Esc to cancel." : "Click a shortcut to change it. Right-click for more."))
-                    .font(.system(size: 11.5))
+                Text(recorder.note ?? (keys.recording != nil ? ui("按下新快捷键，或按 Esc 取消。","Press the new shortcut, or Esc to cancel.") : ui("单击修改快捷键，右键查看更多选项。","Click a shortcut to change it. Right-click for more.")))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support))
                     .foregroundStyle(recorder.note != nil ? Theme.text : Theme.textDim)
                     .lineLimit(2)
                 Spacer()
-                PillButton(title: "Restore Defaults", prominent: false) {
+                PillButton(title: ui("恢复默认","Restore Defaults"), prominent: false) {
                     recorder.stop()
                     keys.resetAll()
                 }
@@ -519,11 +532,11 @@ private struct SkimPlayRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("↳  While skimming, play from")
-                .font(.system(size: 12))
+            Text(ui("↳  掠览时从这里播放","↳  While skimming, play from"))
+                .font(.system(size: WorkspaceTokens.TypeSize.support))
                 .foregroundStyle(Theme.textDim)
             Spacer()
-            SegmentedChoice(options: [(false, "Playhead"), (true, "Skimmer")], selection: $fromSkimmer)
+            SegmentedChoice(options: [(false, ui("播放头","Playhead")), (true, ui("掠览头","Skimmer"))], selection: $fromSkimmer)
         }
         .padding(.leading, 24)
         .padding(.trailing, 12)
@@ -542,22 +555,22 @@ private struct ShortcutRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(action.title)
-                .font(.system(size: 12.5))
+                .font(.system(size: WorkspaceTokens.TypeSize.control))
                 .foregroundStyle(Theme.text)
             if keys.isChanged(action) {
-                Circle().fill(Theme.accent).frame(width: 5, height: 5).help("Changed from the default")
+                Circle().fill(Theme.accent).frame(width: 5, height: 5).help(ui("已自定义","Changed from the default"))
             }
             Spacer()
             if recording {
-                Text("Press keys…")
-                    .font(.system(size: 11.5, weight: .semibold))
+                Text(ui("按下快捷键…","Press keys…"))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .semibold))
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 10)
                     .frame(height: 22)
                     .background(Capsule().fill(Theme.accent.opacity(0.25)))
                     .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.8)))
             } else if keys.combos(action).isEmpty {
-                Text("None").font(.system(size: 11.5)).foregroundStyle(Theme.textFaint)
+                Text(ui("未设置","None")).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textFaint)
             } else {
                 HStack(spacing: 4) {
                     ForEach(keys.combos(action), id: \.self) { KeyCap(text: $0.display) }
@@ -571,10 +584,10 @@ private struct ShortcutRow: View {
         .onHover { hovering = $0 }
         .onTapGesture { recording ? recorder.stop() : recorder.start(action) }
         .contextMenu {
-            Button("Change Shortcut") { recorder.start(action) }
-            Button("Remove Shortcut") { keys.clear(action) }
+            Button(ui("修改快捷键","Change Shortcut")) { recorder.start(action) }
+            Button(ui("移除快捷键","Remove Shortcut")) { keys.clear(action) }
                 .disabled(keys.combos(action).isEmpty)
-            Button("Restore Default (\(action.defaults.map(\.display).joined(separator: ", ")))") { keys.reset(action) }
+            Button(ui("恢复默认设置","Restore Default")+" (\(action.defaults.map(\.display).joined(separator: ", ")))") { keys.reset(action) }
                 .disabled(!keys.isChanged(action))
         }
     }
@@ -584,7 +597,7 @@ private struct KeyCap: View {
     let text: String
     var body: some View {
         Text(text)
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 7)
             .frame(minWidth: 24, minHeight: 22)
@@ -600,86 +613,284 @@ private struct MagicSettings: View {
     @ObservedObject var server = MCPServer.shared
     @ObservedObject var connect = AgentConnect.shared
     @AppStorage("magicEnabled") private var magicEnabled = true
-    @AppStorage("magicShowWork") private var showWork = true
-    @ObservedObject var ai = MagicAgent.shared
 
 
     var body: some View {
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
-            PageTitle("Magic")
+            PageTitle(ui("Agent 与连接","Agent and connections"))
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    SectionLabel(text: "Magic")
-                    VStack(spacing: 0) {
-                        ToggleRow(title: "Enable Magic",
-                                  note: "Magic makes an edit for you: a quick cut on this Mac, or one Claude, ChatGPT or Gemini works out from what you ask. Off hides the Magic button.",
-                                  isOn: $magicEnabled, boxed: false)
-                        Divider().overlay(Theme.stroke)
-                        ToggleRow(title: "Show Magic at work",
-                                  note: "Watch the cursors make the edit. Off, the edit appears at once, as one step you can undo.",
-                                  isOn: $showWork, boxed: false)
-                            .disabled(!magicEnabled)
-                            .opacity(magicEnabled ? 1 : 0.4)
-                    }
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
+                    SectionLabel(text: "Agent")
+                    ToggleRow(title:ui("在剪辑窗口显示 Agent","Show Agent in the editor"),
+                        note:ui("使用本机 Codex CLI 选段、剪辑和处理字幕。","Use Codex CLI on this Mac to select clips, edit and create captions."),
+                        isOn:$magicEnabled)
                 }
-
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        SectionLabel(text: "AI")
-                        Spacer()
-                        SectionLabel(text: "In Magic").padding(.trailing, 14)
-                    }
-                    VStack(spacing: 0) {
-                        ForEach(Array(MagicAgent.Tab.allCases.enumerated()), id: \.element) { i, tab in
-                            if i > 0 { Divider().overlay(Theme.stroke).padding(.leading, 58) }
-                            AIRow(tab: tab, ai: ai, connect: connect, magicEnabled: magicEnabled)
-                        }
-                    }
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
-                    Text("Connected apps use your own plan with each app; no API key needed. Disconnecting stops Editroom answering that app, for Magic and for edits you ask for in the app.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Theme.textFaint)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    SectionLabel(text: "Editing from other apps")
-                    ToggleRow(title: "Let AI apps edit in Editroom",
+                    SectionLabel(text: ui("从其他应用剪辑","Editing from other apps"))
+                    ToggleRow(title: ui("允许本机 AI 应用剪辑","Let AI apps edit in Editroom"),
                               note: server.enabled
-                                ? "On: connected apps can edit here, with their own cursor, and every change can be undone. Only apps on this Mac can reach Editroom."
-                                : "Off: no app can reach Editroom, and Magic only makes quick cuts on this Mac.",
+                                ? ui("已连接的本机应用可以直接修改时间线，修改可检查、可撤销。","Connected apps on this Mac can edit directly. Review and undo their changes in the timeline.")
+                                : ui("已关闭外部剪辑。内置 Agent 仍可使用。","External editing is off. The built-in Agent stays available."),
                               isOn: $server.enabled)
+                    VStack(spacing:0) {
+                        ForEach(MagicAgent.Tab.allCases.filter { $0.kind != nil },id:\.self) { tab in
+                            AIRow(tab:tab,connect:connect)
+                        }
+                    }.background(Theme.field,in:RoundedRectangle(cornerRadius:9))
                     OwnAgentRow(enabled: server.enabled)
                     if let problem = server.problem, server.enabled {
-                        Text(problem).font(.system(size: 11.5)).foregroundStyle(Color(hex: 0xE5735C))
+                        Text(problem).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Color(hex: 0xE5735C))
                     }
                     // Only agents that have done something in the last minute.
                     TimelineView(.periodic(from: .now, by: 5)) { context in
                         let active = server.clients.values.filter { context.date.timeIntervalSince($0.lastSeen) < 60 }
                         if !active.isEmpty {
                             HStack(spacing: 10) {
-                                Text("Working now:").font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                                Text(ui("正在工作","Working now:")).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim)
                                 ForEach(active.sorted { $0.lastSeen > $1.lastSeen }) { c in
                                     HStack(spacing: 5) {
                                         Circle().fill(Color(nsColor: MCPTools.color(for: c.name))).frame(width: 7, height: 7)
-                                        Text(c.name).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
+                                        Text(c.name).font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium)).foregroundStyle(Theme.text)
                                     }
                                 }
                             }
                         }
                     }
                 }
+
+                ZsirBridgeSection(server: server)
+                ZsirDoubaoSection()
             }
           }
           .padding(.horizontal, 24)
           .padding(.vertical, 16)
         }
-        .onAppear { connect.refresh() }
+        .onAppear {
+            connect.followMove(fromSettings:true)
+            connect.refresh()
+        }
+        .onChange(of:server.running) { _, running in
+            if running {
+                connect.followMove(fromSettings:true)
+                connect.refresh()
+            }
+        }
         // Back from Claude or ChatGPT: see what changed.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             connect.refresh()
+        }
+    }
+}
+
+/// A small, non-invasive status entry for zsir-editroom. It reflects the existing local MCP server and
+/// gives the user the address needed by the headless bridge without changing the editor layout.
+private struct ZsirBridgeSection: View {
+    @ObservedObject var server: MCPServer
+    @State private var copied = false
+
+    private func statusText(at now: Date) -> String {
+        if !server.enabled { return ui("MCP 已关闭","MCP disabled") }
+        if !server.running { return server.problem != nil ? ui("MCP 不可用","MCP unavailable") : ui("MCP 正在启动…","MCP starting…") }
+        let active = server.clients.values.filter { now.timeIntervalSince($0.lastSeen) < 60 }
+        if active.count == 1 { return ui("MCP 已连接 1 个客户端","MCP connected · 1 client") }
+        if active.count > 1 { return ui("MCP 已连接 \(active.count) 个客户端","MCP connected · \(active.count) clients") }
+        return ui("MCP 就绪，等待连接","MCP ready · waiting for an Agent")
+    }
+
+    private var statusColor: Color {
+        if !server.enabled { return Theme.textFaint }
+        if server.problem != nil { return Color(hex: 0xE5735C) }
+        if server.running { return Color(hex: 0x7FC48A) }
+        return Color(hex: 0xE5A75C)
+    }
+
+    private var endpoint: String { server.localEndpoint ?? MCPServer.endpoint }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(text: "zsir-editroom")
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    TimelineView(.periodic(from: .now, by: 5)) { context in
+                        HStack(spacing: 7) {
+                            Circle().fill(statusColor).frame(width: 7, height: 7)
+                            Text(statusText(at: context.date))
+                                .font(.system(size: WorkspaceTokens.TypeSize.control, weight: .semibold))
+                                .foregroundStyle(Theme.text)
+                        }
+                    }
+                    Text(ui("其他应用可通过本机 MCP 连接剪辑时间线。","Local MCP bridge for the zsir-editroom timeline handoff."))
+                        .font(.system(size: WorkspaceTokens.TypeSize.support))
+                        .foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(endpoint)
+                        .font(Theme.mono(10.5))
+                        .foregroundStyle(Theme.textFaint)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: 10)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(endpoint, forType: .string)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                } label: {
+                    ZStack {
+                        Text(ui("复制地址","Copy address")).hidden()
+                        Text(copied ? ui("已复制","Copied") : ui("复制地址","Copy address"))
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
+        }
+    }
+}
+
+/// Stores the optional cloud speech key in macOS Keychain. The key is never shown again after saving.
+struct ZsirDoubaoSection: View {
+    var onConnected:(()->Void)? = nil
+    @State private var showStorage = false
+    @State private var key = ""
+    @State private var configured = false
+    @State private var uploadEndpoint = ""
+    @State private var uploadResponseKey = DoubaoUploadSettings.defaultResponseURLKey
+    @State private var uploadToken = ""
+    @State private var uploadTokenConfigured = false
+    @State private var pendingCleanup = false
+    @State private var checkingCleanup = false
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if onConnected == nil { SectionLabel(text: ui("豆包识别","Doubao")) }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    SecureField(configured ? ui("粘贴新密钥以替换","Paste a new key to replace it") : ui("粘贴豆包语音密钥","Paste your Doubao Speech API key"), text: $key)
+                        .textFieldStyle(.roundedBorder)
+                    Button(configured ? ui("替换","Replace") : ui("保存","Save")) { save() }
+                        .controlSize(.small)
+                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if configured {
+                        Button(ui("移除","Remove")) { remove() }.controlSize(.small)
+                    }
+                }
+                Text(configured ? ui("密钥已保存在本机，仅用于豆包识别。","Saved in Keychain for Doubao transcription only.") : ui("密钥保存在本机钥匙串中，项目和 Agent 都看不到。","The key stays in Keychain, separate from your project and Agent."))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support))
+                    .foregroundStyle(Theme.textDim)
+                if onConnected == nil {
+                    Divider().overlay(Theme.stroke)
+                    DisclosureGroup(ui("高级设置 · 自有音频存储","Advanced · Your audio storage"),isExpanded:$showStorage) {
+                        storageSettings.padding(.top,6)
+                    }.font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium))
+                }
+                if pendingCleanup && onConnected == nil {
+                    HStack {
+                        Text(ui("还有临时音频尚未确认删除。","Some temporary audio still needs deletion confirmation."))
+                            .fixedSize(horizontal:false,vertical:true)
+                        Spacer()
+                        Button(ui("重试清理","Retry cleanup")) {
+                            checkingCleanup = true
+                            Task {
+                                let done = await DoubaoHTTPSUploadBridge.resumeCleanup()
+                                pendingCleanup = !done
+                                checkingCleanup = false
+                                message = done ? ui("已核验临时音频删除结果。","Temporary audio deletion verified.") :
+                                    ui("尚有录音在处理中或待核验，请稍后重试。","An upload is active or awaiting verification. Retry later.")
+                            }
+                        }.controlSize(.small).disabled(checkingCleanup)
+                    }
+                }
+                if let message { Text(message).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim).fixedSize(horizontal:false,vertical:true) }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
+        }
+        .onAppear {
+            configured = DoubaoAPIKeyStore.configured()
+            uploadEndpoint = UserDefaults.standard.string(forKey: DoubaoUploadSettings.endpointKey) ?? ""
+            uploadResponseKey = DoubaoUploadSettings.responseURLKeyPath
+            uploadTokenConfigured = DoubaoUploadTokenStore.configured()
+            pendingCleanup = DoubaoHTTPSUploadBridge.hasPending()
+        }
+    }
+
+    private var storageSettings:some View {
+        VStack(alignment:.leading,spacing:9) {
+            Text(ui("只有使用自有存储时才需要填写。服务须能删除临时音频并确认结果。","Only needed for your own storage service. It must support verified deletion of temporary audio."))
+                .font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim).fixedSize(horizontal:false,vertical:true)
+            TextField(ui("存储地址（https://）","Storage address (https://)"),text:$uploadEndpoint)
+            TextField(ui("音频链接字段（默认 url）","Audio link field (default url)"),text:$uploadResponseKey)
+            HStack(spacing:8) {
+                SecureField(uploadTokenConfigured ? ui("输入新令牌以替换","Replace saved token") : ui("访问令牌（选填）","Access token (optional)"),text:$uploadToken)
+                if uploadTokenConfigured { Button(ui("移除令牌","Remove token")) { removeBridgeToken() }.controlSize(.small).disabled(pendingCleanup) }
+            }
+            HStack(spacing:8) {
+                Button(ui("保存设置","Save settings")) { saveBridge() }
+                    .disabled(uploadEndpoint.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ||
+                              (pendingCleanup && uploadEndpoint != DoubaoUploadSettings.endpoint?.absoluteString))
+                if DoubaoUploadSettings.endpoint != nil {
+                    Button(ui("移除存储","Remove storage")) { removeBridge() }.disabled(pendingCleanup)
+                }
+            }.controlSize(.small)
+        }.textFieldStyle(.roundedBorder)
+    }
+
+    private func save() {
+        do {
+            try DoubaoAPIKeyStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
+            key = ""
+            configured = true
+            message = ui("已安全保存。","Saved securely.")
+            onConnected?()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func remove() {
+        DoubaoAPIKeyStore.remove()
+        key = ""
+        configured = false
+        message = ui("已从钥匙串移除。","Removed from Keychain.")
+    }
+
+    private func saveBridge() {
+        do {
+            try DoubaoUploadSettings.setEndpoint(uploadEndpoint)
+            DoubaoUploadSettings.setResponseURLKey(uploadResponseKey)
+            let token = uploadToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !token.isEmpty {
+                try DoubaoUploadTokenStore.save(token)
+                uploadToken = ""
+                uploadTokenConfigured = true
+            }
+            pendingCleanup = DoubaoHTTPSUploadBridge.hasPending()
+            message = ui("已保存音频存储设置。","Audio storage settings saved.")
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    private func removeBridgeToken() {
+        DoubaoUploadTokenStore.remove()
+        uploadToken = ""
+        uploadTokenConfigured = false
+        message = ui("已移除存储服务的访问令牌。","Storage access token removed.")
+    }
+
+    private func removeBridge() {
+        do {
+            try DoubaoUploadSettings.setEndpoint("")
+            DoubaoUploadSettings.setResponseURLKey("")
+            uploadEndpoint = ""
+            uploadResponseKey = DoubaoUploadSettings.defaultResponseURLKey
+            pendingCleanup = false
+            message = ui("已移除音频存储设置。","Audio storage settings removed.")
+        } catch {
+            message = error.localizedDescription
         }
     }
 }
@@ -690,22 +901,22 @@ private struct OwnAgentRow: View {
     @State private var copied = false
 
     private var prompt: String {
-        let launcher = Bundle.main.executablePath ?? "/Applications/Editroom.app/Contents/MacOS/Editroom"
+        let launcher = Bundle.main.executablePath ?? "/Applications/zsir-editroom.app/Contents/MacOS/zsir-editroom"
         return """
-        Connect to Editroom, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
-        Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens Editroom when needed), \
-        or at \(MCPServer.endpoint) (Streamable HTTP) while Editroom is open. Add it to your MCP settings as "editroom" \
+        Connect to zsir-editroom, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
+        Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens zsir-editroom when needed), \
+        or at \(MCPServer.endpoint) (Streamable HTTP) while zsir-editroom is open. Add it to your MCP settings as "zsir-editroom" \
         (or use the entry if it's already there). Until its tools appear in a new session, call the address directly. \
-        Then call get_project and list_media, and follow the instructions Editroom sends when you connect.
+        Then call get_project and list_media, and follow the instructions zsir-editroom sends when you connect.
         """
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Connect another AI app").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                Text("Using a different AI app? Copy this prompt and paste it in, and it connects itself and can start editing.")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                Text(ui("连接其他 AI 应用","Connect another AI app")).font(.system(size: WorkspaceTokens.TypeSize.control, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(ui("复制以下提示词，粘贴到你的 AI 应用即可指导它连接并开始剪辑。","Using a different AI app? Copy this prompt and paste it in, and it connects itself and can start editing."))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
@@ -717,8 +928,8 @@ private struct OwnAgentRow: View {
             } label: {
                 // Always as wide as "Copy Prompt", so the note beside it doesn't rewrap when it says "Copied".
                 ZStack {
-                    Text("Copy Prompt").hidden()
-                    Text(copied ? "Copied" : "Copy Prompt")
+                    Text(ui("复制提示词","Copy Prompt")).hidden()
+                    Text(copied ? ui("已复制","Copied") : ui("复制提示词","Copy Prompt"))
                 }
             }
             .controlSize(.small)
@@ -740,9 +951,9 @@ private struct ToggleRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(title).font(.system(size: WorkspaceTokens.TypeSize.control, weight: .semibold)).foregroundStyle(Theme.text)
                 Text(note)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support))
                     .foregroundStyle(Theme.textDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -763,9 +974,7 @@ private struct ToggleRow: View {
 /// button shows it. Shown and not yet connected, its tab in the Magic button walks through connecting.
 private struct AIRow: View {
     let tab: MagicAgent.Tab
-    @ObservedObject var ai: MagicAgent
     @ObservedObject var connect: AgentConnect
-    let magicEnabled: Bool
 
     private var state: AgentConnect.State {
         guard let kind = tab.kind else { return .connected }
@@ -776,7 +985,6 @@ private struct AIRow: View {
     }
 
     var body: some View {
-        let shown = ai.shownTabs, on = shown.contains(tab)
         HStack(spacing: 12) {
             Group {
                 if let kind = tab.kind {
@@ -789,21 +997,13 @@ private struct AIRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(tab.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(tab.name).font(.system(size: WorkspaceTokens.TypeSize.control, weight: .semibold)).foregroundStyle(Theme.text)
                     if tab.kind != nil { badge }
                 }
                 detail
             }
             Spacer(minLength: 12)
-            // The one thing to set here. The last one showing stays.
-            Toggle("", isOn: Binding(get: { on }, set: { want in
-                ai.shownTabs = want ? MagicAgent.Tab.allCases.filter { shown.contains($0) || $0 == tab } : shown.filter { $0 != tab }
-            }))
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .controlSize(.small)
-            .tint(Theme.accent)
-            .disabled(!magicEnabled || (on && shown.count == 1))
+
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
@@ -812,10 +1012,10 @@ private struct AIRow: View {
     /// Connected: a green dot. Otherwise a quiet word or two.
     @ViewBuilder private var badge: some View {
         if state == .connected {
-            Circle().fill(Color(hex: 0x7FC48A)).frame(width: 7, height: 7).help("Connected")
+            Circle().fill(Color(hex: 0x7FC48A)).frame(width: 7, height: 7).help(ui("已连接","Connected"))
         } else {
-            Text(state == .missing ? "Not on this Mac" : "Not connected")
-                .font(.system(size: 10.5, weight: .semibold))
+            Text(state == .missing ? ui("尚未安装","Not on this Mac") : ui("未连接","Not connected"))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .semibold))
                 .foregroundStyle(Theme.textDim)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
@@ -826,30 +1026,25 @@ private struct AIRow: View {
     /// What it goes through, and the one thing to do about its connection, as a link.
     @ViewBuilder private var detail: some View {
         if let kind = tab.kind {
-            let via = kind == .claude ? "the Claude app" : kind == .gemini ? "Antigravity" : "the ChatGPT app"
+            let via = kind == .claude ? ui("Claude 应用","the Claude app") : kind == .gemini ? "Antigravity" : ui("ChatGPT 应用","the ChatGPT app")
             HStack(spacing: 4) {
                 switch state {
                 case .missing:
-                    link("Get the \(kind.app.title) app") { if let url = kind.app.download { NSWorkspace.shared.open(url) } }
+                    link(ui("获取 \(kind.app.title)","Get the \(kind.app.title) app")) { if let url = kind.app.download { NSWorkspace.shared.open(url) } }
                 case .working:
-                    note("One moment…")
+                    note(ui("请稍候…","One moment…"))
                 case .waiting:
-                    note("Click Install in the Claude app to finish ·")
-                    link("Cancel") { connect.cancelWaiting() }
+                    note(ui("请在 Claude 中点安装 ·","Click Install in the Claude app to finish ·"))
+                    link(ui("取消","Cancel")) { connect.cancelWaiting() }
                 case .failed(let why):
-                    Text(why).font(.system(size: 11.5)).foregroundStyle(Color(hex: 0xE5735C)).lineLimit(2)
-                    link("Try again") { connect.connect(kind.app) }
-                case .connected where kind == .gemini && !ai.runnable(.gemini):
-                    note("For Magic, also")
-                    link("get the Antigravity CLI") {
-                        if let url = URL(string: "https://antigravity.google/product/antigravity-cli") { NSWorkspace.shared.open(url) }
-                    }
+                    Text(why).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Color(hex: 0xE5735C)).lineLimit(2)
+                    link(ui("重试","Try again")) { connect.connect(kind.app) }
                 case .connected:
-                    note("Through \(via) ·")
-                    link("Disconnect") { connect.disconnect(kind == .claude && connect.states[.claude] != .connected ? .claudeCode : kind.app) }
+                    note(ui("经 \(via) ·","Through \(via) ·"))
+                    link(ui("断开","Disconnect")) { connect.disconnect(kind == .claude && connect.states[.claude] != .connected ? .claudeCode : kind.app) }
                 case .ready:
-                    note("Uses your \(kind == .gemini ? "Google" : kind.name) plan through \(via) ·")
-                    link("Connect") {
+                    note(ui("通过 \(via) 连接","Via \(via)"))
+                    link(ui("连接","Connect")) {
                         // Connecting an app means letting AI apps in.
                         if !MCPServer.shared.enabled { MCPServer.shared.enabled = true }
                         connect.connect(kind.app)
@@ -857,17 +1052,17 @@ private struct AIRow: View {
                 }
             }
         } else {
-            note("Apple Intelligence, on this Mac")
+            note(ui("本机 Apple 智能","Apple Intelligence, on this Mac"))
         }
     }
 
     private func note(_ s: String) -> some View {
-        Text(s).font(.system(size: 11.5)).foregroundStyle(Theme.textDim).lineLimit(1)
+        Text(s).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim).lineLimit(1)
     }
 
     private func link(_ title: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text).underline()
+            Text(title).font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium)).foregroundStyle(Theme.text).underline()
         }
         .buttonStyle(.plain)
     }
@@ -877,47 +1072,47 @@ private struct AIRow: View {
 
 /// Which version this is, and checking for new ones (Updates).
 private struct UpdateSettings: View {
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Development" }
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ui("开发版","Development") }
     private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—" }
     @ObservedObject private var updates = Updates.shared
     private var checked: String {
-        guard let d = updates.lastCheck else { return "Never" }
+        guard let d = updates.lastCheck else { return ui("从未","Never") }
         return d.formatted(date: .abbreviated, time: .shortened)
     }
 
     var body: some View {
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
-            PageTitle("Updates")
+            PageTitle(ui("更新","Updates"))
             VStack(alignment: .leading, spacing: 16) {
-                Card(title: "Software Update") {
+                Card(title: ui("软件更新","Software Update")) {
                     VStack(alignment: .leading, spacing: 12) {
-                        Row(name: "Installed version", value: "\(version) (\(build))")
-                        Row(name: "Last checked", value: checked)
+                        Row(name: ui("已安装版本","Installed version"), value: "\(version) (\(build))")
+                        Row(name: ui("上次检查","Last checked"), value: checked)
                         Divider().overlay(Theme.stroke)
-                        Toggle("Check for updates automatically", isOn: Binding(get: { updates.automatic }, set: { updates.automatic = $0 }))
+                        Toggle(ui("自动检查更新","Check for updates automatically"), isOn: Binding(get: { updates.automatic }, set: { updates.automatic = $0 }))
                             .toggleStyle(.checkbox)
                             // The grey it's always had: the accent is lighter on Light, for alerts' main buttons.
                             .tint(Color(red: 0.557, green: 0.557, blue: 0.541))
-                            .font(.system(size: 12))
+                            .font(.system(size: WorkspaceTokens.TypeSize.support))
                             .disabled(!updates.running)
-                        PillButton(title: "Check for Updates…", prominent: false) { updates.check() }
+                        PillButton(title: ui("检查更新…","Check for Updates…"), prominent: false) { updates.check() }
                             .disabled(!updates.canCheck)
                         if !updates.running {
-                            Text("This build doesn't check for updates.")
-                                .font(.system(size: 11))
+                            Text(ui("此开发版不自动检查更新。","This build doesn't check for updates."))
+                                .font(.system(size: WorkspaceTokens.TypeSize.micro))
                                 .foregroundStyle(Theme.textFaint)
                         }
                     }
                 }
-                Card(title: "Release Notes") {
+                Card(title: ui("更新说明","Release Notes")) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Each update lists what's new before you install it. Every version's notes are on GitHub.")
-                            .font(.system(size: 12))
+                        Text(ui("每次安装前会显示更新内容。全部版本说明可在 GitHub 查看。","Each update lists what's new before you install it. Every version's notes are on GitHub."))
+                            .font(.system(size: WorkspaceTokens.TypeSize.support))
                             .foregroundStyle(Theme.textDim)
                             .fixedSize(horizontal: false, vertical: true)
-                        PillButton(title: "View GitHub Releases", prominent: false) {
-                            NSWorkspace.shared.open(URL(string: "https://github.com/robbietilton/Editroom/releases")!)
+                        PillButton(title: ui("在 GitHub 查看版本","View GitHub Releases"), prominent: false) {
+                            NSWorkspace.shared.open(URL(string: "https://github.com/billzhuang6569/zsir-editroom/releases")!)
                         }
                     }
                 }
@@ -933,7 +1128,7 @@ private struct UpdateSettings: View {
         @ViewBuilder let content: Content
         var body: some View {
             VStack(alignment: .leading, spacing: 12) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(title).font(.system(size: WorkspaceTokens.TypeSize.control, weight: .semibold)).foregroundStyle(Theme.text)
                 content
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -950,7 +1145,7 @@ private struct UpdateSettings: View {
                 Text(name).foregroundStyle(Theme.textDim)
                 Text(value).foregroundStyle(Theme.text).textSelection(.enabled)
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: WorkspaceTokens.TypeSize.control))
         }
     }
 }

@@ -1,20 +1,85 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum MediaZoomLevel: Int, CaseIterable, Identifiable {
+    case compact = 0, small = 1, standard = 2, large = 3, extraLarge = 4
+
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .compact: ui("紧凑","Compact")
+        case .small: ui("小","Small")
+        case .standard: ui("标准","Standard")
+        case .large: ui("大","Large")
+        case .extraLarge: ui("超大","Extra Large")
+        }
+    }
+    var scale: CGFloat { [0.72, 0.88, 1.0, 1.28, 1.62][rawValue] }
+}
+
+private enum MediaGrouping: String, CaseIterable, Identifiable {
+    case none, kind, resolution, frameRate
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none: ui("不分组","None")
+        case .kind: ui("素材类型","Type")
+        case .resolution: ui("分辨率","Resolution")
+        case .frameRate: ui("帧率","Frame Rate")
+        }
+    }
+}
+
+private enum MediaSorting: String, CaseIterable, Identifiable {
+    case name, duration, kind, frameRate
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .name: ui("名称","Name")
+        case .duration: ui("时长","Duration")
+        case .kind: ui("素材类型","Type")
+        case .frameRate: ui("帧率","Frame Rate")
+        }
+    }
+}
+
+private struct MediaGroup: Identifiable {
+    let id: String
+    let title: String
+    let assets: [MediaAsset]
+}
+
 struct LibraryView: View {
+    /// Sending a message leaves the insertion point in the empty composer.
+    /// It can yield to a skim. Never dismiss text in progress, including IME input.
+    static func allowsSourceReview(_ responder:NSResponder?) -> Bool {
+        guard let field = responder as? NSText else { return true }
+        guard let composer = field as? AssistantTextView else { return false }
+        return composer.string.isEmpty && !composer.hasMarkedText()
+    }
+
     @ObservedObject var model: EditorModel
     @ObservedObject var media: MediaStore
     @State private var dropTargeted = false
     @State private var search = ""
     /// Thumbnails (the default) or a list, from Settings > General.
     @AppStorage(MediaLayout.key) private var layout = MediaLayout.thumbnails
+    /// Media-only zoom. The timeline keeps its existing zoom shortcuts and state.
+    @AppStorage("mediaZoomLevel") private var zoomRaw = MediaZoomLevel.standard.rawValue
+    @AppStorage("mediaGrouping") private var groupingRaw = MediaGrouping.none.rawValue
+    @AppStorage("mediaSorting") private var sortingRaw = MediaSorting.name.rawValue
     /// How wide the panel is, so a list's pictures can grow a little when it's widened.
     @State private var panelWidth: CGFloat = 252
-    /// How tall the panel is, so a click anywhere below the items (not just between them) clears what's picked.
-    @State private var panelHeight: CGFloat = 400
 
     /// 64 points wide at the usual width, up to 104 as the panel is widened.
-    private var thumbWidth: CGFloat { min(104, max(64, 64 + (panelWidth - 252) * 0.21)) }
+    private var zoom: MediaZoomLevel { MediaZoomLevel(rawValue: zoomRaw) ?? .standard }
+    private var grouping: MediaGrouping { MediaGrouping(rawValue: groupingRaw) ?? .none }
+    private var sorting: MediaSorting { MediaSorting(rawValue: sortingRaw) ?? .name }
+    private var thumbWidth: CGFloat {
+        min(170, max(52, (64 + (panelWidth - 252) * 0.21) * zoom.scale))
+    }
 
     /// What's said in clips, for searching it (and to update as clips are heard).
     @ObservedObject private var transcripts = Transcripts.shared
@@ -63,14 +128,62 @@ struct LibraryView: View {
         }
     }
 
+    private func sortedAssets(_ assets: [MediaAsset]) -> [MediaAsset] {
+        assets.sorted { lhs, rhs in
+            let result: ComparisonResult
+            switch sorting {
+            case .name:
+                result = lhs.name.localizedStandardCompare(rhs.name)
+            case .duration:
+                if lhs.duration != rhs.duration { return lhs.duration < rhs.duration }
+                result = lhs.name.localizedStandardCompare(rhs.name)
+            case .kind:
+                if lhs.kind.rawValue != rhs.kind.rawValue { return lhs.kind.rawValue < rhs.kind.rawValue }
+                result = lhs.name.localizedStandardCompare(rhs.name)
+            case .frameRate:
+                if lhs.fps != rhs.fps { return lhs.fps < rhs.fps }
+                result = lhs.name.localizedStandardCompare(rhs.name)
+            }
+            if result != .orderedSame { return result == .orderedAscending }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }
+    }
+
+    private func groups(_ assets: [MediaAsset]) -> [MediaGroup] {
+        let ordered = sortedAssets(assets)
+        guard grouping != .none else { return [MediaGroup(id: "all", title: "", assets: ordered)] }
+        var buckets: [String: [MediaAsset]] = [:]
+        for asset in ordered { buckets[groupTitle(for: asset), default: []].append(asset) }
+        return buckets.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { MediaGroup(id: $0, title: $0, assets: buckets[$0] ?? []) }
+    }
+
+    private func groupTitle(for asset: MediaAsset) -> String {
+        switch grouping {
+        case .none: ""
+        case .kind:
+            switch asset.kind {
+            case .video: ui("视频","Video")
+            case .audio: ui("音频","Audio")
+            case .image: ui("图片","Image")
+            }
+        case .resolution:
+            asset.width > 0 && asset.height > 0 ? "\(asset.width) × \(asset.height)" : ui("未指定","Unspecified")
+        case .frameRate:
+            asset.fps > 0 ? String(format: "%.3g fps", asset.fps) : ui("未指定","Unspecified")
+        }
+    }
+
     var body: some View {
         // Folders: the one open (if it's still there), what's in it, and while searching, everything inside it.
         let tree = MediaTree(model.project)
         let folder = model.mediaFolder.flatMap { tree.exists($0) ? $0 : nil }
         let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
-        let shown = shown(searching ? (folder.map { tree.assets(under: $0, of: model.project.assets) } ?? model.project.assets)
+        let filtered = model.eventFilter != .all
+        let shown = shown(filtered ? model.eventAssets : searching ? (folder.map { tree.assets(under: $0, of: model.project.assets) } ?? model.project.assets)
                                     : tree.assets(in: folder, of: model.project.assets))
-        let folders = searching ? [] : tree.folders(in: folder)
+        let assetGroups = groups(shown)
+        let folders = searching || filtered ? [] : tree.folders(in: folder)
         let missingRoot = folder.flatMap { tree.root(of: $0) }.flatMap { MediaFolder.isFolder($0.path) ? nil : $0 }
         /// Where an item found by searching is, when that's not the folder open.
         func place(_ a: MediaAsset) -> String? {
@@ -83,7 +196,7 @@ struct LibraryView: View {
                 if let folder {
                     MediaTitle(model: model, tree: tree, folder: folder)
                 } else {
-                    Text("MEDIA")
+                    Text(ui("素材","Media"))
                         .font(Theme.label())
                         .kerning(1.6)
                         .foregroundStyle(Theme.textDim)
@@ -92,9 +205,33 @@ struct LibraryView: View {
                     ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 14, height: 14)
                 }
                 Spacer()
-                AddButton(model: model, symbol: "textformat", payload: .text, help: "Text: click to add at the playhead, or drag to the timeline")
-                AddButton(model: model, symbol: "solid", payload: .solid, help: "Solid: click to add at the playhead, or drag to the timeline")
-                IconButton(symbol: "square.and.arrow.down", size: 26, help: "Import Media (⌘I)") { model.showImportPanel() }
+                Menu {
+                    Picker(ui("视图","View"), selection: $layout) {
+                        ForEach(MediaLayout.allCases) { Text($0.name).tag($0) }
+                    }
+                    Divider()
+                    Picker(ui("缩放","Zoom"), selection: $zoomRaw) {
+                        ForEach(MediaZoomLevel.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Divider()
+                    Picker(ui("分组","Group by"), selection: $groupingRaw) {
+                        ForEach(MediaGrouping.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                    Picker(ui("排序","Sort by"), selection: $sortingRaw) {
+                        ForEach(MediaSorting.allCases) { Text($0.label).tag($0.rawValue) }
+                    }
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: WorkspaceTokens.TypeSize.control, weight: .medium))
+                        .foregroundStyle(Theme.textDim)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .help(ui("视图、分组与排序","View, grouping and sort order"))
+                AddButton(model: model, symbol: "textformat", payload: .text, help: ui("添加文字，或拖到时间线","Add text or drag it to the timeline"))
+                AddButton(model: model, symbol: "solid", payload: .solid, help: ui("添加纯色，或拖到时间线","Add a solid or drag it to the timeline"))
+                IconButton(symbol: "square.and.arrow.down", size: 26, help: ui("导入素材 (⌘I)","Import media (⌘I)")) { model.showImportPanel() }
             }
             .padding(.leading, 16)
             .padding(.trailing, 12)
@@ -102,14 +239,15 @@ struct LibraryView: View {
             .contentShape(Rectangle())
             // Right-click: the header buttons' actions in words, and how the list looks.
             .contextMenu { panelMenu }
-
+            EventSplit(model:model) {
+            GeometryReader { libraryFrame in
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if model.project.assets.isEmpty && folders.isEmpty && model.incomingFiles.isEmpty {
                         SearchField(text: $search)
-                        Text("Imported media\nappears here")
-                            .font(.system(size: 11.5))
+                        Text(ui("导入或拖入素材","Import or drop media here"))
+                            .font(.system(size: WorkspaceTokens.TypeSize.support))
                             .foregroundStyle(Theme.textFaint)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
@@ -118,23 +256,36 @@ struct LibraryView: View {
                         if let missingRoot {
                             MissingFolder(model: model, folder: missingRoot)
                         }
-                        SearchField(text: $search, prompt: folder == nil ? "Search" : "Search folder")
+                        SearchField(text: $search, prompt: model.selectedEvent.map { ui("搜索 ","Search ") + $0.name } ?? (model.eventFilter == .unassigned ? ui("搜索未分类","Search Unassigned") : folder == nil ? ui("搜索素材","Search Media") : ui("搜索文件夹","Search Folder")))
                         let order = folders.map(MediaPick.folder) + shown.map { MediaPick.asset($0.id) }
                             + (folder == nil && !searching ? model.incomingFiles.map(MediaPick.incoming) : [])
                         let pickedCount = model.mediaSelection.count + model.folderSelection.count + model.incomingSelection.count
                         if layout == .thumbnails {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 88), spacing: 8, alignment: .top)], spacing: 10) {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: max(72, 88 * zoom.scale)), spacing: 8, alignment: .top)], spacing: 10) {
                                 ForEach(folders, id: \.self) { f in
                                     FolderTile(model: model, tree: tree, folder: f, picked: model.folderSelection.contains(f), pickedCount: pickedCount, clearSearch: { search = "" })
                                         .id(MediaPick.folder(f))
                                         .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                 }
-                                ForEach(shown) { asset in
-                                    AssetTile(model: model, media: media, asset: asset, snippet: snippet(asset), place: place(asset), offline: media.looksOffline(asset), selected: false,
-                                              picked: model.mediaSelection.contains(asset.id), pickedCount: pickedCount,
-                                              matchesSequence: model.sequenceMatches(asset))
-                                        .id(MediaPick.asset(asset.id))
-                                        .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
+                                ForEach(assetGroups) { group in
+                                    Section {
+                                        ForEach(group.assets) { asset in
+                                            AssetTile(model: model, media: media, asset: asset, snippet: snippet(asset), place: place(asset), offline: media.looksOffline(asset), selected: false,
+                                                      picked: model.mediaSelection.contains(asset.id), pickedCount: pickedCount,
+                                                      matchesSequence: model.sequenceMatches(asset))
+                                                .id(MediaPick.asset(asset.id))
+                                                .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
+                                        }
+                                    } header: {
+                                        if grouping != .none {
+                                            Text(group.title.uppercased())
+                                                .font(Theme.label())
+                                                .kerning(1.2)
+                                                .foregroundStyle(Theme.textFaint)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .padding(.top, 3)
+                                        }
+                                    }
                                 }
                                 // Files another app is still writing (Photos): where they'll land.
                                 if folder == nil && !searching {
@@ -153,13 +304,23 @@ struct LibraryView: View {
                                         .id(MediaPick.folder(f))
                                         .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.folder(f), in: order) })
                                 }
-                                ForEach(shown) { asset in
-                                    AssetRow(model: model, media: media, asset: asset, snippet: snippet(asset), place: place(asset), thumbWidth: thumbWidth, offline: media.looksOffline(asset), selected: false,
-                                             picked: model.mediaSelection.contains(asset.id), pickedCount: pickedCount,
-                                             matchesSequence: model.sequenceMatches(asset))
-                                        // A click picks it (⇧ for a range, ⌘ to add or take away); a double-click adds it.
-                                        .id(MediaPick.asset(asset.id))
-                                        .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
+                                ForEach(assetGroups) { group in
+                                    if grouping != .none {
+                                        Text(group.title.uppercased())
+                                            .font(Theme.label())
+                                            .kerning(1.2)
+                                            .foregroundStyle(Theme.textFaint)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(.top, 5)
+                                    }
+                                    ForEach(group.assets) { asset in
+                                        AssetRow(model: model, media: media, asset: asset, snippet: snippet(asset), place: place(asset), thumbWidth: thumbWidth, offline: media.looksOffline(asset), selected: false,
+                                                 picked: model.mediaSelection.contains(asset.id), pickedCount: pickedCount,
+                                                 matchesSequence: model.sequenceMatches(asset))
+                                            // A click picks it (⇧ for a range, ⌘ to add or take away); a double-click adds it.
+                                            .id(MediaPick.asset(asset.id))
+                                            .simultaneousGesture(TapGesture().onEnded { model.clickMedia(.asset(asset.id), in: order) })
+                                    }
                                 }
                                 if folder == nil && !searching {
                                     ForEach(model.incomingFiles, id: \.self) { id in
@@ -172,8 +333,8 @@ struct LibraryView: View {
                             }
                         }
                         if shown.isEmpty && folders.isEmpty && (model.incomingFiles.isEmpty || searching) {
-                            Text(search.contains("\"") || search.contains("“") ? "Nothing says \(search)" : "No media matches “\(search)”")
-                                .font(.system(size: 11.5))
+                            Text(filtered && !searching ? ui("这里还没有素材","No media here yet") : search.contains("\"") || search.contains("“") ? ui("没有提到「\(search)」的素材","Nothing says \(search)") : ui("没有匹配「\(search)」的素材","No media matches “\(search)”"))
+                                .font(.system(size: WorkspaceTokens.TypeSize.support))
                                 .foregroundStyle(Theme.textFaint)
                                 .frame(maxWidth: .infinity)
                                 .padding(.top, 8)
@@ -183,12 +344,13 @@ struct LibraryView: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
                 // A click on empty space (between items or below them) lets go of what's picked; items take their own clicks.
-                .frame(maxWidth: .infinity, minHeight: max(0, panelHeight - 44), alignment: .top)
+                .frame(maxWidth: .infinity, minHeight: max(0, libraryFrame.size.height), alignment: .top)
                 .background(EmptySpaceClicks {
                     // Only Media's picks: the timeline's selection is left as it is.
                     model.mediaSelection = []
                     model.folderSelection = []
                     model.incomingSelection = []
+                    model.focusArea(.media)
                 })
             }
             // The part of the list on screen, for Magic's scans.
@@ -200,17 +362,39 @@ struct LibraryView: View {
                 guard let reveal else { return }
                 search = ""
                 DispatchQueue.main.async {
-                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(reveal.target, anchor: .center) }
+                    withAnimation(WorkspaceMotion.follow) { proxy.scrollTo(reveal.target, anchor: .center) }
                 }
             }
+            .onChange(of:model.eventFilter) { _, new in
+                search = ""
+                let slot = model.book.current.slot
+                DispatchQueue.main.async {
+                    guard slot == model.book.current.slot, new == model.eventFilter else { return }
+                    if let item = model.eventScroll[slot]?[new] { proxy.scrollTo(item,anchor:.top) }
+                    else if let first = model.eventAssets.first { proxy.scrollTo(MediaPick.asset(first.id),anchor:.top) }
+                }
+            }
+            .onChange(of:model.mediaSelection) { _, ids in
+                if let id = ids.first { model.eventScroll[model.book.current.slot,default:[:]][model.eventFilter] = .asset(id) }
+            }
+            }
+            }
+            }
+            if model.focusedOnBrowser && !model.browser.message.isEmpty && model.sourceReviewID == nil {
+                WorkspaceLabel(text:model.browser.message).padding(.vertical,8)
             }
         }
         .background(Theme.panel)
+        .onChange(of:model.mediaSelection) { _, pick in
+            if pick.count != 1 || pick.first != model.browser.target?.id {
+                model.browser.close()
+                if model.editorArea == .media { model.focusArea(.media) }
+            }
+        }
         .background(GeometryReader { g in
             Color.clear
-                .onAppear { panelWidth = g.size.width; panelHeight = g.size.height }
+                .onAppear { panelWidth = g.size.width }
                 .onChange(of: g.size.width) { _, w in panelWidth = w }
-                .onChange(of: g.size.height) { _, h in panelHeight = h }
         })
         // Files dragged over the panel, or anywhere else in the window that imports: they'll land here.
         .overlay {
@@ -222,7 +406,7 @@ struct LibraryView: View {
                         .frame(height: 150)
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.down.to.line").font(.system(size: 11, weight: .semibold))
-                        Text("Add to Media").font(.system(size: 12, weight: .semibold))
+                        Text(ui("添加到素材库","Add to Media")).font(.system(size: WorkspaceTokens.TypeSize.support, weight: .semibold))
                     }
                     .foregroundStyle(Color(hex: 0xF2F2F0))
                     .padding(.bottom, 22)
@@ -239,15 +423,28 @@ struct LibraryView: View {
 }
 
 extension LibraryView {
-    /// The Media panel's own menu: add a text or solid at the playhead, import, and List or Thumbnails.
+    /// The Media panel's own menu: add a text or solid at the playhead, import, and view controls.
     @ViewBuilder var panelMenu: some View {
-        Button("Add Text") { model.addAtPlayhead(.text) }
-        Button("Add Solid") { model.addAtPlayhead(.solid) }
-        Button("Import Media…") { model.showImportPanel() }
+        Button(ui("添加文字","Add Text")) { model.addAtPlayhead(.text) }
+        Button(ui("添加纯色","Add Solid")) { model.addAtPlayhead(.solid) }
+        Button(ui("导入素材…","Import Media…")) { model.showImportPanel() }
             .keyboardShortcut("i", modifiers: .command)
         Divider()
-        Picker("View as", selection: $layout) {
+        Picker(ui("显示方式","View as"), selection: $layout) {
             ForEach(MediaLayout.allCases) { Text($0.name).tag($0) }
+        }
+        .pickerStyle(.inline)
+        Picker(ui("缩放","Zoom"), selection: $zoomRaw) {
+            ForEach(MediaZoomLevel.allCases) { Text($0.label).tag($0.rawValue) }
+        }
+        .pickerStyle(.inline)
+        Divider()
+        Picker(ui("分组","Group by"), selection: $groupingRaw) {
+            ForEach(MediaGrouping.allCases) { Text($0.label).tag($0.rawValue) }
+        }
+        .pickerStyle(.inline)
+        Picker(ui("排序","Sort by"), selection: $sortingRaw) {
+            ForEach(MediaSorting.allCases) { Text($0.label).tag($0.rawValue) }
         }
         .pickerStyle(.inline)
     }
@@ -255,7 +452,7 @@ extension LibraryView {
 
 private struct SearchField: View {
     @Binding var text: String
-    var prompt = "Search"
+    var prompt = ui("搜索素材","Search Media")
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -263,12 +460,12 @@ private struct SearchField: View {
             // A quote searches what's said: the icon says so as soon as it's typed.
             let saying = text.contains("\"") || text.contains("“")
             Image(systemName: saying ? "text.bubble" : "magnifyingglass")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .medium))
                 .foregroundStyle(saying ? Theme.text : Theme.textFaint)
-                .help(saying ? "Searching what's said in your clips" : "")
+                .help(saying ? ui("正在搜索片段中的语音","Searching what's said in your clips") : "")
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
+                .font(.system(size: WorkspaceTokens.TypeSize.support))
                 .foregroundStyle(Theme.text)
                 .focused($focused)
                 .onExitCommand { text = ""; focused = false }
@@ -291,12 +488,15 @@ private struct SearchField: View {
 /// A library item's picture. Moving the mouse across a video's thumbnail scrubs through it.
 private struct MediaThumb: View {
     @ObservedObject var media: MediaStore
-    let preview: SourcePreviewState
+    let model: EditorModel
+    private var preview: SourcePreviewState { model.sourcePreview }
     @State private var hoverOwner = UUID()
     let asset: MediaAsset
     let offline: Bool
     var compact = false
     @State private var scrub: CGFloat?
+    @State private var skimTime: Double = 0
+    @State private var reviewing = false
     @State private var frame: CGImage?
 
     var body: some View {
@@ -326,29 +526,48 @@ private struct MediaThumb: View {
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                guard asset.kind == .video, !offline, asset.duration > 0 else { return }
                 switch phase {
                 case .active(let p):
+                    guard asset.kind != .image, !offline, asset.duration > 0, !model.isPlaying,
+                          !model.browser.playing, model.interviewMonitor == nil, !model.contentSession.auditioning,
+                          NSEvent.pressedMouseButtons == 0 else { return }
                     let x = min(max(0, p.x), g.size.width)
                     scrub = x
                     let fraction = Double(x / max(1, g.size.width))
                     let time = min(fraction * asset.duration, max(0, asset.duration - 1 / Double(CompositionBuilder.timescale)))
+                    skimTime = time
+                    if reviewing && model.sourceReviewID == asset.id {
+                        model.browser.seek(time,reveal:true)
+                        if asset.kind == .audio { model.browser.show(model) }
+                    }
+                    guard asset.kind == .video else { return }
                     preview.hover(asset, at: time, media: media, owner: hoverOwner) { [tile = $frame] image in
                         tile.wrappedValue = image
                     }
                 case .ended:
-                    scrub = nil
-                    frame = nil
-                    preview.endHover(owner: hoverOwner)
+                    endSkim()
                 }
             }
-            .onDisappear {
-                if scrub != nil {
-                    scrub = nil
-                    frame = nil
-                    preview.endHover(owner: hoverOwner)
-                }
+            .task(id:scrub != nil) {
+                guard scrub != nil else { return }
+                // Pass over other tiles on the way to the strip without
+                // constantly replacing the transcript or taking input focus.
+                do { try await Task.sleep(for:.milliseconds(130)) } catch { return }
+                guard scrub != nil, LibraryView.allowsSourceReview(NSApp.keyWindow?.firstResponder),
+                      NSEvent.pressedMouseButtons == 0 else { return }
+                model.reviewSource(asset,at:skimTime)
+                reviewing = model.sourceReviewID == asset.id
             }
+            .onDisappear { endSkim() }
+        }
+    }
+
+    private func endSkim() {
+        scrub = nil
+        frame = nil
+        reviewing = false
+        if preview.endHover(owner:hoverOwner,keeping:model.sourceReviewID), model.sourceReviewID != nil {
+            model.browser.show(model)
         }
     }
 }
@@ -385,7 +604,7 @@ private struct AddButton: View {
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering ? Theme.hover : .clear))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(WorkspaceMotion.control(hovering), value: hovering)
             .onTapGesture { model.addAtPlayhead(payload) }
             .background(MagicAnchor(key: payload == .text ? "addText" : "addSolid"))
             .onDrag {
@@ -407,39 +626,40 @@ private struct AssetActions: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onTapGesture(count: 2) { model.addAtPlayhead(.asset(asset.id)) }
+            .onTapGesture(count: 2) { model.addSource(asset.id) }
             .onDrag {
-                model.dragPayload = .asset(asset.id)
                 // Dragging one of several picked items takes them all, in the Media panel's order.
                 let ids = picked && pickedCount > 1
                     ? model.project.assets.map(\.id).filter { model.mediaSelection.contains($0) }
                     : [asset.id]
-                return NSItemProvider(object: ("editroom:" + ids.map(\.uuidString).joined(separator: ",")) as NSString)
+                return NSItemProvider(object:model.beginSourceDrag(ids))
             }
             .contextMenu {
                 if offline {
-                    Button("Locate…") { model.locate(asset.id) }
+                    Button(ui("重新定位…","Locate…")) { model.locate(asset.id) }
                     Divider()
                 }
-                Button("Add to Timeline") { model.addAtPlayhead(.asset(asset.id)) }
+                Button(ui("添加到时间线","Insert at playhead")) { model.addSource(asset.id) }
+                Button(ui("追加到末尾","Append to timeline")) { model.addSource(asset.id,append:true) }
+                EventMoveMenu(model:model, ids:picked ? model.mediaSelection : [asset.id])
                 if asset.kind == .video {
-                    Button("Match Sequence to Clip") { model.matchSequence(to: asset) }
+                    Button(ui("按片段匹配序列","Match Timeline to Clip")) { model.matchSequence(to: asset) }
                         .disabled(matchesSequence)
                 }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: asset.path)]) }
+                Button(ui("在访达中显示","Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: asset.path)]) }
                 if !offline {
                     // Normally automatic (when Editroom comes back to the front); this is for being sure.
                     let ids = picked && pickedCount > 1 ? model.mediaSelection : [asset.id]
-                    Button(ids.count > 1 ? "Reload \(ids.count) Items from Disk" : "Reload from Disk") {
+                    Button(ids.count > 1 ? ui("重新载入 \(ids.count) 项","Reload \(ids.count) Items from Disk") : ui("从磁盘重新载入","Reload from Disk")) {
                         Task { await model.reloadMedia(ids) }
                     }
                 }
                 Divider()
                 // The picked items when this is one of them; otherwise just this one.
                 if picked, pickedCount > 1 {
-                    Button("Delete \(pickedCount) Items") { model.deleteSelected() }
+                    Button(ui("删除 \(pickedCount) 项","Delete \(pickedCount) Items")) { model.deleteSelected() }
                 } else {
-                    Button("Delete") { model.removeAssets([asset.id]) }
+                    Button(ui("删除","Delete")) { model.removeAssets([asset.id]) }
                 }
             }
     }
@@ -469,8 +689,8 @@ private struct AssetRow: View {
     private var detail: String {
         switch asset.kind {
         case .video: Timecode.short(asset.duration)
-        case .audio: Timecode.short(asset.duration) + "  ·  Audio"
-        case .image: "Photo"
+        case .audio: Timecode.short(asset.duration) + ui("  ·  音频","  ·  Audio")
+        case .image: ui("照片","Photo")
         }
     }
 
@@ -480,19 +700,20 @@ private struct AssetRow: View {
         if asset.kind != .image { parts.append(Timecode.short(asset.duration)) }
         if asset.width > 0 { parts.append("\(asset.width)×\(asset.height)") }
         if asset.kind == .video, asset.fps > 0 { parts.append(String(format: "%g fps", (asset.fps * 100).rounded() / 100)) }
-        if asset.kind == .audio { parts.append("Audio") }
+        if asset.kind == .audio { parts.append(ui("音频","Audio")) }
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
         HStack(spacing: 9) {
-            MediaThumb(media: media, preview: model.sourcePreview, asset: asset, offline: offline, compact: true)
+            MediaThumb(media: media, model: model, asset: asset, offline: offline, compact: true)
                 .frame(width: thumbWidth, height: (thumbWidth * 9 / 16).rounded())
+                .overlay(alignment:.topTrailing) { AgentAssetDot(session:model.interview,asset:asset.id,stamp:model.cutStamp) }
                 .background(MagicAnchor(key: asset.id.uuidString))
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(asset.name)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
                     .foregroundStyle(hovering || selected || picked ? Theme.text : Theme.textDim)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -511,7 +732,7 @@ private struct AssetRow: View {
             .strokeBorder(picked ? Theme.ink.opacity(0.18) : Theme.control.opacity(selected ? 1 : 0), lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .help(details)
         .modifier(AssetActions(model: model, asset: asset, offline: offline, picked: picked, pickedCount: pickedCount,
                                matchesSequence: matchesSequence))
@@ -523,7 +744,7 @@ enum MediaLayout: String, CaseIterable, Identifiable {
     case thumbnails, list
     static let key = "mediaLayout"
     var id: String { rawValue }
-    var name: String { self == .list ? "List" : "Thumbnails" }
+    var name: String { self == .list ? ui("列表","List") : ui("缩略图","Thumbnails") }
 }
 
 /// A Media item as a larger picture, its name underneath: the Thumbnails layout.
@@ -542,8 +763,9 @@ private struct AssetTile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            MediaThumb(media: media, preview: model.sourcePreview, asset: asset, offline: offline)
+            MediaThumb(media: media, model: model, asset: asset, offline: offline)
                 .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay(alignment:.topTrailing) { AgentAssetDot(session:model.interview,asset:asset.id,stamp:model.cutStamp) }
                 .background(MagicAnchor(key: asset.id.uuidString))
                 .overlay(alignment: .bottomTrailing) {
                     if asset.kind != .image {
@@ -561,7 +783,7 @@ private struct AssetTile: View {
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(picked ? Theme.ink.opacity(0.85) : Theme.control.opacity(selected ? 1 : 0), lineWidth: picked ? 1.5 : 1))
             Text(asset.name)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .medium))
                 .foregroundStyle(hovering || selected || picked ? Theme.text : Theme.textDim)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -573,7 +795,7 @@ private struct AssetTile: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(picked ? Theme.ink.opacity(0.12) : hovering ? Theme.hover : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .modifier(AssetActions(model: model, asset: asset, offline: offline, picked: picked, pickedCount: pickedCount,
                                matchesSequence: matchesSequence))
     }
@@ -601,7 +823,7 @@ private struct PlaceLine: View {
     let place: String
     var body: some View {
         Text(place)
-            .font(.system(size: 10.5))
+            .font(.system(size: WorkspaceTokens.TypeSize.micro))
             .foregroundStyle(Theme.textFaint)
             .lineLimit(1)
             .truncationMode(.head)
@@ -624,23 +846,23 @@ private struct FolderActions: ViewModifier {
             .onTapGesture(count: 2) { open() }
             .contextMenu {
                 if missing, let root {
-                    Button("Locate…") { model.locateFolder(root.id) }
+                    Button(ui("重新定位…","Locate…")) { model.locateFolder(root.id) }
                     Divider()
                 }
-                Button("Open") { open() }
+                Button(ui("打开","Open")) { open() }
                 if !missing {
-                    Button("Reload Folder from Disk") { Task { await model.reloadFolder(folder) } }
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)]) }
+                    Button(ui("重新载入文件夹","Reload Folder")) { Task { await model.reloadFolder(folder) } }
+                    Button(ui("在访达中显示","Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)]) }
                 }
                 Divider()
                 // The picked folders and items when this is one of them; otherwise just this folder.
                 if picked, pickedCount > 1 {
-                    Button("Delete \(pickedCount) Items") { model.deleteSelected() }
+                    Button(ui("删除 \(pickedCount) 项","Delete \(pickedCount) Items")) { model.deleteSelected() }
                 } else {
-                    Button("Delete Folder") { model.removeFolder(folder) }
+                    Button(ui("移除文件夹","Remove Folder")) { model.removeFolder(folder) }
                 }
             }
-            .help(missing ? "\(tree.name(folder)) can't be found. Right-click to locate it."
+            .help(missing ? ui("找不到「\(tree.name(folder))」，请右键选择重新定位。","\(tree.name(folder)) can't be found. Right-click to locate it.")
                   : "\(tree.name(folder)) · \(tree.count(under: folder)) item\(tree.count(under: folder) == 1 ? "" : "s"). Double-click to open; it follows the folder on your Mac.")
     }
 
@@ -693,7 +915,7 @@ private struct FolderTile: View {
             // Its name, and how many items are in it at the right.
             HStack(spacing: 6) {
                 Text(tree.name(folder))
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .medium))
                     .foregroundStyle(hovering || picked ? Theme.text : Theme.textDim)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -711,7 +933,7 @@ private struct FolderTile: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(picked ? Theme.ink.opacity(0.12) : hovering ? Theme.hover : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .modifier(FolderActions(model: model, tree: tree, folder: folder, picked: picked, pickedCount: pickedCount, clearSearch: clearSearch))
     }
 }
@@ -735,11 +957,11 @@ private struct FolderRow: View {
                 .frame(width: thumbWidth, height: (thumbWidth * 9 / 16).rounded())
             VStack(alignment: .leading, spacing: 2) {
                 Text(tree.name(folder))
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
                     .foregroundStyle(hovering || picked ? Theme.text : Theme.textDim)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(missing ? "Missing" : "\(n) item\(n == 1 ? "" : "s")")
+                Text(missing ? ui("丢失","Missing") : "\(n) item\(n == 1 ? "" : "s")")
                     .font(Theme.mono(10))
                     .foregroundStyle(Theme.textFaint)
             }
@@ -750,7 +972,7 @@ private struct FolderRow: View {
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.ink.opacity(picked ? 0.18 : 0), lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .modifier(FolderActions(model: model, tree: tree, folder: folder, picked: picked, pickedCount: pickedCount, clearSearch: clearSearch))
     }
 }
@@ -782,8 +1004,8 @@ private struct MediaTitle: View {
             .buttonStyle(.plain)
             .padding(.leading, -6)
             .onHover { hoveringBack = $0 }
-            .animation(.easeOut(duration: 0.12), value: hoveringBack)
-            .help(up.map { "Back to \(tree.name($0))" } ?? "Back to Media")
+            .animation(WorkspaceMotion.control(hoveringBack), value: hoveringBack)
+            .help(up.map { ui("返回「\(tree.name($0))」","Back to \(tree.name($0))") } ?? ui("返回素材","Back to Media"))
             Text(tree.name(folder).uppercased())
                 .font(Theme.label())
                 .kerning(1.6)
@@ -803,14 +1025,14 @@ private struct MissingFolder: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(.yellow)
-            Text("“\(folder.name)” can't be found")
-                .font(.system(size: 11))
+            Text(ui("找不到「\(folder.name)」","“\(folder.name)” can't be found"))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro))
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            Button("Locate…") { model.locateFolder(folder.id) }
+            Button(ui("重新定位…","Locate…")) { model.locateFolder(folder.id) }
                 .buttonStyle(.plain)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .medium))
                 .foregroundStyle(Theme.onText)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -860,8 +1082,8 @@ private struct IncomingTile: View {
                 ProgressView().controlSize(.small).scaleEffect(0.7)
             }
             .aspectRatio(16 / 9, contentMode: .fit)
-            Text("Importing…")
-                .font(.system(size: 11, weight: .medium))
+            Text(ui("正在导入…","Importing…"))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .medium))
                 .foregroundStyle(Theme.textFaint)
                 .lineLimit(1)
                 .padding(.horizontal, 2)
@@ -869,7 +1091,7 @@ private struct IncomingTile: View {
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(picked ? Theme.ink.opacity(0.12) : .clear))
         .contentShape(Rectangle())
-        .help("Being written by the app it came from (Photos may be fetching it from iCloud). Delete cancels it.")
+        .help(ui("来源应用正在写入文件，可能还在从云端同步。按删除键可取消。","Being written by the app it came from (Photos may be fetching it from iCloud). Delete cancels it."))
     }
 }
 
@@ -886,8 +1108,8 @@ private struct IncomingRow: View {
                 ProgressView().controlSize(.small).scaleEffect(0.6)
             }
             .frame(width: thumbWidth, height: (thumbWidth * 9 / 16).rounded())
-            Text("Importing…")
-                .font(.system(size: 11.5, weight: .medium))
+            Text(ui("正在导入…","Importing…"))
+                .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
                 .foregroundStyle(Theme.textFaint)
             Spacer(minLength: 0)
         }
@@ -895,7 +1117,7 @@ private struct IncomingRow: View {
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(picked ? Theme.ink.opacity(0.12) : .clear))
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.ink.opacity(picked ? 0.18 : 0), lineWidth: 1))
         .contentShape(Rectangle())
-        .help("Being written by the app it came from (Photos may be fetching it from iCloud). Delete cancels it.")
+        .help(ui("来源应用正在写入文件，可能还在从云端同步。按删除键可取消。","Being written by the app it came from (Photos may be fetching it from iCloud). Delete cancels it."))
     }
 }
 
@@ -907,7 +1129,7 @@ private struct IncomingActions: ViewModifier {
     func body(content: Content) -> some View {
         content.contextMenu {
             let ids = model.incomingSelection.contains(id) ? model.incomingSelection : [id]
-            Button(ids.count > 1 ? "Cancel \(ids.count) Imports" : "Cancel Import") { model.cancelIncoming(ids) }
+            Button(ids.count > 1 ? ui("取消导入 \(ids.count) 项","Cancel \(ids.count) Imports") : ui("取消导入","Cancel Import")) { model.cancelIncoming(ids) }
         }
     }
 }

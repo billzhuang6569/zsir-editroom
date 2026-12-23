@@ -67,7 +67,7 @@ final class AudioStream: @unchecked Sendable {
 
     /// One audio track's sound: its own renderer, and what's queued on it.
     private final class Lane {
-        var renderer = AVSampleBufferAudioRenderer()
+        var renderer = TestRuntime.renderer()
         /// Its sound in the composition: one track, or more where sounds overlap under a transition.
         var tracks: [CMPersistentTrackID]
         /// The rate its sound is read at: its own (most of its clips'), so the reader doesn't resample.
@@ -239,7 +239,7 @@ final class AudioStream: @unchecked Sendable {
         timer = t
         // Pre-attach spare renderers so creating new audio tracks while playing needs zero `addRenderer` calls.
         for _ in 0..<Self.sparePoolSize {
-            let r = AVSampleBufferAudioRenderer()
+            let r = TestRuntime.renderer()
             synchronizer.addRenderer(r)
             spareRenderers.append(r)
         }
@@ -396,7 +396,7 @@ final class AudioStream: @unchecked Sendable {
     /// (instant, zero latency), while boost above 0 dB (> 1.0) is applied to float PCM buffers in `pump()`.
     private func applyGain(_ id: UUID, to lane: Lane) {
         let linear: Float = audible[id] == false ? 0 : (trackGains[id] ?? 1)
-        let vol = min(1, max(0, linear))
+        let vol: Float = TestRuntime.silent || CommandLine.arguments.contains("--interview-probe") ? 0 : min(1, max(0, linear))
         if lane.renderer.volume != vol { lane.renderer.volume = vol }
         lane.boost = linear > 1 ? linear : 1
     }
@@ -497,7 +497,7 @@ final class AudioStream: @unchecked Sendable {
             }
             for r in self.spareRenderers { r.flush() }
             while self.spareRenderers.count < Self.sparePoolSize {
-                let r = AVSampleBufferAudioRenderer()
+                let r = TestRuntime.renderer()
                 self.synchronizer.addRenderer(r)
                 self.spareRenderers.append(r)
             }
@@ -576,7 +576,7 @@ final class AudioStream: @unchecked Sendable {
             // never needs `addRenderer` mid-playback.
             if !self.playing {
                 while self.spareRenderers.count < Self.sparePoolSize {
-                    let r = AVSampleBufferAudioRenderer()
+                    let r = TestRuntime.renderer()
                     self.synchronizer.addRenderer(r)
                     self.spareRenderers.append(r)
                 }
@@ -644,7 +644,7 @@ final class AudioStream: @unchecked Sendable {
             }
             // Refill spare pool while stopped so future new tracks added during playback never glitch.
             while self.spareRenderers.count < Self.sparePoolSize {
-                let r = AVSampleBufferAudioRenderer()
+                let r = TestRuntime.renderer()
                 self.synchronizer.addRenderer(r)
                 self.spareRenderers.append(r)
             }
@@ -776,7 +776,7 @@ final class AudioStream: @unchecked Sendable {
             if lane.renderer.status == .failed {
                 let volume = lane.renderer.volume
                 synchronizer.removeRenderer(lane.renderer, at: .invalid)
-                lane.renderer = AVSampleBufferAudioRenderer()
+                lane.renderer = TestRuntime.renderer()
                 lane.renderer.volume = volume
                 synchronizer.addRenderer(lane.renderer)
                 lane.queuedEnd = nil
@@ -1076,6 +1076,7 @@ final class AudioKeepAlive: @unchecked Sendable {
     }
 
     private func startUnitIfNeeded() {
+        guard !TestRuntime.silent else { return }
         guard unit == nil else { return }
         var desc = AudioComponentDescription(
             componentType: kAudioUnitType_Output,

@@ -128,7 +128,7 @@ struct MentionField: NSViewRepresentable {
             DispatchQueue.main.async { self.parent.onQuery(q) }
         }
 
-        static func query(in tv: NSTextView) -> (at: Int, query: String)? {
+        static func query(in tv: NSTextView, agent:Bool = false) -> (at: Int, query: String)? {
             let sel = tv.selectedRange()
             guard sel.length == 0 else { return nil }
             let s = tv.string as NSString
@@ -137,8 +137,10 @@ struct MentionField: NSViewRepresentable {
             while i >= 0, sel.location - i <= 60 {
                 let c = s.character(at: i)
                 if c == 0x0A || c == 0x0D { return nil }
-                if c == 0x40 {
-                    if i > 0, let u = Unicode.Scalar(s.character(at: i - 1)), CharacterSet.alphanumerics.contains(u) { return nil }
+                if agent && (c == 0x3010 || c == 0x3011) { return nil }
+                if c == 0x40 || (agent && c == 0xff20) {
+                    if i > 0, let u = Unicode.Scalar(s.character(at: i - 1)),
+                       (!agent || u.isASCII) && CharacterSet.alphanumerics.contains(u) { return nil }
                     return (i, s.substring(with: NSRange(location: i + 1, length: sel.location - i - 1)))
                 }
                 i -= 1

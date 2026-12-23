@@ -1,20 +1,22 @@
 #!/bin/zsh
-# Publishes the DMG that release.sh built: a GitHub Release (v<version>) holding Editroom.dmg, then the Sparkle
+# Publishes the DMG that release.sh built: a GitHub Release (v<version>) holding zsir-editroom.dmg, then the Sparkle
 # update feed (appcast.xml, committed to main) pointing at it.
 #
-# Run release.sh first. Needs the Sparkle signing key (keychain account "editroom", made with generate_keys --account editroom)
+# Run release.sh first. Needs the zsir-editroom Sparkle signing key in the login keychain.
 # in the login keychain and `gh` signed in.
 # Release notes, a change a line: RELEASE_NOTES=$'First change\nSecond change' ./scripts/publish.sh
 # They're listed on the GitHub Release and in the update alert (the feed item's <changes>).
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP=Editroom
-REPO=robbietilton/Editroom
-WORK="$HOME/Library/Caches/EditroomRelease"
+XCODEPROJ="$PROJECT_DIR/Editroom.xcodeproj"
+APP=zsir-editroom
+REPO=billzhuang6569/zsir-editroom
+SPARKLE_KEY_ACCOUNT="${SPARKLE_KEY_ACCOUNT:-zsir-editroom}"
+WORK="$HOME/Library/Caches/ZsirEditroomRelease"
 SIGN_UPDATE="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
 
-settings=$(xcodebuild -project "$PROJECT_DIR/$APP.xcodeproj" -scheme "$APP" -configuration Release -showBuildSettings 2>/dev/null)
+settings=$(xcodebuild -project "$XCODEPROJ" -scheme "$APP" -configuration Release -showBuildSettings 2>/dev/null)
 VERSION=$(print -r -- "$settings" | awk -F' = ' '/ MARKETING_VERSION = /{print $2; exit}')
 BUILD=$(print -r -- "$settings" | awk -F' = ' '/ CURRENT_PROJECT_VERSION = /{print $2; exit}')
 MINIMUM=$(print -r -- "$settings" | awk -F' = ' '/ MACOSX_DEPLOYMENT_TARGET = /{print $2; exit}')
@@ -28,13 +30,13 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
 fi
 
 echo "==> $APP $VERSION ($BUILD)"
-# Every release names its file Editroom.dmg, so …/releases/latest/download/Editroom.dmg always works.
+# Every release names its file zsir-editroom.dmg, so …/releases/latest/download/zsir-editroom.dmg always works.
 mkdir -p "$WORK/publish"
 DMG="$WORK/publish/$APP.dmg"
 cp "$SOURCE" "$DMG"
 
 echo "==> Signing the update for Sparkle"
-signature=$("$SIGN_UPDATE" --account editroom "$DMG")
+signature=$("$SIGN_UPDATE" --account "$SPARKLE_KEY_ACCOUNT" "$DMG")
 
 changes=("${(@f)${RELEASE_NOTES:-}}")
 changes=(${changes:#})

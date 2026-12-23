@@ -7,7 +7,8 @@ enum FCPXMLExporter {
     static let enabledKey = "fcpxmlExportEnabled"
 
     /// Writes the project's timeline to `url` as UTF-8 FCPXML 1.10.
-    static func export(project: Project, title: String, to url: URL) throws {
+    static func export(project: Project, title: String, to url: URL, acceptWarnings: Bool = false) throws {
+        try ZsirNLEExporters.check(project, profile: .finalCutPro, acceptWarnings: acceptWarnings)
         let xml = generate(project: project, title: title)
         try xml.write(to: url, atomically: true, encoding: .utf8)
     }
@@ -60,7 +61,7 @@ enum FCPXMLExporter {
         for asset in project.assets where usedAssetIDs.contains(asset.id) {
             usedAssets.append(asset)
             if asset.kind == .video || asset.kind == .image {
-                if asset.width == project.width && asset.height == project.height && abs(asset.fps - project.fps) < 0.05 {
+                if asset.width == project.width && asset.height == project.height && Rational.frameDuration(for: asset.fps) == seqFD {
                     assetFormatID[asset.id] = "r1"
                 } else {
                     assetFormatID[asset.id] = allocID()
@@ -118,7 +119,7 @@ enum FCPXMLExporter {
         var cursor = Rational(0, seqFD.den)
         for clip in v1Clips {
             let start = snap(clip.start)
-            let end = max(Rational(start.num + seqFD.num, seqFD.den), snap(clip.end))
+            let end = max(start + seqFD, snap(clip.end))
             if start > cursor {
                 segments.append(SpineSegment(offset: cursor, duration: start - cursor, clip: nil, transitionIn: nil))
                 cursor = start
@@ -166,6 +167,8 @@ enum FCPXMLExporter {
 
             // Helper for visual transform + audio volume children.
             var inner = ""
+            let mediaNote = clip.assetID.map { "; zsir.media_id=\($0.uuidString.lowercased())" } ?? ""
+            inner += "\(indent)    <note>zsir.clip_id=\(clip.id.uuidString.lowercased())\(mediaNote)</note>\n"
             if clip.isTransformable, let tr = clip.transform, !tr.isIdentity {
                 // FCPXML position is in percent of frame height (+X right, +Y up); Editroom is fraction of
                 // frame width/height (+X right, +Y down).
@@ -367,7 +370,7 @@ enum FCPXMLExporter {
             var nested = ""
             for child in seg.children {
                 let relOffset = segLocalStart + (snap(child.clip.start) - seg.offset)
-                let childDur = max(seqFD, snap(child.clip.duration))
+                let childDur = max(seqFD, snap(child.clip.end) - snap(child.clip.start))
                 nested += emitClip(child.clip, offset: relOffset, duration: childDur, lane: child.lane,
                                    nestedXML: "", indent: "                            ")
             }
@@ -441,22 +444,8 @@ enum FCPXMLExporter {
         }
 
         static func frameDuration(for fps: Double) -> Rational {
-            let candidates: [(Double, Int, Int)] = [
-                (23.976, 1001, 24000),
-                (24.0, 100, 2400),
-                (25.0, 100, 2500),
-                (29.97, 1001, 30000),
-                (30.0, 100, 3000),
-                (50.0, 100, 5000),
-                (59.94, 1001, 60000),
-                (60.0, 100, 6000),
-                (120.0, 100, 12000),
-            ]
-            if let best = candidates.first(where: { abs($0.0 - fps) < 0.05 }) {
-                return Rational(best.1, best.2)
-            }
-            let r = max(1, Int(fps.rounded()))
-            return Rational(100, r * 100)
+            let rate = ZsirFrameRate.forEditroomFPS(fps)
+            return Rational(Int(rate.denominator), Int(rate.numerator))
         }
 
         static func seconds(_ s: Double) -> Rational {

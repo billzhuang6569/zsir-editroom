@@ -22,7 +22,16 @@ struct TimelineLayout {
 
     private(set) var rows: [Row] = []
     /// The caption track's row, at the top, when the sequence has one.
-    private(set) var captionY: CGFloat?
+    struct CaptionRow:Identifiable {
+        let track:CaptionTrack
+        let index:Int
+        let y:CGFloat
+        var id:UUID { track.id }
+    }
+    private(set) var captionRows:[CaptionRow] = []
+    func caption(at y:CGFloat) -> CaptionRow? {
+        captionRows.first { y >= $0.y && y < $0.y + Self.captionRow }
+    }
     private(set) var videoZoneY: CGFloat = 0
     private(set) var dividerY: CGFloat = 0
     private(set) var audioZoneY: CGFloat = 0
@@ -33,12 +42,12 @@ struct TimelineLayout {
     static let captionRow: CGFloat = 30
 
     /// Height the caption track takes above the video tracks (none without one).
-    static func captionSpace(_ project: Project) -> CGFloat { project.captions == nil ? 0 : captionRow + gap }
+    static func captionSpace(_ project: Project) -> CGFloat { CGFloat(project.captionTracks.count) * (captionRow + gap) }
 
     init(project: Project, rowHeight: CGFloat) {
         var y: CGFloat = 0
-        if project.captions != nil {
-            captionY = y
+        for (index,track) in project.captionTracks.enumerated() {
+            captionRows.append(CaptionRow(track:track,index:index,y:y))
             y += Self.captionRow + Self.gap
         }
         videoZoneY = y

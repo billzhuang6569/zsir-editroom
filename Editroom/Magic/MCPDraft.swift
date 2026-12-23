@@ -9,6 +9,9 @@ import Foundation
 final class MCPDraft {
     private static var open: [String: MCPDraft] = [:]
 
+    var isTransaction = false
+    private(set) var boundStamp: CutStamp?
+    private(set) var downloads: [MediaAsset] = []
     let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     private(set) var base: Project
     private(set) var project: Project
@@ -30,6 +33,7 @@ final class MCPDraft {
     static func open(_ project: Project, model: EditorModel? = nil) -> MCPDraft {
         let d = MCPDraft(project: project)
         d.model = model
+        d.boundStamp = model?.cutStamp
         open[d.token] = d
         return d
     }
@@ -50,8 +54,21 @@ final class MCPDraft {
     /// Something added to the library during the run (music it downloaded): in the draft, from the start.
     func addAsset(_ asset: MediaAsset) {
         guard !project.assets.contains(where: { $0.id == asset.id }) else { return }
+        downloads.append(asset)
         base.assets.append(asset)
         project.assets.append(asset)
+    }
+
+    /// A disconnected or stale general run must never rebase its commands onto another tab.
+    func commit(to target: EditorModel, by author: String, operation: String,
+                connected: () -> Bool) async throws -> CutReceipt {
+        guard target === model, let stamp = boundStamp else { throw MCPToolError("scope_mismatch") }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let request = CutRequest(author:author,tool:"magic_edit",operation:operation,
+            fingerprint:CutHash.bytes(try encoder.encode(project)))
+        return try await target.commitAgentEdit(project,stamp:stamp,request:request,
+            downloads:downloads,connected:connected)
     }
 
     func apply(_ edits: [MagicEdit]) {

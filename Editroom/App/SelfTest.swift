@@ -1,6 +1,8 @@
 import AppKit
+import SwiftUI
 import Foundation
 import AVFoundation
+import VideoToolbox
 
 /// Headless engine check: `Editroom --selftest <mediaDir> <outDir>`.
 /// Imports every file in mediaDir, builds a small multi-track edit, and exports MP4 + WAV.
@@ -8,6 +10,88 @@ import AVFoundation
 enum SelfTest {
     nonisolated static func runIfRequested() {
         let args = CommandLine.arguments
+        if args.contains("--selftest"), let i = args.firstIndex(of:"--agent-dialog"), i+1 < args.count {
+            Task { @MainActor in
+                do {
+                    try await checkDialog(URL(fileURLWithPath:args[i+1]))
+                    TestRuntime.verify()
+                    log("AGENT DIALOG PASS")
+                    exit(0)
+                } catch { log("AGENT DIALOG FAIL \(error)"); exit(1) }
+            }
+            return
+        }
+        if args.contains("--selftest"), let i = args.firstIndex(of:"--agent-picks"), i+2 < args.count {
+            Task { @MainActor in
+                do {
+                    try await checkAgentPicks(URL(fileURLWithPath:args[i+1]),dir:URL(fileURLWithPath:args[i+2]))
+                    TestRuntime.verify()
+                    log("AGENT PICKS PASS")
+                    exit(0)
+                } catch { log("AGENT PICKS FAIL \(error)"); exit(1) }
+            }
+            return
+        }
+        if args.count == 4, args[1] == "--selftest", args[2] == "--speech-book" {
+            Task { @MainActor in
+                do {
+                    try verifySpeechBook(URL(fileURLWithPath:args[3]))
+                    TestRuntime.verify()
+                    exit(0)
+                } catch { log("Speech book check failed: \(type(of:error))"); exit(1) }
+            }
+            return
+        }
+        if args.contains("--selftest"), let i = args.firstIndex(of:"--studio-check"), i+2 < args.count {
+            Task { @MainActor in
+                do {
+                    try await checkStudio(URL(fileURLWithPath:args[i+1]),URL(fileURLWithPath:args[i+2]))
+                    exit(0)
+                } catch { log("46B FAIL \(error)"); exit(1) }
+            }
+            return
+        }
+        if args.contains("--selftest"), args.contains("--interview-check") {
+            Task { @MainActor in
+                let anchor = testingWindow()
+                defer { anchor.orderOut(nil) }
+                do { try await checkInterview(args); TestRuntime.verify(); exit(0) }
+                catch { log("46A FAIL: \(error)"); exit(1) }
+            }
+            return
+        }
+        if args.contains("--selftest"), args.contains("--toolbar-check") {
+            Task { @MainActor in
+                do { try await checkProjectToolbar(); TestRuntime.verify(); exit(0) }
+                catch { log("TOOLBAR failed: \(error)"); exit(1) }
+            }
+            return
+        }
+        if args.contains("--selftest"), let i = args.firstIndex(of: "--content-check"), i + 1 < args.count {
+            Task { @MainActor in
+                do { try await checkContent(URL(fileURLWithPath: args[i+1])); TestRuntime.verify(); exit(0) }
+                catch { log("CONTENT failed: \(error)"); exit(1) }
+            }
+            return
+        }
+        if args.contains("--selftest"), args.contains("--v40-check") || args.contains("--v41-check") {
+            Task { @MainActor in
+                do { try await checkDev41(); TestRuntime.verify(); exit(0) }
+                catch { log("DEV41 failed: \(error)"); exit(1) }
+            }
+            return
+        }
+        if args.contains("--selftest"), let i = args.firstIndex(of: "--interview-probe"), args.count > i + 1 {
+            Task { @MainActor in
+                do {
+                    let url = URL(fileURLWithPath: args[i + 1])
+                    let p = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: url)).project
+                    let passed = await interviewProbe(p)
+                    exit(passed ? 0 : 1)
+                } catch { log("PROBE failed: \(error)"); exit(1) }
+            }
+            return
+        }
         // `--bench <dir>`: how fast the preview pipeline makes frames from the 4K clips in a folder.
         if let i = args.firstIndex(of: "--bench"), args.count > i + 1 {
             let dir = URL(fileURLWithPath: args[i + 1])
@@ -529,6 +613,254 @@ enum SelfTest {
         return shown == [1, 2.2] && preview.current == nil
     }
 
+    /// Exercise the real composition, clock and decoded frame timestamps at several edit boundaries.
+    /// --selftest --interview-probe file.room never opens the document for editing or sends audio.
+    static func checkDev41() async throws {
+        func check(_ pass: Bool, _ why: String) throws {
+            if !pass { throw NSError(domain: why, code: 1) }
+            log("DEV41 pass \(why)")
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var p = Project()
+        p.audioTracks = []
+        for i in 0..<4 {
+            var t = Track(kind: .audio)
+            t.muted = i > 1
+            let asset = MediaAsset(path: dir.appendingPathComponent("\(i).mov").path, name: "Camera \(i)", kind: .video,
+                                   duration: 30, width: 1920, height: 1080, fps: 30, hasAudio: true)
+            p.assets.append(asset)
+            p.audioTracks.append(t)
+            p.clips.append(Clip(trackID: t.id, kind: .audio, assetID: asset.id, start: 0, duration: 30))
+        }
+        let words = [Transcript.Word(start: 0.25, end: 0.90, text: "今天"),
+                     Transcript.Word(start: 0.91, end: 1.70, text: "开始。")]
+        var legacy = p
+        legacy.addCaptions(p.defaultCaptionTargets)
+        let old = CaptionLayout.blocks(legacy) { _ in Transcript(words: words, language: "zh") }
+        try check(old.count == 1 && old.first?.text == "今天开始。", "legacy deduplication")
+        let m = EditorModel(slot: UUID().uuidString, background: true)
+        m.mutate { $0 = p }
+        try m.commitCaptionMix(words, targets: p.mixTargets, retry: true)
+        try check(m.captionBlocks.count == 1 && m.project.captionedClips.count == 2, "one mix across four tracks")
+        m.splitCaptionRow(m.captionBlocks[0], atCharacter: 2)
+        try check(m.captionBlocks.count == 2, "split")
+        m.undo()
+        m.setCaptionText(m.captionBlocks[0], to: "今天开拍。")
+        try check(m.captionBlocks.first?.text == "今天开拍。", "edit")
+        m.undo()
+        try check(m.captionBlocks.first?.text == "今天开始。", "undo edit")
+        m.redo()
+        let corrected = m.project
+        var rejected = false
+        do { try m.commitCaptionMix([], targets: p.mixTargets, retry: true) } catch { rejected = true }
+        try check(rejected && m.project == corrected, "empty retry retains corrections")
+        let lines = ["先把四个机位的时间对齐。", "这段采访，我们从哪里开始？", "从第一次见面那天讲起。", "那天的光线特别好。", "我们只带了一支麦克风。", "好。", "下一段，听听现场的声音。", "收尾再留两秒。"]
+        let next = lines.enumerated().map { i, line in
+            Transcript.Word(start: Double(i) * 3, end: Double(i) * 3 + 2.4, text: line)
+        }
+        try m.commitCaptionMix(next, targets: p.mixTargets, retry: true)
+        m.undo()
+        try check(m.project == corrected, "undo retry")
+        m.redo()
+        try check(m.captionBlocks.count == lines.count, "redo retry")
+        let save = dir.appendingPathComponent("访谈粗剪.room")
+        m.saveForTest(to: save)
+        let reopened = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: save)).project
+        let other = EditorModel(slot: UUID().uuidString, background: true)
+        other.mutate { $0 = reopened }
+        other.restorePreviousCaptions()
+        try check(other.captionBlocks.first?.text == "今天开拍。", "restore corrected take after reopening")
+        other.finishCaptionEdit(other.captionBlocks[0], text: "今天正式开拍。", caret: 2)
+        try check(other.captionBlocks.map(\.text) == ["今天", "正式开拍。"], "split while correcting Chinese")
+        other.undo()
+        try check(other.captionBlocks.map(\.text) == ["今天开拍。"], "undo combined edit")
+        var repeated = p
+        var copy = p.clips[0]
+        copy.id = UUID()
+        copy.start = 30
+        repeated.clips.append(copy)
+        repeated.addCaptions(repeated.mixTargets)
+        _ = repeated.applyMix(words + [.init(start: 31, end: 32, text: "结束。")], targets: repeated.mixTargets)
+        let reuse = CaptionLayout.blocks(repeated) { _ in nil }
+        try check(reuse.map(\.text) == ["今天开始。", "结束。"], "reused source with distinct words")
+        var seam = [Transcript.Word(start: 9.1, end: 9.3, text: "你好"), .init(start: 9.6, end: 9.9, text: "世界")]
+        EditorModel.appendSegment([.init(start: 0.08, end: 0.28, text: "你好"), .init(start: 0.56, end: 0.96, text: "世界")],
+                                  offset: 9, to: &seam)
+        try check(seam.map(\.text) == ["你好", "世界"], "long recording chunk overlap")
+        var v = Project()
+        v.assets = [p.assets[0]]
+        let c = Clip(trackID: v.videoTracks[0].id, kind: .video, assetID: p.assets[0].id, start: 0, duration: 2, sourceStart: 1)
+        v.clips = [c]
+        for fps in [24, 30] {
+            v.fps = Double(fps)
+            let xml = FCPXMLExporter.generate(project: v, title: "Test")
+            try check(xml.contains("frameDuration=\"1/\(fps)s\""), "FCPXML \(fps) fps")
+            let f = Int64(fps)
+            let expected = ZsirHandoffClipSnapshot(id: c.id.uuidString.lowercased(), startFrame: 0, endFrame: 2*f,
+                                                    lossFlags: [], sourceStartFrame: f, sourceEndFrame: 3*f)
+            let report = try ZsirNLEReadbackVerifier.verify(profile: .finalCutPro, data: Data(xml.utf8),
+                                                            expected: [expected], frameRate: ZsirFrameRate(numerator: f))
+            try check(report.status == "ready", "FCPXML \(fps) fps source and timeline")
+        }
+        for (rate, fd) in [(23.976, "1001/24000s"), (29.97, "1001/30000s"), (59.94, "1001/60000s")] {
+            v.fps = rate
+            let xml = FCPXMLExporter.generate(project: v, title: "Test")
+            try check(xml.contains("frameDuration=\"\(fd)\""), "fractional rate \(rate)")
+        }
+        var warning = Project()
+        warning.clips = [Clip(trackID: warning.videoTracks[0].id, kind: .text, start: 0, duration: 2)]
+        let warningURL = dir.appendingPathComponent("title.fcpxml")
+        rejected = false
+        do { try FCPXMLExporter.export(project: warning, title: "Title", to: warningURL) }
+        catch ZsirNLEExporters.Failure.blocked { rejected = true }
+        try check(rejected && !FileManager.default.fileExists(atPath: warningURL.path), "block unacknowledged losses")
+        try FCPXMLExporter.export(project: warning, title: "Title", to: warningURL, acceptWarnings: true)
+        try check(FileManager.default.fileExists(atPath: warningURL.path), "acknowledged export")
+        for profile in ZsirNLEProfile.allCases {
+            let out = dir.appendingPathComponent(profile.rawValue)
+            rejected = false
+            do { try ZsirNLEExporters.write(project: v, title: "Test", profile: profile, to: out, acceptWarnings: true) }
+            catch ZsirNLEExporters.Failure.blocked { rejected = true }
+            try check(rejected && !FileManager.default.fileExists(atPath: out.path), "offline block \(profile)")
+        }
+        let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .borderless, backing: .buffered, defer: false)
+        func anchor(_ name: String, _ x: CGFloat, _ y: CGFloat) {
+            let anchor = MagicAnchor.AnchorView(frame: NSRect(x: x, y: y, width: 28, height: 28))
+            anchor.key = name
+            host.contentView?.addSubview(anchor)
+        }
+        anchor("magicButton", 420, 365)
+        anchor("magicStop", 380, 365)
+        anchor("agentPanel", 500, 250)
+        func click(_ x: CGFloat, _ y: CGFloat) -> MagicLock.Verdict? {
+            guard let e = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: x, y: y), modifierFlags: [],
+                timestamp: 0, windowNumber: host.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { return nil }
+            return MagicLock.judge(e, in: host, allowSpace: true)
+        }
+        try check(click(430, 375) == .pass && click(390, 375) == .stop, "distinct assistant and stop actions")
+        try check(click(510, 260) == .pass && click(150, 120) == .blocked, "assistant readable during edit lock")
+        host.contentView?.subviews.forEach { $0.removeFromSuperview() }
+        let chat = m.agentChat
+        chat.draft = "检查字幕"
+        m.showAgentPanel(true)
+        m.showAgentPanel(false)
+        try check(!m.agentPanelOpen && chat.draft == "检查字幕" && other.agentChat.draft.isEmpty, "panel draft isolation")
+        try check(NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil) != nil, "toolbar symbol")
+        chat.begin(chat.draft, kind: .chatgpt)
+        chat.record("get_project")
+        chat.interrupt()
+        try check(chat.turns.first?.interruption != nil && chat.draft.isEmpty, "interrupt and retain request")
+        chat.reset()
+        if let path = ProcessInfo.processInfo.environment["EDITROOM_TEST_SNAPSHOT"] {
+            m.inspectorSection = .captions
+            func capture<V: View>(_ content: V, width: CGFloat, height: CGFloat, file: String) async throws {
+                let view = NSHostingView(rootView: content.frame(width: width, height: height).preferredColorScheme(.dark))
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: .borderless, backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: .darkAqua)
+                window.contentView = view
+                TestRuntime.mount(window)
+                try? await Task.sleep(for: .milliseconds(500))
+                view.layoutSubtreeIfNeeded()
+                if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    try bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.94])?.write(to: URL(fileURLWithPath: file))
+                }
+                window.orderOut(nil)
+            }
+            try await capture(InspectorView(model: m), width: 400, height: 610, file: path)
+            try await capture(InspectorView(model: m), width: 320, height: 380, file: path + ".compact.jpg")
+            let editor = VStack(spacing: 0) {
+                EditorToolbarRow(workspace: .shared).frame(height: 42).background(Theme.panel)
+                ContentView(model: m)
+            }
+            try await capture(editor, width: 1440, height: 900, file: path + ".editor.jpg")
+            m.showAgentPanel(true)
+            Workspace.shared.active.showAgentPanel(true)
+            try await capture(editor, width: 1440, height: 900, file: path + ".workspace.jpg")
+            Workspace.shared.active.showAgentPanel(false)
+            try await capture(AgentPanel(model: m, chat: chat), width: 384, height: 560, file: path + ".agent.jpg")
+            try await capture(AgentPanel(model: EditorModel(slot: UUID().uuidString, background: true), chat: AgentConversation()), width: 360, height: 500, file: path + ".empty.jpg")
+            try await capture(AgentPanel(model: m, chat: chat), width: 320, height: 330, file: path + ".small.jpg")
+            chat.begin("请检查这段采访的字幕节奏。", kind: .chatgpt)
+            chat.record("get_project")
+            chat.record("get_transcript")
+            chat.finish(.init(agent: .chatgpt, text: "第六句只有一个字，停留了将近 3 秒。可以把它和下一句放在一起，回放听听是否更自然。", changed: false), stamp: m.lastEdit)
+            try check(chat.turns.first?.tools.count == 2 && chat.turns.first?.result != nil, "tools grouped by request")
+            chat.draft = "把第六句和下一句合并"
+            try await capture(AgentPanel(model: m, chat: chat), width: 384, height: 520, file: path + ".result.jpg")
+            m.showAgentPanel(false)
+            m.inspectorSection = .details
+            try await capture(InspectorView(model: m), width: 320, height: 500, file: path + ".details.jpg")
+        }
+        log("DEV41 passed")
+    }
+
+    static func interviewProbe(_ p: Project) async -> Bool {
+        guard p.duration > 4800, p.videoTracks.count >= 4 else { log("PROBE requires a long multicam project"); return false }
+        await BaseVideo.load()
+        let media = MediaStore()
+        _ = await media.restore(p.assets)
+        let engine = PlaybackEngine()
+        defer { engine.unload() }
+        guard p.clips.compactMap(\.assetID).allSatisfy({ media.runtimes[$0] != nil }) else {
+            log("PROBE missing runtime"); return false
+        }
+        let blocks = CaptionLayout.blocks(p) { media.transcript($0.id) }
+        let short = blocks.filter { $0.end - $0.start < 0.10 }.count
+        for (index, row) in blocks.enumerated() where row.end - row.start < 0.10 {
+            log("PROBE short index=\(index) start=\(row.start) end=\(row.end) characters=\(row.text.count) clipEnd=\(p.clip(row.clipID)?.end ?? -1)")
+        }
+        let doubles = zip(blocks, blocks.dropFirst()).filter { $0.text == $1.text && abs($0.start - $1.start) < 0.1 }.count
+        log("PROBE media=\(media.runtimes.count) seconds=\(p.duration) rows=\(blocks.count) short=\(short) duplicate=\(doubles)")
+        engine.rebuild(project: p, media: media, at: 0)
+        let visible = Set(p.videoTracks.filter { !$0.hidden }.map(\.id))
+        let cuts = p.clips.filter { visible.contains($0.trackID) && $0.start > 2 }.map { $0.start - 1 }.sorted()
+        var ok = doubles == 0 && short == 0 && (p.captions == nil || !blocks.isEmpty)
+        for target in [0] + cuts + [p.duration * 0.5, p.duration - 8] {
+            engine.pause()
+            engine.seek(to: target)
+            let wait = CACurrentMediaTime()
+            while CACurrentMediaTime() - wait < 6 {
+                _ = engine.pullFrame()
+                if !engine.seekInFlight && abs(engine.shownTime - target) < 0.08 && engine.lastFrame != nil { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            let landed = engine.lastFrame != nil && abs(engine.shownTime - target) < 0.08
+            engine.play(from: target)
+            var last = engine.shownTime, frames = 0, samples = 0, maxDrift = 0.0
+            var lastAdvance = CACurrentMediaTime(), longestStall = 0.0
+            let start = CACurrentMediaTime()
+            let interval = target == 0 && ProcessInfo.processInfo.environment["EDITROOM_LONG_PROBE"] == "1" ? 60.0 : 4.0
+            while CACurrentMediaTime() - start < interval {
+                engine.serviceLoop()
+                _ = engine.pullFrame()
+                if engine.shownTime > last {
+                    let now = CACurrentMediaTime()
+                    if frames > 0 { longestStall = max(longestStall, now - lastAdvance) }
+                    lastAdvance = now
+                    frames += 1
+                    last = engine.shownTime
+                }
+                let host = CMClockGetTime(CMClockGetHostTimeClock())
+                if engine.currentTime > target + 0.5, let audio = engine.audio.timelineTime(atHost: host),
+                   let base = engine.player.currentItem?.timebase {
+                    let video = CMSyncConvertTime(host, from: CMClockGetHostTimeClock(), to: base).seconds
+                    if video.isFinite { samples += 1; maxDrift = max(maxDrift, abs(video - audio)) }
+                }
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            let advance = engine.currentTime - target
+            let gap = abs(engine.currentTime - last)
+            let pass = landed && advance > interval - 1.5 && frames >= Int(interval * 7.5) && gap < 0.25 && samples > 20 && maxDrift < 0.08 && longestStall < 0.5
+            log("PROBE t=\(target) landed=\(landed) frames=\(frames) advance=\(advance) gap=\(gap) samples=\(samples) maxDrift=\(maxDrift) longestStall=\(longestStall) pass=\(pass)")
+            ok = ok && pass
+        }
+        engine.pause()
+        return ok
+    }
+
     static func loopProbe(_ file: URL) async {
         await BaseVideo.load()
         let m = EditorModel()
@@ -647,7 +979,7 @@ enum SelfTest {
         return points.map { x, y in (Double(base[y * row + x] >> 6) - 64) / 876 }
     }
 
-    private static func export(_ project: Project, _ media: MediaStore, _ settings: ExportSettings, to url: URL) async -> Bool {
+    static func export(_ project: Project, _ media: MediaStore, _ settings: ExportSettings, to url: URL) async -> Bool {
         let exporter = Exporter()
         exporter.start(project: project, media: media, settings: settings, url: url)
         while exporter.state == .running { try? await Task.sleep(nanoseconds: 50_000_000) }
@@ -913,15 +1245,17 @@ enum SelfTest {
             var one = Clip(trackID: a1, kind: .audio, assetID: video.id, start: 0, duration: 1)
             var two = Clip(trackID: a1, kind: .audio, assetID: video.id, start: 1, duration: 1)
             let three = Clip(trackID: a1, kind: .audio, assetID: video.id, start: 2, duration: 1)
+            p.captions = CaptionTrack()
             one.captioned = true; two.captioned = true
             p.clips = [one, two, three]
             let m = EditorModel()
             m.load(p, url: nil)
             m.selection = [one.id, two.id, three.id]
-            let offersAdd = m.captionsMenuTitle == "Add Captions"
-            m.captionsFromMenu()
+            let offersAdd = m.captionsMenuTitle == "添加字幕"
+            let wanted = p.captionRequestTargets(m.selection)
+            try? m.commitCaptionMix([.init(start: 2.1, end: 2.7, text: "补齐。")], targets: wanted, retry: false)
             let filled = m.project.clip(three.id)?.captioned == true && m.project.clip(one.id)?.captioned == true
-            let offersRemove = m.captionsMenuTitle == "Remove Captions"
+            let offersRemove = m.captionsMenuTitle == "移除字幕"
             let pass = offersAdd && filled && offersRemove
             log("CAPTIONS MIXED \(pass ? "OK" : "FAIL") offersAdd=\(offersAdd) filled=\(filled) thenRemove=\(offersRemove)")
             ok = ok && pass
@@ -3344,10 +3678,10 @@ enum SelfTest {
             [mcp_servers.other]
             command = "other"
 
-            [mcp_servers.editroom]
+            [mcp_servers.zsir-editroom]
             command = "old"
 
-            [mcp_servers.editroom.env]
+            [mcp_servers.zsir-editroom.env]
             A = "1"
 
             [features]
@@ -3368,11 +3702,11 @@ enum SelfTest {
                 let sections = on.components(separatedBy: "\n").filter { $0.hasPrefix("[") }
                 let codexOK = c.codexConnected && on.contains("command = \"other\"") && on.contains("js_repl = false")
                     && !on.contains("\"old\"") && !on.contains("A = \"1\"")
-                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.editroom]"]
+                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.zsir-editroom]"]
                 try c.disconnectCodex()
                 let off = try String(contentsOf: config, encoding: .utf8)
                 let offOK = !c.codexConnected && off.contains("[mcp_servers.other]") && off.contains("[features]")
-                let backupOK = fm.fileExists(atPath: fake.appendingPathComponent(".codex/config.toml.before-editroom").path)
+                let backupOK = fm.fileExists(atPath: fake.appendingPathComponent(".codex/config.toml.before-zsir-editroom").path)
 
                 // Antigravity: Editroom's entry in and out, its other servers and settings left alone.
                 let agy = fake.appendingPathComponent(".gemini/config/mcp_config.json")
@@ -3383,8 +3717,8 @@ enum SelfTest {
                 let agyServers = agyOn?["mcpServers"] as? [String: Any]
                 try c.setAntigravity(on: false)
                 let agyOff = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: agy))) as? [String: Any])?["mcpServers"] as? [String: Any]
-                let antigravityOK = agyServers?["editroom"] != nil && agyServers?["other"] != nil && agyOn?["keep"] as? Int == 1
-                    && agyOff?["editroom"] == nil && agyOff?["other"] != nil && !c.antigravityConnected
+                let antigravityOK = agyServers?["zsir-editroom"] != nil && agyServers?["other"] != nil && agyOn?["keep"] as? Int == 1
+                    && agyOff?["zsir-editroom"] == nil && agyOff?["other"] != nil && !c.antigravityConnected
 
                 let mcpb = try c.makeClaudeExtension()
                 let unzip = Process()
@@ -3395,9 +3729,9 @@ enum SelfTest {
                 let manifest = (try? Data(contentsOf: out.appendingPathComponent("manifest.json")))
                     .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
                 let server = manifest["server"] as? [String: Any]
-                let launcher = out.appendingPathComponent("server/editroom-mcp")
+                let launcher = out.appendingPathComponent("server/zsir-editroom-mcp")
                 let script = (try? String(contentsOf: launcher, encoding: .utf8)) ?? ""
-                let claudeOK = manifest["name"] as? String == "editroom" && manifest["manifest_version"] as? String == "0.3"
+                let claudeOK = manifest["name"] as? String == "zsir-editroom" && manifest["manifest_version"] as? String == "0.3"
                     && server?["type"] as? String == "binary" && (manifest["tools"] as? [Any])?.count == MCPTools.definitions.count
                     && script.contains("--mcp") && fm.isExecutableFile(atPath: launcher.path)
                     && fm.fileExists(atPath: out.appendingPathComponent("icon.png").path)
@@ -3424,7 +3758,7 @@ enum SelfTest {
                     probe.waitUntilExit()
                     return String(data: data, encoding: .utf8) ?? ""
                 }.value
-                let launchOK = reply.contains("\"editroom\"")
+                let launchOK = reply.contains("\"zsir-editroom\"")
                 good = codexOK && offOK && backupOK && claudeOK && launchOK && antigravityOK
                 detail = "codex=\(codexOK) off=\(offOK) backup=\(backupOK) claude=\(claudeOK) launcher=\(launchOK) antigravity=\(antigravityOK)"
             } catch {
@@ -3459,7 +3793,7 @@ enum SelfTest {
                 Thread.sleep(forTimeInterval: MCPServer.toolWait + 2)
                 let (h, hTime) = await hello.value
                 let (t, tTime) = await tool.value
-                let helloOK = h.contains("\"editroom\"") && hTime < MCPServer.handshakeWait + 2
+                let helloOK = h.contains("\"zsir-editroom\"") && hTime < MCPServer.handshakeWait + 2
                 let toolOK = t.contains("busy") && tTime < MCPServer.toolWait + 2
                 good = helloOK && toolOK
                 detail = String(format: "hello=%@ (%.1fs) tool=%@ (%.1fs)", helloOK.description, hTime, toolOK.description, tTime)
@@ -4106,12 +4440,7 @@ enum SelfTest {
                 ta.linkID = tv.linkID
                 // What Add Captions captions in this cut with these clips picked.
                 func captioned(_ cut: Project, picking: Set<UUID>) -> Set<UUID> {
-                    let m = EditorModel()
-                    m.load(cut, url: nil)
-                    m.selection = picking
-                    let n = m.addCaptions()
-                    let ids = Set(m.project.clips.filter { $0.captioned == true }.map(\.id))
-                    return n == ids.count && (m.project.captions != nil) == (n > 0) ? ids : [UUID()]
+                    cut.captionRequestTargets(picking)
                 }
                 q.clips = [music]
                 let alone = captioned(q, picking: [music.id]) == [music.id]
@@ -4157,5 +4486,95 @@ enum SelfTest {
         ok = scrubOK && ok
         ok = await alphaCheck(outDir) && ok
         log(ok ? "SELFTEST OK" : "SELFTEST FAIL")
+    }
+}
+
+extension SelfTest {
+    /// Exercise the actual AppKit toolbar, whose icon-only mode differs from a SwiftUI preview.
+    static func checkProjectToolbar() async throws {
+        let workspace = Workspace.shared
+        let model = workspace.active
+        let title = "春日采访｜四机位同步｜第一轮精剪"
+        model.nameLibrary(title)
+        model.renameTimeline(model.book.current.slot, to: "访谈长版")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 720),
+                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "Editroom · 标题栏验收"
+        window.isReleasedWhenClosed = false
+        window.toolbarStyle = .unified
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = NSHostingView(rootView: WindowRoot(workspace: workspace))
+        TestRuntime.mount(window)
+        defer { window.orderOut(nil) }
+        func snapshot(_ bitmap: NSBitmapImageRep, suffix: String) throws {
+            if let path = ProcessInfo.processInfo.environment["EDITROOM_TEST_SNAPSHOT"] {
+                let image = NSImage(size: NSSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh), flipped: false) { rect in
+                    Theme.NS.panel.setFill()
+                    rect.fill()
+                    return bitmap.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1,
+                                       respectFlipped: false, hints: nil)
+                }
+                try image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0) }?
+                    .representation(using: .jpeg, properties: [.compressionFactor: 0.98])?
+                    .write(to: URL(fileURLWithPath: path + "-\(suffix).jpg"))
+            }
+        }
+        for width in [190, 440, 252] {
+            PanelLayout.shared.libraryWidth = CGFloat(width)
+            if width == 440 { workspace.newTab() }
+            try await Task.sleep(for: .milliseconds(500))
+            guard let row = window.toolbar?.items.first?.view, let content = window.contentView,
+                  row.window === window, window.toolbar?.displayMode == .iconOnly,
+                  let bitmap = row.bitmapImageRepForCachingDisplay(in: row.bounds) else {
+                throw MCPToolError("toolbar not mounted")
+            }
+            row.cacheDisplay(in: row.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / row.bounds.width
+            let x = (CGFloat(width) - row.convert(.zero, to: content).x) * scale
+            let pixel = Int(x.rounded())
+            let y = bitmap.pixelsHigh / 2
+            log("TOOLBAR width \(width) expected divider pixel \(pixel) scale \(scale)")
+            try snapshot(bitmap, suffix: String(width))
+            guard pixel > 4, pixel < bitmap.pixelsWide - 4,
+                  let color = bitmap.colorAt(x: pixel, y: y),
+                  color != bitmap.colorAt(x: pixel - 4, y: y),
+                  color != bitmap.colorAt(x: pixel + 4, y: y) else {
+                throw MCPToolError("divider misaligned at \(width)")
+            }
+            log("TOOLBAR pass aligned \(width)")
+        }
+        if CommandLine.arguments.contains("--timeline-window") {
+            let slots = model.book.timelines.map(\.slot)
+            var selected = false
+            for _ in 0..<600 {
+                try await Task.sleep(for: .milliseconds(200))
+                if !selected, let editor = window.firstResponder as? NSTextView,
+                   editor.string == "时间线 2", editor.selectedRange().length == editor.string.utf16.count,
+                   let row = window.toolbar?.items.first?.view,
+                   let bitmap = row.bitmapImageRepForCachingDisplay(in: row.bounds) {
+                    row.cacheDisplay(in: row.bounds, to: bitmap)
+                    try snapshot(bitmap, suffix: "rename")
+                    selected = true
+                    log("TOOLBAR pass inline timeline title selected")
+                }
+                if model.book.current.title == "采访精剪" || !window.isVisible { break }
+            }
+            guard selected, model.title == title, model.book.timelines.map(\.slot) == slots,
+                  model.book.timelines.map(\.title) == ["访谈长版", "采访精剪"] else {
+                throw MCPToolError("timeline rename changed project, sibling or identity")
+            }
+            log("TOOLBAR pass inline timeline rename, project and sibling intact")
+        }
+        if CommandLine.arguments.contains("--toolbar-window") {
+            for _ in 0..<600 {
+                try await Task.sleep(for: .milliseconds(200))
+                if model.title == "春日访谈" || !window.isVisible { break }
+            }
+            guard model.title == "春日访谈", model.book.timelines.map(\.title) == ["访谈长版", "时间线 2"] else {
+                throw MCPToolError("inline rename affected timelines or failed")
+            }
+            log("TOOLBAR pass inline project rename, timeline names intact")
+        }
     }
 }

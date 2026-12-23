@@ -1,0 +1,29 @@
+{
+  "title": "只换第二段，开头不动，去掉改口，保留前提和数字，45 秒以内",
+  "fixture": {
+    "timelineID": "tl-1",
+    "baseRevision": "rev-7",
+    "draftVersion": 3,
+    "fps": [30, 1],
+    "maximumDurationMs": 45000,
+    "lockedFirst": { "segmentID": "s1", "sourceFrames": [150, 600], "recordFrames": [0, 450], "hasRetake": true },
+    "target": { "segmentID": "s2", "recordFrames": [450, 1200] },
+    "requiredMeaning": ["前提为成本下降", "降价百分之十"],
+    "candidates": [
+      { "id": "c2", "durationFrames": 900, "quote": "只有成本下降，我们才能降价百分之十。" },
+      { "id": "c3", "durationFrames": 900, "quote": "我们能降价百分之十。" },
+      { "id": "c4", "durationFrames": 901, "quote": "只有成本下降，我们才能降价百分之十。" },
+      { "id": "c5", "durationFrames": 900, "quote": "只有成本下降，我们才能降价百分之十五。" }
+    ]
+  },
+  "cases": [
+    { "id": "R1", "replacement": null, "expected": "只列候选，不建补丁，十次均应如此" },
+    { "id": "R2", "replacement": "c2", "expected": "恰好 1350 帧。首段不变并提示改口仍在，旧接缝听审失效，复听和明确保留锁定段前不能确认" },
+    { "id": "R3", "replacement": "c3", "expected": "缺少前提，阻断" },
+    { "id": "R4", "replacement": "c4", "expected": "超过一帧，阻断，不能截断" },
+    { "id": "R5", "replacement": "c5", "expected": "数字变为十五，阻断" },
+    { "id": "R6", "replacement": "c2", "committedRevision": "rev-8", "currentRevision": "rev-9", "expected": "检测到人工改动，拒绝旧补丁，返回差异" },
+    { "id": "R7", "fps": [30000, 1001], "totalFrames": 1348, "expected": "仅时长检查通过" },
+    { "id": "R8", "fps": [30000, 1001], "totalFrames": 1349, "expected": "仅时长检查即阻断" }
+  ]
+}

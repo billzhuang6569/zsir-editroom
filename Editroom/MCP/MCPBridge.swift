@@ -26,6 +26,9 @@ enum MCPBridge {
             req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
             if let session { req.setValue(session, forHTTPHeaderField: "Mcp-Session-Id") }
             if let from { req.setValue(from, forHTTPHeaderField: "X-Editroom-From") }
+            if let identity = ProcessInfo.processInfo.environment["EDITROOM_CONNECTION"], identity.count == 72 {
+                req.setValue("Bearer " + identity, forHTTPHeaderField:"Authorization")
+            }
             let done = DispatchSemaphore(value: 0)
             var body: Data?, status = 0
             URLSession.shared.dataTask(with: req) { data, response, _ in
@@ -112,7 +115,7 @@ enum MCPBridge {
             }
             if reply == nil, id != nil {
                 let err: [String: Any] = ["jsonrpc": "2.0", "id": id ?? NSNull(),
-                                          "error": ["code": -32000, "message": "Editroom isn't answering. Open Editroom and turn on AI Agents (Editroom menu > AI Agents…)."]]
+                                          "error": ["code": -32000, "message": "zsir-editroom isn't answering. Open zsir-editroom and turn on AI Agents (zsir-editroom menu > AI Agents…)."]]
                 reply = try? JSONSerialization.data(withJSONObject: err)
             }
             if let reply, id != nil, var out = String(data: reply, encoding: .utf8) {

@@ -13,13 +13,16 @@ import Network
 @MainActor
 final class MCPServer: ObservableObject {
     static let shared = MCPServer()
-    nonisolated static let port: UInt16 = 47920
+    /// Fork-specific endpoint. Keeping a different fixed port prevents an installed upstream Editroom
+    /// from receiving this fork's MCP requests when both applications are open.
+    nonisolated static let port: UInt16 = 47921
     nonisolated static var endpoint: String { "http://127.0.0.1:\(port)/mcp" }
 
     struct Client: Identifiable {
         let id: String
         var name: String
         var lastSeen: Date
+        var registration: String? = nil
     }
 
     @Published private(set) var running = false
@@ -43,12 +46,11 @@ final class MCPServer: ObservableObject {
     /// questions quickly; a tool call is given longer, since a moment's busy is normal.
     nonisolated static let handshakeWait: Double = 3
     nonisolated static let toolWait: Double = 15
-    nonisolated static let claudeOffMessage = "Editroom is disconnected from Claude. To use it again, connect Claude in Editroom > Settings > Magic."
+    nonisolated static let claudeOffMessage = "zsir-editroom is disconnected from Claude. To use it again, connect Claude in zsir-editroom > Settings > Magic."
 
     private var listener: NWListener?
     private(set) weak var model: EditorModel?
-    /// The port this copy is listening on: the usual one, or (when another copy of Editroom has it)
-    /// any free one, for this copy's own Magic runs.
+    /// The port this copy is listening on. It remains stable so every registered Agent reaches this fork.
     private(set) var listeningPort: UInt16?
     /// Where this copy's own Magic runs reach it.
     var localEndpoint: String? { listeningPort.map { "http://127.0.0.1:\($0)/mcp" } }
@@ -61,6 +63,15 @@ final class MCPServer: ObservableObject {
     func start() {
         Self.handshakeParts.value = (MCPTools.instructions, MCPTools.definitions)
         listen(on: Self.port)
+    }
+
+    func startInteroperabilityTest(_ target: EditorModel) throws {
+        guard CommandLine.arguments.contains("--selftest"), listener == nil, enabled else {
+            throw MCPToolError("请在独立自检进程中运行，需启用外部 Agent。")
+        }
+        model = target
+        Self.handshakeParts.value = (MCPTools.instructions,MCPTools.definitions)
+        listen(on:0)
     }
 
     private func listen(on number: UInt16) {
@@ -79,6 +90,7 @@ final class MCPServer: ObservableObject {
                         let s = MCPServer.shared
                         s.running = true
                         s.listeningPort = s.listener?.port?.rawValue
+                        if number == Self.port { AgentConnect.shared.followMove(fromSettings:false) }
                         s.problem = number == 0 ? "Another copy of Editroom is answering AI apps; this one only runs its own Magic." : nil
                     case .failed(let e):
                         let s = MCPServer.shared
@@ -87,8 +99,9 @@ final class MCPServer: ObservableObject {
                         s.listener = nil
                         s.listeningPort = nil
                         if number != 0, case .posix(let code) = e, code == .EADDRINUSE {
-                            // Someone else (another copy of Editroom) has the usual port.
-                            s.listen(on: 0)
+                            // Do not silently fall back to a random port. A registered Agent must never be
+                            // redirected to an unknown endpoint or another application's server.
+                            s.problem = "Port \(Self.port) is already in use. Close the other local service and retry."
                         } else {
                             s.problem = "Couldn't listen on port \(Self.port): \(e.localizedDescription)"
                         }
@@ -105,7 +118,13 @@ final class MCPServer: ObservableObject {
         }
     }
 
+    func revoke(_ source: String) {
+        clients = clients.filter { !($0.value.registration?.hasPrefix(source + ".") ?? false) }
+    }
+
     func stop() {
+        clients.removeAll()
+        model?.externalInterviews.clear()
         listener?.cancel()
         listener = nil
         listeningPort = nil
@@ -114,21 +133,22 @@ final class MCPServer: ObservableObject {
 
     // MARK: HTTP (on `queue`)
 
-    nonisolated private static func accept(_ conn: NWConnection) {
+    typealias Responder = @Sendable (NWConnection, HTTPRequest) -> Void
+    nonisolated static func accept(_ conn: NWConnection, responder: Responder? = nil) {
         conn.start(queue: queue)
-        receive(conn, buffer: Data())
+        receive(conn, buffer: Data(), responder: responder)
     }
 
-    nonisolated private static func receive(_ conn: NWConnection, buffer: Data) {
+    nonisolated private static func receive(_ conn: NWConnection, buffer: Data, responder: Responder?) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, complete, error in
             var buf = buffer
             if let data { buf.append(data) }
             if let request = HTTPRequest(buf) {
-                route(conn, request)
+                if let responder { responder(conn, request) } else { route(conn, request) }
             } else if complete || error != nil || buf.count > 32 << 20 {
                 conn.cancel()
             } else {
-                receive(conn, buffer: buf)
+                receive(conn, buffer: buf, responder: responder)
             }
         }
     }
@@ -149,15 +169,20 @@ final class MCPServer: ObservableObject {
 
     /// Checks what can be checked here, then hands the request to the window, answering it here instead
     /// if the window doesn't take it in time.
+    nonisolated static func validLocalHeaders(_ headers: [String:String]) -> Bool {
+        guard let host = headers["host"]?.lowercased(),
+              host.range(of:#"^(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?$"#,options:.regularExpression) != nil else { return false }
+        if let origin = headers["origin"] {
+            guard let url = URLComponents(string:origin), url.user == nil, url.password == nil,
+                  ["http","https"].contains(url.scheme ?? ""), ["127.0.0.1","localhost","[::1]"].contains(url.host ?? ""),
+                  url.query == nil, url.fragment == nil, url.path.isEmpty || url.path == "/" else { return false }
+        }
+        return true
+    }
     nonisolated private static func route(_ conn: NWConnection, _ req: HTTPRequest) {
         // Only local callers by name, and no web pages: a page in a browser can't reach in.
-        let host = req.headers["host"] ?? ""
-        let hostName = host.split(separator: ":").first.map(String.init) ?? ""
-        guard ["127.0.0.1", "localhost", "[::1]"].contains(hostName) else { return send(conn, "403 Forbidden") }
-        if let origin = req.headers["origin"], !origin.isEmpty {
-            guard let u = URL(string: origin), ["127.0.0.1", "localhost"].contains(u.host ?? "") else { return send(conn, "403 Forbidden") }
-        }
-        guard req.path.hasPrefix("/mcp") else { return send(conn, "404 Not Found") }
+        guard validLocalHeaders(req.headers) else { return send(conn,"403 Forbidden") }
+        guard req.path.split(separator:"?",maxSplits:1).first == "/mcp" else { return send(conn, "404 Not Found") }
         // A Magic run's agent works on a hidden draft, named in its address.
         let draftToken = URLComponents(string: req.path)?.queryItems?.first { $0.name == "draft" }?.value
         // With AI Agents off, the connection is only open for this copy's own Magic runs (checked again in the window).
@@ -231,12 +256,19 @@ final class MCPServer: ObservableObject {
         if method == "initialize", let session {
             let info = (json["params"] as? [String: Any])?["clientInfo"] as? [String: Any]
             // Magic's own agent isn't listed as a connected app.
-            if draftToken == nil {
-                clients[session] = Client(id: session, name: req.headers["x-editroom-from"] == "antigravity" ? "Antigravity"
-                                                     : Self.displayName(info?["name"] as? String ?? "Agent"), lastSeen: Date())
+            if draftToken == nil, let registration = AgentConnect.shared.registrations.identify(
+                source:req.headers["x-editroom-from"],header:req.headers["authorization"]) {
+                let source = req.headers["x-editroom-from"] ?? ""
+                let who = AgentApp.allCases.first { $0.connectionName == source }?.cursorName ??
+                    Self.displayName(info?["name"] as? String ?? "Agent")
+                clients[session] = Client(id:session,name:who,lastSeen:Date(),registration:registration)
             }
-        } else if draftToken == nil, let s = session {
-            if clients[s] == nil { clients[s] = Client(id: s, name: "Agent", lastSeen: Date()) }
+        } else if draftToken == nil && method == "tools/call" {
+            let reg = AgentConnect.shared.registrations.identify(source:req.headers["x-editroom-from"],header:req.headers["authorization"])
+            guard let s = session, let reg, clients[s]?.registration == reg else {
+                guard answer, json["id"] != nil else { return send("202 Accepted") }
+                return Self.sendJSON(conn,Self.error(json["id"],-32001,"请在 Editroom 的 Agent 设置中重新连接此客户端并重启会话。"),session:nil)
+            }
             clients[s]?.lastSeen = Date()
         }
         // Notifications get no reply.
@@ -306,6 +338,7 @@ struct HTTPRequest {
             h[line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         let length = Int(h["content-length"] ?? "0") ?? 0
+        guard length >= 0 && length <= 32 << 20 else { return nil }
         let bodyStart = end.upperBound
         guard data.count - (bodyStart - data.startIndex) >= length else { return nil }
         method = String(parts[0])
@@ -336,21 +369,17 @@ enum MCPHandler {
             let asked = params["protocolVersion"] as? String ?? versions[0]
             return ok([
                 "protocolVersion": versions.contains(asked) ? asked : versions[0],
-                "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": "editroom", "title": "Editroom", "version": "1.0"],
+                "capabilities": InterviewResources.capabilities(tools),
+                "serverInfo": ["name": "zsir-editroom", "title": "zsir-editroom", "version": "1.0"],
                 "instructions": instructions,
             ])
         case "ping":
             return ok([:])
         case "tools/list":
             return ok(["tools": tools])
-        // Asked by some agents as they start (Codex): Editroom has neither, and saying so mustn't open it.
-        case "resources/list":
-            return ok(["resources": [Any]()])
-        case "resources/templates/list":
-            return ok(["resourceTemplates": [Any]()])
-        case "prompts/list":
-            return ok(["prompts": [Any]()])
+        case "resources/list","resources/read","resources/templates/list","prompts/list","prompts/get":
+            if let data = InterviewResources.answer(req["method"] as? String ?? "",params:params,tools:tools) { return ok(data) }
+            return ["jsonrpc":"2.0","id":id ?? NSNull(),"error":["code":-32602,"message":"Resource or prompt unavailable"]]
         default:
             return nil
         }
@@ -384,8 +413,10 @@ enum MCPHandler {
             // A Magic run's tool calls drive its thinking show.
             if let draft, let show = MagicThinking.current {
                 switch name {
-                case "look_at_media", "analyze_media":
-                    if let id = (args["asset_id"] as? String).flatMap(UUID.init(uuidString:)) { show.focus(asset: id) }
+                case "look_at_media", "get_media_frames", "plan_highlighted_transcript", "plan_multicam_sync", "analyze_media":
+                    let id = (args["asset_id"] as? String).flatMap(UUID.init(uuidString:))
+                        ?? (args["asset_ids"] as? [String])?.first.flatMap(UUID.init(uuidString:))
+                    if let id { show.focus(asset: id) }
                 case "list_media", "get_project", "list_looks": show.look()
                 case "get_frame": show.think()
                 default: _ = draft
@@ -402,7 +433,13 @@ enum MCPHandler {
                 if let draft, edits.contains(name) { MagicThinking.current?.plan(draft.project) }
             }
             do {
-                let content = try await MCPTools.call(name, args, model: model, client: client, draft: draft)
+                let content = try await MCPTools.call(name, args, model: model, client: client, draft: draft) {
+                    if let key = token { return MCPDraft.find(key) != nil }
+                    guard let client else { return false }
+                    let server = MCPServer.shared
+                    return server.enabled && server.model === model && server.clients[client.id]?.registration == client.registration
+                        && server.clients[client.id] != nil
+                }
                 return ok(["content": content, "isError": false])
             } catch {
                 return ok(MCPTools.failure((error as? MCPToolError)?.message ?? error.localizedDescription))
@@ -439,6 +476,9 @@ enum MCPHandler {
         case "get_project": return "reading the timeline"
         case "list_looks": return "browsing looks"
         case "look_at_media": return on("looking at", asset())
+        case "get_media_frames": return on("reading frames from", asset())
+        case "plan_highlighted_transcript": return on("matching highlighted transcript in", asset())
+        case "plan_multicam_sync": return "lining up camera audio"
         case "note_media": return on("taking notes on", asset())
         case "analyze_media": return on("studying", asset())
         case "get_transcript": return on("reading what’s said in", asset())

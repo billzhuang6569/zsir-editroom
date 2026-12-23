@@ -106,11 +106,14 @@ final class TimelineCanvas: NSView {
 
     private var drag = Drag.none
     private var overrides: [UUID: Clip] = [:]
-    private var ghosts: [Clip] = []
+    private(set) var ghosts: [Clip] = []
     /// Files being dragged in from Finder: their name, shown on the drop's outline (it has no library item yet,
     /// which would otherwise read "Missing").
     private var fileGhostLabel: String?
     private var hover: (id: UUID, zone: Zone)?
+    private var captionHint:NSHostingView<SourceCaptionHover>?
+    private var pendingCaptionHint:DispatchWorkItem?
+    private var captionHoverID:String?
     /// Where the current drag has snapped to.
     private var snapLine: Double?
     /// While dragging the playhead, the time shown beside it on the ruler.
@@ -172,8 +175,14 @@ final class TimelineCanvas: NSView {
                                        owner: self))
 
         model.objectWillChange.sink { [weak self] _ in self?.needsDisplay = true }.store(in: &bag)
+        model.$project.dropFirst().sink { [weak self] _ in self?.hideCaptionHint() }.store(in:&bag)
+        model.agentMarkUpdates.sink { [weak self] in
+            guard let self else { return }
+            self.setNeedsDisplay(NSRect(x:0,y:0,width:self.bounds.width,height:2))
+        }.store(in:&bag)
         model.$editingMarker.receive(on: DispatchQueue.main).sink { [weak self] id in self?.showMarkerPanel(id) }.store(in: &bag)
         model.view.objectWillChange.sink { [weak self] _ in
+            self?.hideCaptionHint()
             self?.needsDisplay = true
             self?.updateSkimLine()
         }.store(in: &bag)
@@ -236,6 +245,7 @@ final class TimelineCanvas: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window != nil { model.timelineCanvas = self }
         updateCursorArea()
         // Keep keyboard focus on the timeline rather than the first text field SwiftUI finds (the Media search):
         // the window starts on the timeline, so the search never flashes into focus as Editroom opens.
@@ -286,22 +296,23 @@ final class TimelineCanvas: NSView {
     }
 
     /// A caption's block on the caption track.
-    private func captionRect(_ b: CaptionBlock) -> CGRect? {
-        guard let cy = layout.captionY else { return nil }
+    func captionRect(_ b: CaptionBlock) -> CGRect? {
+        guard let cy = layout.captionRows.first(where:{$0.id == b.trackID})?.y else { return nil }
         return CGRect(x: x(b.start), y: TimelineLayout.ruler + cy - view.scrollY,
                       width: max(CGFloat(b.end - b.start) * pps, 2), height: TimelineLayout.captionRow)
     }
 
     /// Whether a point is on the caption track's row.
     private func inCaptionRow(_ p: CGPoint) -> Bool {
-        guard let cy = layout.captionY, p.y >= TimelineLayout.ruler else { return false }
+        guard p.y >= TimelineLayout.ruler else { return false }
         let y = p.y - TimelineLayout.ruler + view.scrollY
-        return y >= cy && y < cy + TimelineLayout.captionRow
+        return layout.caption(at:y) != nil
     }
 
     private func captionHit(at p: CGPoint) -> CaptionBlock? {
         guard inCaptionRow(p) else { return nil }
-        return model.captionBlocks.last { captionRect($0)?.insetBy(dx: -2, dy: 0).contains(p) == true }
+        guard let track = layout.caption(at:p.y - TimelineLayout.ruler + view.scrollY)?.id else { return nil }
+        return model.blocks(on:track).last { captionRect($0)?.insetBy(dx: -2, dy: 0).contains(p) == true }
     }
 
     private func lane(atY y: CGFloat) -> Lane {
@@ -364,12 +375,9 @@ final class TimelineCanvas: NSView {
 
     // MARK: Snapping
 
-    private var snappingActive: Bool {
-        model.snapping != NSEvent.modifierFlags.contains(.command)
-    }
-
-    private func snap(_ candidates: [Double], to targets: [Double], pixels: CGFloat = 8) -> (delta: Double, target: Double)? {
-        guard snappingActive else { return nil }
+    private func snap(_ candidates: [Double], to targets: [Double], pixels: CGFloat = 8,
+                      modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags) -> (delta: Double, target: Double)? {
+        guard model.snapping != modifiers.contains(.command) else { return nil }
         let threshold = Double(pixels / pps)
         var best: (delta: Double, target: Double)?
         for c in candidates {
@@ -484,6 +492,7 @@ final class TimelineCanvas: NSView {
     override func mouseMoved(with event: NSEvent) {
         guard !magicLocked else { return clearHover() }
         let p = convert(event.locationInWindow, from: nil)
+        updateCaptionHint(at:p)
         updateHover(at: p)
         if model.skimming, !model.isPlaying {
             model.skim(to: time(atX: p.x))
@@ -492,6 +501,7 @@ final class TimelineCanvas: NSView {
     }
 
     override func mouseExited(with event: NSEvent) {
+        if captionHint?.frame.contains(convert(event.locationInWindow,from:nil)) != true { hideCaptionHint() }
         cursor = .arrow
         if model.skimTime != nil {
             model.skim(to: nil)
@@ -562,6 +572,8 @@ final class TimelineCanvas: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        hideCaptionHint()
+        model.focusArea(.timeline)
         // Working on the timeline: Delete is for clips again, not Media panel items.
         model.mediaSelection = []
         model.folderSelection = []
@@ -595,6 +607,9 @@ final class TimelineCanvas: NSView {
 
         // The caption track: pick captions (⇧ adds); a double-click goes to one to retype it.
         if inCaptionRow(p) {
+            if let row = layout.caption(at:p.y - TimelineLayout.ruler + view.scrollY) {
+                model.selectCaptionTrack(row.id)
+            }
             drag = .none
             guard let b = captionHit(at: p) else {
                 if !extend { model.selectCaptions([]) }
@@ -1198,39 +1213,47 @@ final class TimelineCanvas: NSView {
         let model = self.model
 
         if inCaptionRow(p) {
+            if let row = layout.caption(at:p.y - TimelineLayout.ruler + view.scrollY) {
+                model.selectCaptionTrack(row.id)
+            }
             if let b = captionHit(at: p) {
                 if !model.captionSelection.contains(b.id) { model.selectCaptions([b.id]) }
-                menu.addItem(ActionItem("Edit Caption") {
+                if let update = model.sourceDifference(b.id) {
+                    menu.addItem(ActionItem(ui("更新为素材字幕","Update from Source"),enabled:!update.locked) { model.applySourceUpdates(update) })
+                }
+                menu.addItem(ActionItem(ui("编辑字幕","Edit Caption")) {
                     model.seek(to: (b.start + b.end) / 2)
                     model.captionEditRequest = b.id
                 })
-                menu.addItem(ActionItem(model.captionSelection.count > 1 ? "Delete Captions" : "Delete Caption") { model.deleteSelectedCaptions() })
-                menu.addItem(ActionItem("Remove Captions from Clip") { model.removeCaptions(from: [b.clipID]) })
+                menu.addItem(ActionItem(model.captionSelection.count > 1 ? ui("删除所选字幕","Delete Captions") : ui("删除字幕","Delete Caption")) { model.deleteSelectedCaptions() })
+                if model.currentCaptionTrack?.role == .original {
+                    menu.addItem(ActionItem(ui("移除片段字幕","Remove Captions from Clip"),enabled:!model.captionReadOnly) { model.removeCaptions(from:[b.clipID]) })
+                }
                 menu.addItem(.separator())
             }
-            let hidden = model.project.captions?.hidden ?? false
-            menu.addItem(ActionItem(hidden ? "Show Captions" : "Hide Captions") { model.setCaptionsHidden(!hidden) })
-            menu.addItem(ActionItem("Delete Caption Track") { model.removeCaptionTrack() })
+            let hidden = model.currentCaptionTrack?.hidden ?? false
+            menu.addItem(ActionItem(hidden ? ui("显示字幕","Show Captions") : ui("隐藏字幕","Hide Captions")) { model.setCaptionsHidden(!hidden) })
+            menu.addItem(ActionItem(ui("删除字幕轨…","Delete Caption Track…"),enabled:!model.captionReadOnly) { model.confirmDiscardTrack() })
             return menu
         }
 
         if let h = hit(at: p) {
             if !model.selection.contains(h.clip.id) { model.selection = model.project.linked([h.clip.id]) }
             let t = model.playhead
-            menu.addItem(ActionItem("Split at Playhead", enabled: t > h.clip.start && t < h.clip.end) { model.splitAtPlayhead() })
-            menu.addItem(ActionItem("Detach Audio", enabled: model.selectionIsLinked) { model.detachAudio() })
-            menu.addItem(ActionItem("Reveal in Media", enabled: h.clip.assetID.flatMap { model.project.asset($0) } != nil) { model.revealInMedia(h.clip.id) })
+            menu.addItem(ActionItem(ui("在播放头分割","Split at Playhead"), enabled: t > h.clip.start && t < h.clip.end) { model.splitAtPlayhead() })
+            menu.addItem(ActionItem(ui("分离音频","Detach Audio"), enabled: model.selectionIsLinked) { model.detachAudio() })
+            menu.addItem(ActionItem(ui("定位到素材","Reveal in Media"), enabled: h.clip.assetID.flatMap { model.project.asset($0) } != nil) { model.revealInMedia(h.clip.id) })
             if h.clip.kind.usesSource {
-                menu.addItem(ActionItem("Freeze Frame at Playhead", enabled: h.clip.kind == .video && !h.clip.isFreeze && t >= h.clip.start && t < h.clip.end) { model.freezeFrame() })
+                menu.addItem(ActionItem(ui("定格播放头画面","Freeze Frame at Playhead"), enabled: h.clip.kind == .video && !h.clip.isFreeze && t >= h.clip.start && t < h.clip.end) { model.freezeFrame() })
             }
             if h.clip.kind.usesSource || model.canReverse {
                 menu.addItem(ActionItem(model.reverseTitle, enabled: model.canReverse) { model.reverseSelection() })
             }
             if model.selection.count > 1 {
-                menu.addItem(ActionItem("Reverse as Group", enabled: model.canReverseAsGroup) { model.reverseSelection(asGroup: true) })
+                menu.addItem(ActionItem(ui("整组倒放","Reverse as Group"), enabled: model.canReverseAsGroup) { model.reverseSelection(asGroup: true) })
             }
             if h.clip.playsSource {
-                let speed = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
+                let speed = NSMenuItem(title: ui("速度","Speed"), action: nil, keyEquivalent: "")
                 let sub = NSMenu()
                 sub.autoenablesItems = false
                 for pct in [25, 50, 100, 200, 400, 800, 1600, 3000] {
@@ -1246,7 +1269,7 @@ final class TimelineCanvas: NSView {
                     let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                     let sub = NSMenu()
                     sub.autoenablesItems = false
-                    sub.addItem(ActionItem("None", checked: clip.transitionIn == nil) { model.setTransition(into: clip.id, nil) })
+                    sub.addItem(ActionItem(ui("无","None"), checked: clip.transitionIn == nil) { model.setTransition(into: clip.id, nil) })
                     sub.addItem(.separator())
                     for kind in TransitionKind.allCases {
                         sub.addItem(ActionItem(kind.label, checked: clip.transitionIn?.kind == kind) {
@@ -1258,19 +1281,19 @@ final class TimelineCanvas: NSView {
                     item.submenu = sub
                     return item
                 }
-                if project.previous(touching: h.clip) != nil { menu.addItem(transitionMenu("Transition In", into: h.clip)) }
-                if let next = project.next(touching: h.clip) { menu.addItem(transitionMenu("Transition Out", into: next)) }
+                if project.previous(touching: h.clip) != nil { menu.addItem(transitionMenu(ui("开头转场","Transition In"), into: h.clip)) }
+                if let next = project.next(touching: h.clip) { menu.addItem(transitionMenu(ui("结尾转场","Transition Out"), into: next)) }
             }
             if h.clip.kind == .audio {
-                menu.addItem(ActionItem("Even Out Levels") { model.evenOutLevels() })
+                menu.addItem(ActionItem(ui("均衡音量","Even Out Levels")) { model.evenOutLevels() })
             }
             // Captions from what's said in the clip's sound.
             if !model.project.captionTargets(model.selection).isEmpty {
                 let title = model.captionsMenuTitle
-                menu.addItem(ActionItem(title, enabled: title == "Remove Captions" || Transcripts.available) { model.captionsFromMenu() })
+                menu.addItem(ActionItem(title, enabled: model.canCaption) { model.captionsFromMenu() })
             }
             if h.clip.fadeIn > 0 || h.clip.fadeOut > 0 {
-                menu.addItem(ActionItem("Remove Fades") {
+                menu.addItem(ActionItem(ui("移除淡入淡出","Remove Fades")) {
                     let ids = model.selection
                     model.mutate { proj in
                         for i in proj.clips.indices where ids.contains(proj.clips[i].id) {
@@ -1283,35 +1306,35 @@ final class TimelineCanvas: NSView {
             // Everything about the clip, then just its grade (Color, Hue/Saturation and Levels).
             menu.addItem(.separator())
             let groups = Set(model.project.clips.filter { model.selection.contains($0.id) }.map { $0.linkID ?? $0.id }).count
-            menu.addItem(ActionItem("Copy Properties", enabled: model.canCopyProperties) { model.copyProperties() })
-            menu.addItem(ActionItem(groups > 1 ? "Paste Properties to \(groups) Clips" : "Paste Properties", enabled: model.canPasteProperties) { model.pasteProperties() })
+            menu.addItem(ActionItem(ui("复制属性","Copy Properties"), enabled: model.canCopyProperties) { model.copyProperties() })
+            menu.addItem(ActionItem(groups > 1 ? ui("将属性粘贴至 \(groups) 个片段","Paste Properties to \(groups) Clips") : ui("粘贴属性","Paste Properties"), enabled: model.canPasteProperties) { model.pasteProperties() })
             if h.clip.kind != .audio {
-                menu.addItem(ActionItem("Copy Grade", enabled: model.canCopyGrade) { model.copyGrade() })
+                menu.addItem(ActionItem(ui("复制调色","Copy Grade"), enabled: model.canCopyGrade) { model.copyGrade() })
                 let count = model.project.clips.filter { model.selection.contains($0.id) && $0.kind != .audio }.count
-                menu.addItem(ActionItem(count > 1 ? "Paste Grade to \(count) Clips" : "Paste Grade", enabled: model.canPasteGrade) { model.pasteGrade() })
+                menu.addItem(ActionItem(count > 1 ? ui("将调色粘贴至 \(count) 个片段","Paste Grade to \(count) Clips") : ui("粘贴调色","Paste Grade"), enabled: model.canPasteGrade) { model.pasteGrade() })
             }
             if h.clip.kind == .video, let asset = model.project.asset(h.clip.assetID ?? UUID()) {
                 menu.addItem(.separator())
-                menu.addItem(ActionItem("Match Sequence to Clip", enabled: !model.sequenceMatches(asset)) { model.matchSequence(to: asset) })
+                menu.addItem(ActionItem(ui("按片段匹配序列","Match Sequence to Clip"), enabled: !model.sequenceMatches(asset)) { model.matchSequence(to: asset) })
             }
             menu.addItem(.separator())
-            menu.addItem(ActionItem("Delete") { model.deleteSelection() })
-            menu.addItem(ActionItem("Ripple Delete") { model.deleteSelection(ripple: true) })
+            menu.addItem(ActionItem(ui("删除","Delete")) { model.deleteSelection() })
+            menu.addItem(ActionItem(ui("波纹删除","Ripple Delete")) { model.deleteSelection(ripple: true) })
         } else {
             // Empty space on a track: offer to close the gap here, or every gap on the track.
             if case .track(let track, _) = lane(atY: p.y), !track.locked {
                 let t = time(atX: p.x)
-                menu.addItem(ActionItem("Delete Gap", enabled: model.project.gap(on: track.id, at: t) != nil) {
+                menu.addItem(ActionItem(ui("删除间隙","Delete Gap"), enabled: model.project.gap(on: track.id, at: t) != nil) {
                     model.deleteGap(on: track.id, at: t)
                 })
-                menu.addItem(ActionItem("Close All Gaps on Track") { model.closeAllGaps(on: [track.id]) })
+                menu.addItem(ActionItem(ui("关闭本轨全部间隙","Close All Gaps on Track")) { model.closeAllGaps(on: [track.id]) })
                 menu.addItem(.separator())
             }
-            menu.addItem(ActionItem("Add Video Track") { model.addTrack(.video) })
-            menu.addItem(ActionItem("Add Audio Track") { model.addTrack(.audio) })
+            menu.addItem(ActionItem(ui("添加视频轨","Add Video Track")) { model.addTrack(.video) })
+            menu.addItem(ActionItem(ui("添加音频轨","Add Audio Track")) { model.addTrack(.audio) })
             if case .track(let track, _) = lane(atY: p.y), model.project.tracks(track.kind).count > 1 {
                 menu.addItem(.separator())
-                menu.addItem(ActionItem("Delete Track") { model.removeTrack(track.id) })
+                menu.addItem(ActionItem(ui("删除轨道","Delete Track")) { model.removeTrack(track.id) })
             }
         }
         return menu
@@ -1321,6 +1344,9 @@ final class TimelineCanvas: NSView {
 
     /// What's being dragged in from the Media panel: one item, or several picked ones, which land end to end.
     private func payloads(from sender: NSDraggingInfo) -> [DragPayload] {
+        if let name = sender.draggingPasteboard.string(forType:.string), name.hasPrefix("editroom-source:") {
+            return model.frozenSource(name)
+        }
         if let s = sender.draggingPasteboard.string(forType: .string), s.hasPrefix("editroom:") {
             let body = String(s.dropFirst("editroom:".count))
             if body == "solid" { return [.solid] }
@@ -1336,14 +1362,68 @@ final class TimelineCanvas: NSView {
     }
 
     private func updateDrop(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let p = convert(sender.draggingLocation, from: nil)
         let hasFiles = sender.draggingPasteboard.types?.contains(.fileURL) ?? false
         let payloads = hasFiles ? [] : self.payloads(from: sender)
-        guard hasFiles || !payloads.isEmpty else { return [] }
+        guard hasFiles || !payloads.isEmpty else { clearDrop(); return [] }
+        return previewDrop(at: convert(sender.draggingLocation, from: nil), payloads: payloads,
+                           files: hasFiles ? fileURLs(from: sender) : [], content: nil).operation
+    }
 
+    /// A same-window document drag uses the existing lane resolver, snapping and ghost renderer.
+    /// Neither a text pasteboard nor a media URL carries the time mapping outside this project.
+    @discardableResult
+    func contentDrag(_ items: [ContentShelfItem], parts: Result<[ContentEdit.Part],Error>?,
+                     from source: EditorModel, event: NSEvent?, commit: Bool, agent:Bool = false,delivery:UUID? = nil) -> ContentDropHint? {
+        guard model === source else { return nil }
+        guard let event, event.window === window else { clearDrop(); return nil }
+        let point = event.locationInWindow
+        let local = convert(point, from: nil)
+        guard bounds.contains(local) || headersInWindow.contains(point) else {
+            clearDrop()
+            return nil
+        }
+        // Use the state that travelled with this pointer event. The system-wide
+        // Command key may already have changed by the time we place the clip.
+        guard let parts else { clearDrop(); return nil }
+        let content: [ContentEdit.Part]
+        do { content = try parts.get() }
+        catch {
+            clearDrop()
+            if commit {
+                if agent { model.interview.problem = InterviewSession.message(error) }
+                else { model.contentSession.message = InterviewSession.message(error) }
+            }
+            return .blocked
+        }
+        let result = previewDrop(at: local, payloads: [], files: [], content: content, modifiers: event.modifierFlags)
+        guard result.operation == .copy, let info = dropInfo else {
+            // Don't resize the card's parent just because the pointer crosses a locked lane.
+            if commit, let reason = result.message {
+                if agent { model.interview.problem = reason }
+                else { model.contentSession.message = reason }
+            }
+            return .blocked
+        }
+        if commit {
+            clearDrop()
+            if agent {
+                model.interview.insert(items.map(\.id),on:model,at:info.start,video:info.video,audio:info.audio,delivery:delivery)
+                window?.makeFirstResponder(self)
+            } else if model.insertContent(items, at: info.start, video: info.video, audio: info.audio) {
+                model.focusArea(.timeline)
+                window?.makeFirstResponder(self)
+            }
+        }
+        return result.message.map(ContentDropHint.place)
+    }
+
+    private func previewDrop(at p: NSPoint, payloads: [DragPayload], files: [URL],
+                             content: [ContentEdit.Part]?, modifiers: NSEvent.ModifierFlags = NSEvent.modifierFlags)
+        -> (operation: NSDragOperation, message: String?) {
         let project = model.project
         let vTracks = project.videoTracks, aTracks = project.audioTracks
-        guard !vTracks.isEmpty, !aTracks.isEmpty else { return [] }
+        guard !vTracks.isEmpty, !aTracks.isEmpty else { clearDrop(); return ([], nil) }
+        var message: String?
         var vTrack = vTracks[0].id, aTrack = aTracks[0].id
         var overAudio = false
         switch lane(atY: p.y) {
@@ -1370,13 +1450,23 @@ final class TimelineCanvas: NSView {
             guard project.isLocked(id) else { return id }
             return project.tracks(kind).first { !$0.locked }?.id ?? (kind == .video ? TrackToken.newVideo : TrackToken.newAudio)
         }
-        vTrack = open(vTrack, .video)
-        aTrack = open(aTrack, .audio)
+        if content != nil {
+            // Keep the requested lane. Only the paired track may need a different audible/visible lane.
+            if overAudio, project.track(vTrack)?.hidden == true || project.isLocked(vTrack) {
+                vTrack = vTracks.first { !$0.hidden && !$0.locked }?.id ?? vTrack
+            } else if !overAudio, let a = project.track(aTrack), a.locked || !project.isAudible(a) {
+                aTrack = aTracks.first { !$0.locked && project.isAudible($0) }?.id ?? aTrack
+            }
+        } else {
+            vTrack = open(vTrack, .video)
+            aTrack = open(aTrack, .audio)
+        }
 
-        let duration = payloads.isEmpty ? 5 : payloads.reduce(0) { $0 + model.payloadDuration($1) }
+        let duration = content?.reduce(0) { $0 + $1.duration(in:project) } ?? (payloads.isEmpty ? 5 : payloads.reduce(0) { $0 + model.payloadDuration($1) })
         // Over the track headers (left of the first frame): the very start of the timeline, on the row it's over.
         var start = p.x < 0 ? 0 : max(0, time(atX: p.x))
-        if let s = snap([start, start + duration], to: project.snapTargets(excluding: []) + [model.playhead]), start + s.delta >= -1e-9 {
+        if let s = snap([start, start + duration], to: project.snapTargets(excluding: []) + [model.playhead],
+                        modifiers: modifiers), start + s.delta >= -1e-9 {
             start = max(0, start + s.delta)
             snapLine = s.target
         } else {
@@ -1384,7 +1474,17 @@ final class TimelineCanvas: NSView {
             start = project.snapFrame(start)
         }
 
-        if !payloads.isEmpty {
+        if let content {
+            do {
+                let edit = try ContentEdit(project, parts:content, at:start, video:vTrack, audio:aTrack)
+                ghosts = edit.clips
+                let action = edit.ripple ? ui("插入并顺移","Insert and ripple") : ui("放到","Place at")
+                message = action + " " + Timecode.string(edit.start, fps: project.fps)
+            } catch {
+                clearDrop()
+                return ([], (error as? MCPToolError)?.message ?? error.localizedDescription)
+            }
+        } else if !payloads.isEmpty {
             var t = start
             ghosts = []
             for payload in payloads {
@@ -1393,7 +1493,6 @@ final class TimelineCanvas: NSView {
             }
         } else {
             ghosts = [Clip(trackID: overAudio ? aTrack : vTrack, kind: overAudio ? .audio : .video, start: start, duration: duration)]
-            let files = (sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
             fileGhostLabel = files.first.map { f in
                 let name = f.deletingPathExtension().lastPathComponent
                 return files.count > 1 ? "\(name) + \(files.count - 1) more" : name
@@ -1401,7 +1500,7 @@ final class TimelineCanvas: NSView {
         }
         dropInfo = (vTrack, aTrack, start)
         needsDisplay = true
-        return .copy
+        return (.copy, message)
     }
 
     private func clearDrop() {
@@ -1418,7 +1517,10 @@ final class TimelineCanvas: NSView {
     override func draggingEnded(_ sender: NSDraggingInfo) { clearDrop() }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        _ = updateDrop(sender)
+        guard updateDrop(sender) == .copy, payloads(from:sender).allSatisfy({ model.validSourcePayload($0,checkFile:true) }) else {
+            clearDrop()
+            return false
+        }
         guard let info = dropInfo else { return false }
         let urls = fileURLs(from: sender)
         let pending = ghosts
@@ -1440,8 +1542,11 @@ final class TimelineCanvas: NSView {
             return true
         }
         guard !pending.isEmpty else { return false }
+        model.focusArea(.timeline)
         model.insert(pending)
+        model.browser.frozen = nil
         model.dragPayload = nil
+        guard let first = pending.first, model.project.clip(first.id) != nil else { return false }
         // Only the new timeline clips are picked, so Delete takes them off the timeline, not out of Media.
         model.clearMediaPicks()
         window?.makeFirstResponder(self)
@@ -1475,6 +1580,10 @@ final class TimelineCanvas: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         // Only the time tag moves during a scrub. Avoid redrawing every thumbnail
         // and waveform on each mouse event.
+        if dirtyRect.maxY <= 2 {
+            drawRuler(ctx,project:model.project)
+            return
+        }
         if dirtyRect.maxY <= TimelineLayout.ruler, case .scrub = drag {
             drawRuler(ctx, project: model.project)
             drawReadout(ctx, project: model.project)
@@ -1498,19 +1607,20 @@ final class TimelineCanvas: NSView {
         }
 
         // The caption track: its captions as blocks of their words.
-        if let cy = layout.captionY {
+        for row in layout.captionRows {
+            let cy = row.y
             let lane = CGRect(x: 0, y: ruler + cy - view.scrollY, width: bounds.width, height: TimelineLayout.captionRow)
             if lane.maxY > ruler, lane.minY < bounds.height {
-                let hidden = project.captions?.hidden ?? false
+                let hidden = row.track.hidden
                 (hidden ? Theme.NS.bg.blended(withFraction: 0.4, of: Theme.NS.lane)! : Theme.NS.lane).setFill()
                 lane.fill()
-                drawCaptions(ctx, lane: lane, dim: hidden)
+                drawCaptions(ctx, lane:lane, dim:hidden, track:row.id)
             }
         }
 
         // An empty timeline says how to fill it, across V1.
         if project.clips.isEmpty, ghosts.isEmpty, let v1 = project.videoTracks.first, let band = layout.band(for: v1.id) {
-            let hint = NSAttributedString(string: "Drag media here, or double-click it in the library", attributes: Self.hintAttrs)
+            let hint = NSAttributedString(string: ui("拖入素材，或双击素材添加","Drag media here, or double-click it in the library"), attributes: Self.hintAttrs)
             let size = hint.size()
             let y = ruler + band.y - view.scrollY + (band.height - size.height) / 2
             hint.draw(at: CGPoint(x: (bounds.width - size.width) / 2, y: y))
@@ -1710,8 +1820,8 @@ final class TimelineCanvas: NSView {
     }
 
     /// The captions as they'll be: while clips are dragged or trimmed, laid out from where they are now.
-    private var shownCaptions: [CaptionBlock] {
-        guard !overrides.isEmpty else { return model.captionBlocks }
+    private func shownCaptions(_ id:UUID) -> [CaptionBlock] {
+        guard !overrides.isEmpty else { return model.blocks(on:id) }
         var q = model.project
         for (id, c) in overrides {
             if duplicating {
@@ -1723,15 +1833,15 @@ final class TimelineCanvas: NSView {
                 q.clips[i] = c
             }
         }
-        return CaptionLayout.blocks(q) { model.media.transcript($0.id) }
+        return CaptionLayout.blocks(q,track:id) { model.media.transcript($0.id) }
     }
 
-    private func drawCaptions(_ ctx: CGContext, lane: CGRect, dim: Bool) {
-        let blocks = shownCaptions
+    private func drawCaptions(_ ctx: CGContext, lane: CGRect, dim: Bool, track:UUID) {
+        let blocks = shownCaptions(track)
         if blocks.isEmpty {
-            let note = model.captionsWaiting ? "Listening for what's said…"
-                : Transcripts.shared.unsupportedLanguage.map { "\($0) speech can't be transcribed on this Mac yet" }
-                ?? "No speech heard in the captioned clips"
+            let note = model.captionsWaiting ? ui("正在识别语音…","Listening for what's said…")
+                : Transcripts.shared.unsupportedLanguage.map { ui("此设备不支持转写\($0)语音","\($0) speech can't be transcribed on this Mac yet") }
+                ?? ui("未在片段中识别到语音","No speech heard in the captioned clips")
             let hint = NSAttributedString(string: note, attributes: Self.hintAttrs)
             hint.draw(at: CGPoint(x: 12, y: lane.midY - hint.size().height / 2))
             return
@@ -1754,6 +1864,12 @@ final class TimelineCanvas: NSView {
                 text.draw(at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY - text.size().height / 2))
             }
             ctx.restoreGState()
+            if overrides.isEmpty, model.sourceDifference(b.id) != nil {
+                ctx.addPath(path)
+                ctx.setStrokeColor(Theme.NS.review.cgColor)
+                ctx.setLineWidth(1.5)
+                ctx.strokePath()
+            }
             if selected {
                 ctx.addPath(path)
                 ctx.setStrokeColor(Theme.NS.selection.cgColor)
@@ -1866,6 +1982,7 @@ final class TimelineCanvas: NSView {
                 ctx.fill(CGRect(x: inward > 0 ? ex - 1 : ex - 5, y: ruler - 3, width: 6, height: 2))
             }
         }
+        model.drawAgentMarks(source:nil,width:bounds.width,x:x)
     }
 
     private static var markerAttrs: [NSAttributedString.Key: Any] { [
@@ -2012,13 +2129,13 @@ final class TimelineCanvas: NSView {
                 switch c.kind {
                 case .text:
                     let s = c.text.string.replacingOccurrences(of: "\n", with: " ")
-                    return s.isEmpty ? "Text" : s
-                case .solid: return "Solid"
-                default: return asset?.name ?? "Missing"
+                    return s.isEmpty ? ui("文字","Text") : s
+                case .solid: return ui("纯色","Solid")
+                default: return asset?.name ?? ui("丢失","Missing")
                 }
             }()
-            if c.isFreeze { label += "   Freeze" } else if abs(c.speed - 1) > 0.001 { label += "   \(Int((c.speed * 100).rounded()))%" }
-            if c.isReversed { label += "   Reversed" }
+            if c.isFreeze { label += ui("   定格","   Freeze") } else if abs(c.speed - 1) > 0.001 { label += "   \(Int((c.speed * 100).rounded()))%" }
+            if c.isReversed { label += ui("   倒放","   Reversed") }
             if c.kind == .audio, abs(c.gainDB) > 0.05 { label += "   " + formatDB(c.gainDB) }
             var lx = max(r.minX, 0) + 8
             if r.width > 36, c.fadeIn > 0 { lx = max(lx, fadeHandleX(c, r, fadeIn: true) + 10) }
@@ -2438,7 +2555,7 @@ struct MarkerPanel: View {
                         .foregroundStyle(Theme.textFaint)
                 }
             }
-            TextField("Name", text: $name)
+            TextField(ui("名称","Name"), text: $name)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Theme.text)
@@ -2471,7 +2588,7 @@ struct MarkerPanel: View {
                     Glyph(symbol: "trash", size: 12).foregroundStyle(Theme.textDim).frame(width: 22, height: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Delete Marker")
+                .help(ui("删除标记","Delete Marker"))
             }
             let all = model.project.markerList
             if all.count > 1 {
@@ -2567,4 +2684,45 @@ extension TimelineCanvas {
 
     /// Where the gain line sits for a level, as a fraction of the clip's height from its top.
     static func magicGainNorm(_ db: Double) -> CGFloat { gainNorm(db) }
+}
+
+extension TimelineCanvas {
+    private func hideCaptionHint() {
+        pendingCaptionHint?.cancel()
+        pendingCaptionHint = nil
+        captionHoverID = nil
+        captionHint?.removeFromSuperview()
+        captionHint = nil
+    }
+
+    /// Keep the comparison inside the canvas, including while the pointer
+    /// crosses from a very narrow caption to the update icon. No panel/window.
+    private func updateCaptionHint(at p:CGPoint) {
+        guard model.project.sourceCaptions != nil else { return }
+        if let hint = captionHint, hint.frame.insetBy(dx:-2,dy:-3).contains(p) { return }
+        guard let row = captionHit(at:p),let change = model.sourceDifference(row.id),
+              let box = captionRect(row) else { hideCaptionHint();return }
+        if captionHoverID == row.id { return }
+        hideCaptionHint()
+        captionHoverID = row.id
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, window != nil, captionHoverID == row.id, bounds.width >= 140,
+                  model.sourceDifference(row.id)?.incoming == change.incoming else { return }
+            let w = min(316,bounds.width-12)
+            let content = SourceCaptionHover(change:change,width:w) { [weak self] in
+                guard let self else { return }
+                self.hideCaptionHint()
+                self.model.applySourceUpdates(change)
+            }
+            let hint = NSHostingView(rootView:content)
+            let h = min(bounds.height-4,hint.fittingSize.height)
+            guard h > 0 else { return }
+            let y = box.maxY+h <= bounds.height ? box.maxY-1 : max(2,box.minY-h+1)
+            hint.frame = NSRect(x:max(6,min(p.x-w*0.48,bounds.width-w-6)),y:y,width:w,height:h)
+            addSubview(hint,positioned:.above,relativeTo:nil)
+            captionHint = hint
+        }
+        pendingCaptionHint = task
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.22,execute:task)
+    }
 }

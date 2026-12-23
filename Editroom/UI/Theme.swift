@@ -31,7 +31,15 @@ extension RGBA {
 enum AppTheme: String, CaseIterable, Identifiable {
     case auto, dark, grey, amber, light
     var id: Self { self }
-    var name: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var name: String {
+        switch self {
+        case .auto: ui("自动","Auto")
+        case .dark: ui("深色","Dark")
+        case .grey: ui("灰色","Grey")
+        case .amber: ui("琥珀","Amber")
+        case .light: ui("浅色","Light")
+        }
+    }
     var isLight: Bool { resolved == .light }
 
     /// The theme it draws with: Auto becomes Light or Dark.
@@ -78,45 +86,9 @@ struct Palette {
     /// The export sheet.
     var sheet: UInt32, sheetField: UInt32, sheetFieldHover: UInt32, sheetFieldStroke: UInt32, sheetLabel: UInt32
 
-    /// Exactly the colours Editroom has always had.
-    static let dark = Palette(
-        bg: 0x0A0A0A, panel: 0x111111, lane: 0x0D0D0D, laneAlt: 0x0A0A0A, raised: 0x1A1A1A, field: 0x181818,
-        ink: 0xFFFFFF, strokeAlpha: 0.085, hoverAlpha: 0.07,
-        text: 0xF2F2F0, textDim: 0x9A9A96, textFaint: 0x5C5C59, onText: 0x0A0A0A, accent: 0xFF4A1C,
-        video: 0x1E1E1E, audio: 0x151515, textClip: 0x1B1B1B, clipStroke: 0x2C2C2C, offline: 0x5A1F1F,
-        hint: 0x3E3E3C, well: 0x262626, control: 0x3A3A3A, button: 0x242424, buttonHover: 0x2E2E2E,
-        transport: 0x161616, outline: 0x2C2C2C, meterLow: 0xD9D9D6, chip: 0xC9C9C5,
-        sheet: 0x141414, sheetField: 0x1E1E1E, sheetFieldHover: 0x262626, sheetFieldStroke: 0x2E2E2E, sheetLabel: 0xA8A8A4)
+    // Theme values and shared measurements are generated from DESIGN.md.
+    var review: UInt32, focus: UInt32, accentLabel: UInt32
 
-    /// A step lighter than Dark: charcoal rather than black.
-    static let grey = Palette(
-        bg: 0x1C1C1C, panel: 0x232323, lane: 0x1F1F1F, laneAlt: 0x1C1C1C, raised: 0x2D2D2D, field: 0x2A2A2A,
-        ink: 0xFFFFFF, strokeAlpha: 0.09, hoverAlpha: 0.07,
-        text: 0xF2F2F0, textDim: 0xA6A6A2, textFaint: 0x6F6F6C, onText: 0x1C1C1C, accent: 0xFF4A1C,
-        video: 0x333333, audio: 0x2A2A2A, textClip: 0x303030, clipStroke: 0x444444, offline: 0x6A2A2A,
-        hint: 0x585856, well: 0x383838, control: 0x4C4C4C, button: 0x363636, buttonHover: 0x404040,
-        transport: 0x2A2A2A, outline: 0x444444, meterLow: 0xD9D9D6, chip: 0xCFCFCB,
-        sheet: 0x262626, sheetField: 0x303030, sheetFieldHover: 0x383838, sheetFieldStroke: 0x424242, sheetLabel: 0xAEAEAA)
-
-    /// Warm near-black, cream type and an amber accent, like an old amber screen.
-    static let amber = Palette(
-        bg: 0x100B06, panel: 0x18120A, lane: 0x130E08, laneAlt: 0x100B06, raised: 0x261C10, field: 0x22190E,
-        ink: 0xFFE8CC, strokeAlpha: 0.09, hoverAlpha: 0.075,
-        text: 0xF7E7CF, textDim: 0xB39B7C, textFaint: 0x76634C, onText: 0x140E07, accent: 0xFFA43A,
-        video: 0x2E2316, audio: 0x21180D, textClip: 0x2A1F13, clipStroke: 0x45341F, offline: 0x5E2414,
-        hint: 0x5A4830, well: 0x352816, control: 0x523F27, button: 0x33261A, buttonHover: 0x403021,
-        transport: 0x21190F, outline: 0x3E3022, meterLow: 0xE6D6BD, chip: 0xD8C6AA,
-        sheet: 0x1A140C, sheetField: 0x261D13, sheetFieldHover: 0x30251A, sheetFieldStroke: 0x3A2D1F, sheetLabel: 0xB8A182)
-
-    /// Light chrome with dark clips (media reads best on dark), and the viewer stays black.
-    static let light = Palette(
-        bg: 0xE3E3E0, panel: 0xF4F4F2, lane: 0xEAEAE7, laneAlt: 0xE3E3E0, raised: 0xFFFFFF, field: 0xFFFFFF,
-        ink: 0x000000, strokeAlpha: 0.11, hoverAlpha: 0.055,
-        text: 0x1C1C1B, textDim: 0x5F5F5B, textFaint: 0x98988F, onText: 0xFFFFFF, accent: 0xF0451A,
-        video: 0x6A6A67, audio: 0x73736F, textClip: 0x6A6A67, clipStroke: 0x5A5A57, offline: 0x9A3A30,
-        hint: 0x9E9E99, well: 0xD5D5D1, control: 0xC6C6C1, button: 0xE4E4E1, buttonHover: 0xDADAD6,
-        transport: 0xE6E6E3, outline: 0xC4C4BF, meterLow: 0x8C8C87, chip: 0x3A3A38,
-        sheet: 0xF4F4F2, sheetField: 0xFFFFFF, sheetFieldHover: 0xF8F8F6, sheetFieldStroke: 0xD3D3CE, sheetLabel: 0x5F5F5B)
 }
 
 /// The palette in use, shared by SwiftUI and the AppKit timeline. Changing it (Settings > General)
@@ -124,7 +96,16 @@ struct Palette {
 enum Theme {
     /// The theme being drawn (never Auto: that's resolved to Light or Dark).
     nonisolated(unsafe) static var current: AppTheme = AppTheme.saved.resolved
-    static var p: Palette { current.palette }
+    static var p: Palette {
+        var palette = current.palette
+        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
+            palette.textFaint = palette.text
+            palette.textDim = palette.text
+            palette.strokeAlpha = palette.ink == 0 ? 0.5 : 0.4
+            palette.hoverAlpha = 0.12
+        }
+        return palette
+    }
 
     enum NS {
         static var bg: NSColor { NSColor(hex: p.bg) }
@@ -144,10 +125,12 @@ enum Theme {
         static var textFaint: NSColor { NSColor(hex: p.textFaint) }
         static var hint: NSColor { NSColor(hex: p.hint) }
         static var accent: NSColor { NSColor(hex: p.accent) }
+        static var review: NSColor { NSColor(hex: p.review) }
+        static var focus: NSColor { NSColor(hex: p.focus) }
         /// Too loud: the same red-orange in every theme.
-        static let alert = NSColor(hex: 0xFF4A1C)
+        static let alert = NSColor(hex: WorkspaceTokens.Media.alert)
         /// Meter yellow.
-        static let snap = NSColor(hex: 0xF2C14E)
+        static let snap = NSColor(hex: WorkspaceTokens.Media.snap)
 
         // Clips are neutral; their pictures and waveforms carry the colour.
         static var video: NSColor { NSColor(hex: p.video) }
@@ -172,10 +155,10 @@ enum Theme {
         // audio green, text plum, solids ochre.
         static func clipType(_ kind: ClipKind) -> NSColor {
             switch kind {
-            case .video, .image: return NSColor(hex: 0x3A5A80)
-            case .audio: return NSColor(hex: 0x2F6A47)
-            case .text: return NSColor(hex: 0x664675)
-            case .solid: return NSColor(hex: 0x7A6428)
+            case .video, .image: return NSColor(hex: WorkspaceTokens.Media.video)
+            case .audio: return NSColor(hex: WorkspaceTokens.Media.audio)
+            case .text: return NSColor(hex: WorkspaceTokens.Media.text)
+            case .solid: return NSColor(hex: WorkspaceTokens.Media.solid)
             }
         }
     }
@@ -202,8 +185,10 @@ enum Theme {
     static var meterLow: Color { c(p.meterLow) }
     static var chip: Color { c(p.chip) }
     /// Small spaced-out section labels.
-    static func label(_ size: CGFloat = 10) -> Font { .system(size: size, weight: .semibold) }
+    static func label(_ size: CGFloat = WorkspaceTokens.TypeSize.micro) -> Font { .system(size: size, weight: .semibold) }
     static var accent: Color { c(p.accent) }
+    static var accentLabel: Color { c(p.accentLabel) }
+    static var review: Color { c(p.review) }
     static var alert: Color { Color(nsColor: NS.alert) }
     static var scheme: ColorScheme { current.isLight ? .light : .dark }
 
@@ -237,7 +222,12 @@ final class ThemeStore: ObservableObject {
     }
     /// What rebuilds the views when it changes: the theme. (Times just redraw: the views that show one
     /// watch `timeStyle`, so the timeline and playhead don't jump.)
-    var look: String { resolved.rawValue }
+    @Published var language: String = UserDefaults.standard.string(forKey:UIStrings.languageKey) ?? "system" {
+        didSet {
+            if oldValue != language { UserDefaults.standard.set(language,forKey:UIStrings.languageKey) }
+        }
+    }
+    var look: String { resolved.rawValue + "-" + language }
     private var observer: NSObjectProtocol?
 
     private init() {
@@ -271,7 +261,7 @@ final class ThemeStore: ObservableObject {
 struct IconButton: View {
     let symbol: String
     var active = false
-    var size: CGFloat = 28
+    var size: CGFloat = WorkspaceTokens.Space.action
     var help = ""
     /// Shifts the glyph up (negative) or down to centre symbols whose weight sits off-centre.
     var nudge: CGFloat = 0
@@ -282,19 +272,21 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Glyph(symbol: symbol, size: size * 0.46)
-                .foregroundStyle(active || hovering ? Theme.text : Theme.textDim)
+                .foregroundStyle(!enabled ? Theme.textFaint : (active || hovering ? Theme.text : Theme.textDim))
                 .offset(y: nudge)
                 .frame(width: size, height: size)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(active ? Theme.ink.opacity(0.1) : (hovering ? Theme.hover : .clear))
+                    RoundedRectangle(cornerRadius: WorkspaceTokens.Radius.control, style: .continuous)
+                        .fill(active ? Theme.ink.opacity(0.1) : (enabled && hovering ? Theme.hover : .clear))
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.35)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .opacity(enabled ? 1 : 0.76)
+        .onHover { hovering = $0 && enabled }
+        .onChange(of:enabled) { _,on in if !on { hovering = false } }
+        .accessibilityLabel(help.isEmpty ? symbol : help)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .help(help)
     }
 }

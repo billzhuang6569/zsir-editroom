@@ -92,9 +92,36 @@ struct TextShadow: Codable, Hashable {
     var color = RGBA(r: 0, g: 0, b: 0, a: 1)
     var opacity: Double = 0.6
     var blur: Double = 14
+    /// Expands or contracts the shadow's mask before blur. Positive values spread
+    /// the edge, negative values pull it back toward the letters.
+    var spread: Double = 0
     var distance: Double = 5
     /// Which way the shadow falls, in degrees clockwise from straight up: 90 is right, 180 (and nil) straight down.
     var angle: Double?
+
+    private enum CodingKeys: String, CodingKey { case on, color, opacity, blur, spread, distance, angle }
+
+    init(on: Bool = true, color: RGBA = .black, opacity: Double = 0.6, blur: Double = 14,
+         spread: Double = 0, distance: Double = 5, angle: Double? = nil) {
+        self.on = on
+        self.color = color
+        self.opacity = opacity
+        self.blur = blur
+        self.spread = spread
+        self.distance = distance
+        self.angle = angle
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? true
+        color = try c.decodeIfPresent(RGBA.self, forKey: .color) ?? .black
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.6
+        blur = try c.decodeIfPresent(Double.self, forKey: .blur) ?? 14
+        spread = try c.decodeIfPresent(Double.self, forKey: .spread) ?? 0
+        distance = try c.decodeIfPresent(Double.self, forKey: .distance) ?? 5
+        angle = try c.decodeIfPresent(Double.self, forKey: .angle)
+    }
 
     /// The shadow's offset at `scale` points per point, in y-up coordinates (Core Graphics and Core Image).
     func offset(scale: CGFloat) -> CGSize {
@@ -198,6 +225,14 @@ struct Clip: Identifiable, Codable, Hashable {
     var ramp: SpeedRamp?
     /// A sound clip whose speech shows on the caption track.
     var captioned: Bool?
+    // Source-relative, per occurrence. Splits inherit the same take and trim it by source range.
+    var captionTake: CaptionTake?
+    /// Immutable evidence lives in captionTake. Editable sheets travel with this occurrence
+    /// through trim, speed, duplication, clipboard and new-timeline assembly.
+    var captionSheet: [SpeechCue]?
+    /// Set only when the editor composed this occurrence from a library transcript.
+    var usesSourceCaptions: Bool?
+    var captionDubs: [UUID:[SpeechCue]]?
     /// Effects added to a video, photo or solid (Add effect in the Inspector); nil until added.
     var mask: ClipMask?
     var greenScreen: ChromaKey?
@@ -630,13 +665,29 @@ struct Project: Codable, Equatable {
     var magicHistory: [MagicHistory.Entry]?
     /// The caption track, when there is one (see Captions.swift).
     var captions: CaptionTrack?
+    var captionAlternates: [CaptionTrack]?
+    var captionOrder: [UUID]?
+    /// Reusable caption looks saved in this project.
+    var captionStylePresets: [CaptionStylePreset]?
+    /// Library-wide source corrections. Absent for unedited and legacy media.
+    var sourceCaptions: [UUID:SourceCaptions]?
     /// Words fixed or left out on captions, by file.
     var captionFixes: [UUID: [CaptionFix]]?
+    /// Manual caption row breaks, kept by clip and source-word boundary.
+    var captionSplits: [CaptionSplit]?
+    var previousCaptions: CaptionRevision?
+    /// Word-keyed rich text marks, kept separate from subtitle corrections and timed speech.
+    var contentStyles: [String: [String]]?
+    /// Layout only. Source notes travel with the pool, timeline notes with the edit.
+    var sourceBreaks: [UUID:ContentBreak.Map]?
+    var timelineBreaks: ContentBreak.Map?
     /// Folders on disk brought in whole, which the Media panel mirrors (see MediaFolders.swift).
     var folders: [MediaFolder]?
     /// Files (or whole folders) in those folders taken out of the project, so they don't come back when
     /// the folder is next looked at.
     var hiddenMedia: [String]?
+    /// Reviewed camera groups created by the zsir multicam planner.
+    var multicamGroups: [MulticamGroup]?
 }
 
 struct Marker: Codable, Hashable, Identifiable {
@@ -658,6 +709,22 @@ struct Marker: Codable, Hashable, Identifiable {
     var time: Double
     var name: String
     var tint: Tint = .yellow
+}
+
+/// A reviewed camera group. Offsets are source milliseconds relative to the reference camera.
+/// The native timeline stays unchanged until a user chooses to place the group.
+struct MulticamGroup: Codable, Hashable, Identifiable {
+    struct Member: Codable, Hashable {
+        var assetID: UUID
+        var offsetMilliseconds: Int64
+        var confidence: Double
+        var status: String
+    }
+
+    var id = UUID()
+    var name: String
+    var referenceAssetID: UUID
+    var members: [Member]
 }
 
 extension Project {
@@ -930,6 +997,12 @@ extension Project {
             }
             clips[i].fadeOut = 0
             clips[i].trimTail(to: t)
+            if let splits = captionSplits, c.captioned == true {
+                let moved = splits.filter { $0.clipID == c.id && $0.afterSource >= right.sourceStart }
+                if !moved.isEmpty {
+                    captionSplits = splits.filter { !moved.contains($0) } + moved.map { CaptionSplit(clipID: right.id, afterSource: $0.afterSource) }
+                }
+            }
             clips.append(right)
             created.insert(right.id)
         }
@@ -1312,6 +1385,20 @@ extension Project {
     }
 
     mutating func sanitize() {
+        if let notes = sourceBreaks {
+            let live = Set(assets.map(\.id))
+            if !live.isSuperset(of:notes.keys) {
+                let kept = notes.filter { live.contains($0.key) }
+                sourceBreaks = kept.isEmpty ? nil : kept
+            }
+        }
+        if let drafts = sourceCaptions {
+            let live = Set(assets.map(\.id))
+            if !live.isSuperset(of:drafts.keys) {
+                let kept = drafts.filter { live.contains($0.key) }
+                sourceCaptions = kept.isEmpty ? nil : kept
+            }
+        }
         let trackIDs = Set(videoTracks.map(\.id) + audioTracks.map(\.id))
         clips.removeAll { !trackIDs.contains($0.trackID) || $0.duration <= 1e-6 }
         for i in clips.indices {
@@ -1326,7 +1413,13 @@ extension Project {
         // never show anything again. Undo brings both back.
         if captions != nil, !clips.contains(where: { $0.captioned == true }) {
             captions = nil
+            if !clips.contains(where: { $0.captionDubs?.isEmpty == false }) {
+                captionAlternates = nil
+                captionOrder = nil
+            }
             captionFixes = nil
+            captionSplits = nil
+            previousCaptions = nil
         }
     }
 }

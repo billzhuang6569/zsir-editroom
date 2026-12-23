@@ -54,9 +54,7 @@ enum BaseVideo {
 
     static func load() async {
         let l = await loading.value
-        lock.lock()
-        loaded = l
-        lock.unlock()
+        lock.withLock { loaded = l }
     }
 }
 
@@ -472,8 +470,8 @@ enum CompositionBuilder {
         let range = CMTimeRange(start: .zero, duration: CMTimeMaximum(comp.duration, endTime))
         // Captions: read from what's said in the captioned clips, unless the caption track is hidden.
         var captions: [CaptionLayer] = []
-        if includeVideo, let track = project.captions, !track.hidden {
-            captions = CaptionRenderer.layers(CaptionLayout.blocks(project) { media.transcript($0.id) }, style: track.style)
+        if includeVideo, !project.captionTracks.isEmpty {
+            captions = CaptionStack.layers(project) { media.transcript($0.id) }
         }
         let fullInstruction = TimelineInstruction(timeRange: range, layers: layers, trackIDs: requiredTracks, canvas: canvas, offset: offset,
                                                   captions: captions, upscale: upscale && !hdr, hdr: hdr)

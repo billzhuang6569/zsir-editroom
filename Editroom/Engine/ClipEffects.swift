@@ -373,7 +373,10 @@ enum ClipEffects {
             kCIInputBackgroundImageKey: CIImage.empty(),
             kCIInputMaskImageKey: image,
         ])
-        let sigma = shadow.blur * k / 2
+        // Core Image's drop-shadow path has no separate spread knob. Treat the
+        // spread as a controlled blur-radius adjustment so the shadow edge can
+        // contract below zero or expand beyond the original blur.
+        let sigma = max(0, shadow.blur + shadow.spread) * k / 2
         if sigma > 0 {
             // Downscale large soft blurs on the GPU (4x-16x fewer pixels) and scale back up — visually identical.
             let ds: CGFloat = sigma > 8 ? 0.25 : (sigma > 3 ? 0.5 : 1)

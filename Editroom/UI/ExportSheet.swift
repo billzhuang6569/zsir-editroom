@@ -41,7 +41,7 @@ struct ExportSheet: View {
             return ("\(item.0) (\(Int(s.width)) × \(Int(s.height)))", h)
         }
         let source = size(nil)
-        return [("Source (\(Int(source.width)) × \(Int(source.height)))", nil)] + scaled
+        return [(ui("原始 (\(Int(source.width)) × \(Int(source.height)))","Source (\(Int(source.width)) × \(Int(source.height)))"), nil)] + scaled
     }
 
     private var isVideo: Bool { settings.format == .mp4 }
@@ -49,8 +49,15 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Export")
-                .font(.system(size: 16, weight: .semibold))
+            HStack {
+                Text(ui("导出","Export")).font(.system(size:16,weight:.semibold))
+                Spacer()
+                if model.project.captionTracks.contains(where:{!$0.hidden}) {
+                    Button { model.showExport = false; DispatchQueue.main.async { model.showCaptionExport = true } } label: {
+                        Label(ui("单独导出字幕…","Export captions…"),systemImage:"captions.bubble")
+                    }.buttonStyle(.plain).font(.system(size: WorkspaceTokens.TypeSize.control,weight:.medium))
+                }
+            }
                 .foregroundStyle(SheetStyle.text)
                 .padding(.bottom, 16)
 
@@ -75,11 +82,11 @@ struct ExportSheet: View {
     }
 
     static let loudnessTargets: [(String, Double?)] = [
-        ("As mixed", nil), ("−14 LUFS · web, YouTube", -14), ("−16 LUFS · podcasts", -16), ("−23 LUFS · broadcast", -23),
+        (ui("保持原混音","Original mix"), nil), ("−14 LUFS · web, YouTube", -14), ("−16 LUFS · podcasts", -16), ("−23 LUFS · broadcast", -23),
     ]
 
     static func loudnessLabel(_ v: Double?) -> String {
-        guard let v else { return "As mixed" }
+        guard let v else { return ui("保持原混音","Original mix") }
         return "\(Int(v)) LUFS".replacingOccurrences(of: "-", with: "−")
     }
 
@@ -91,7 +98,7 @@ struct ExportSheet: View {
     private var form: some View {
         let h = Self.fieldHeight
         return VStack(spacing: 8) {
-            row("Filename") {
+            row(ui("文件名","File name")) {
                 HStack(spacing: 0) {
                     // The name takes the row and scrolls inside it; the extension Editroom adds stays pinned at the end.
                     TextField("", text: $name)
@@ -102,7 +109,7 @@ struct ExportSheet: View {
                         .fixedSize()
                         .padding(.leading, 6)
                 }
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
                 .foregroundStyle(SheetStyle.text)
                 .padding(.horizontal, 11)
                 .frame(height: h)
@@ -111,38 +118,38 @@ struct ExportSheet: View {
                 .contentShape(Rectangle())
                 .onTapGesture { nameFocused = true }
             }
-            row("Location") {
+            row(ui("位置","Location")) {
                 FolderButton(folder: folder, height: h, action: chooseFolder)
             }
             if let r = model.project.playRange {
-                row("Range") {
-                    SheetMenu(label: settings.rangeOnly ? "In to out · " + RangeReadout.length(r.end - r.start) : "Whole timeline", height: h) {
-                        Button("In to out · " + RangeReadout.length(r.end - r.start)) { settings.rangeOnly = true; player.load(model, project: settings.output(model.project)) }
-                        Button("Whole timeline") { settings.rangeOnly = false; player.load(model, project: model.project) }
+                row(ui("范围","Range")) {
+                    SheetMenu(label: settings.rangeOnly ? ui("入点至出点 · ","In to out · ") + RangeReadout.length(r.end - r.start) : ui("整条时间线","Entire timeline"), height: h) {
+                        Button(ui("入点至出点 · ","In to out · ") + RangeReadout.length(r.end - r.start)) { settings.rangeOnly = true; player.load(model, project: settings.output(model.project)) }
+                        Button(ui("整条时间线","Entire timeline")) { settings.rangeOnly = false; player.load(model, project: model.project) }
                     }
                 }
             }
-            row("Format") {
-                let label = isVideo ? "MP4 Video" : isXML ? "FCPXML Timeline" : "WAV Audio"
+            row(ui("格式","Format")) {
+                let label = isVideo ? ui("MP4 视频","MP4 video") : isXML ? ui("FCPXML 时间线","FCPXML timeline") : ui("WAV 音频","WAV audio")
                 let symbol = isVideo ? "film" : isXML ? "chevron.left.forwardslash.chevron.right" : "waveform"
                 SheetMenu(label: label, symbol: symbol, height: h) {
-                    Button("MP4 Video") { settings.format = .mp4 }
-                    Button("WAV Audio") { settings.format = .wav }
+                    Button(ui("MP4 视频","MP4 video")) { settings.format = .mp4 }
+                    Button(ui("WAV 音频","WAV audio")) { settings.format = .wav }
                     if fcpxmlEnabled {
                         Divider()
-                        Button("FCPXML Timeline") { settings.format = .fcpxml }
+                        Button(ui("FCPXML 时间线","FCPXML timeline")) { settings.format = .fcpxml }
                     }
                 }
             }
             if isVideo {
-                row("Resolution") {
+                row(ui("分辨率","Resolution")) {
                     SheetMenu(label: heights.first { $0.1 == settings.height }?.0 ?? heights[0].0, height: h) {
                         ForEach(heights, id: \.0) { item in
                             Button(item.0) { settings.height = item.1 }
                         }
                     }
                 }
-                row("Shape") {
+                row(ui("画幅","Frame size")) {
                     SheetMenu(label: settings.shape.label, height: h) {
                         ForEach(ExportSettings.Shape.allCases, id: \.self) { shape in
                             Button(shape.label) {
@@ -152,12 +159,12 @@ struct ExportSheet: View {
                         }
                     }
                 }
-                row("Codec") {
+                row(ui("编码","Codec")) {
                     // An HDR project is always 10-bit HEVC in HLG (H.264 can't carry HDR).
                     if model.project.isHDR {
                         SheetMenu(label: "HEVC · HDR (HLG)", height: h) {
                             Button("HEVC · HDR (HLG, 10-bit)") {}
-                            Text("H.264 can't carry HDR. For an SDR file, set the sequence to SDR.")
+                            Text(ui("当前 HDR 导出使用 HEVC，如需 SDR 文件，请将序列设为 SDR。","HDR exports use HEVC. Change the timeline to SDR for SDR delivery."))
                         }
                     } else {
                         SheetMenu(label: settings.codec.rawValue, height: h) {
@@ -167,19 +174,19 @@ struct ExportSheet: View {
                         }
                     }
                 }
-                row("Quality") {
-                    SheetMenu(label: settings.quality == .high ? "High" : "Web", height: h) {
-                        Button("High") { settings.quality = .high }
-                        Button("Web") { settings.quality = .web }
+                row(ui("质量","Quality")) {
+                    SheetMenu(label: settings.quality == .high ? ui("高质量","High") : ui("网络","Web"), height: h) {
+                        Button(ui("高质量","High")) { settings.quality = .high }
+                        Button(ui("网络","Web")) { settings.quality = .web }
                     }
                 }
             }
-            // Whether there's sound, and how loud: one menu ("No audio" only for video; a WAV is its sound).
+            // Whether there's sound, and how loud: one menu ("无音频" only for video; a WAV is its sound).
             if !isXML {
-                row("Audio") {
-                    SheetMenu(label: isVideo && !settings.includeAudio ? "No audio" : Self.loudnessLabel(settings.loudness), height: h) {
+                row(ui("音频","Audio")) {
+                    SheetMenu(label: isVideo && !settings.includeAudio ? ui("无音频","No audio") : Self.loudnessLabel(settings.loudness), height: h) {
                         if isVideo {
-                            Button("No audio") { settings.includeAudio = false }
+                            Button(ui("无音频","No audio")) { settings.includeAudio = false }
                             Divider()
                         }
                         ForEach(Self.loudnessTargets, id: \.0) { item in
@@ -191,8 +198,8 @@ struct ExportSheet: View {
                     }
                 }
             } else {
-                Text("For Final Cut Pro and DaVinci Resolve. References original media files on disk without rendering.")
-                    .font(.system(size: 11))
+                Text(model.project.captionTracks.contains(where:{!$0.hidden}) ? ui("引用原始素材。字幕分轨附在同名 .captions 文件夹，导入后请核对样式。","References original media. Import the SRT sidecars from the .captions folder and check styling.") : ui("供 Final Cut Pro 和 DaVinci Resolve 导入。直接引用原始素材。","References original media for Final Cut Pro or DaVinci Resolve."))
+                    .font(.system(size: WorkspaceTokens.TypeSize.micro))
                     .foregroundStyle(SheetStyle.label)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 4)
@@ -203,7 +210,7 @@ struct ExportSheet: View {
     private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
         HStack(spacing: 0) {
             Text(title)
-                .font(.system(size: 11.5))
+                .font(.system(size: WorkspaceTokens.TypeSize.support))
                 .foregroundStyle(SheetStyle.label)
                 .frame(width: 84, alignment: .leading)
             content()
@@ -230,7 +237,7 @@ struct ExportSheet: View {
                         if isVideo, Upscaler.shared.available, max(size.width, size.height) > CGFloat(max(p.width, p.height)) + 1 {
                             HStack(spacing: 5) {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 9.5, weight: .semibold))
-                                Text("Upscaled from \(min(p.width, p.height))p").font(.system(size: 11, weight: .medium))
+                                Text(ui("从 \(min(p.width, p.height))p 放大","Upscaled from \(min(p.width, p.height))p")).font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .medium))
                             }
                             .foregroundStyle(Color(hex: 0xF2F2F0))
                             .padding(.horizontal, 7)
@@ -254,7 +261,7 @@ struct ExportSheet: View {
                     Spacer(minLength: 8)
                     statDivider
                     Spacer(minLength: 8)
-                    stat("doc", "\(out.clips.count) clips")
+                    stat("doc", ui("\(out.clips.count) 个片段","Clips \(out.clips.count)"))
                 } else if isVideo {
                     stat("display", "\(Int(size.width)) × \(Int(size.height))")
                     Spacer(minLength: 8)
@@ -283,7 +290,7 @@ struct ExportSheet: View {
         let markers = p.markers?.count ?? 0
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("FCPXML 1.10 TIMELINE")
+                Text(ui("FCPXML 1.10 时间线","FCPXML 1.10 timeline"))
                     .font(.system(size: 10, weight: .semibold))
                     .kerning(1.1)
                     .foregroundStyle(SheetStyle.label)
@@ -293,13 +300,13 @@ struct ExportSheet: View {
                     .foregroundStyle(SheetStyle.label)
             }
             VStack(alignment: .leading, spacing: 6) {
-                xmlSummaryLine("film", "\(p.videoTracks.count) video tracks · \(vClips) clips")
-                xmlSummaryLine("waveform", "\(p.audioTracks.count) audio tracks · \(aClips) clips")
-                xmlSummaryLine("slider.horizontal.3", "Cuts, transforms, speed, dissolves, audio levels\(markers > 0 ? ", \(markers) markers" : "")")
+                xmlSummaryLine("film", ui("\(p.videoTracks.count) 条视频轨 · \(vClips) 个片段","Video tracks \(p.videoTracks.count) · Clips \(vClips)"))
+                xmlSummaryLine("waveform", ui("\(p.audioTracks.count) 条音频轨 · \(aClips) 个片段","Audio tracks \(p.audioTracks.count) · Clips \(aClips)"))
+                xmlSummaryLine("slider.horizontal.3", ui("切点、变换、速度、叠化、音量","Cuts, transforms, speed, dissolves, volume") + (markers > 0 ? ui("、\(markers) 个标记",", markers (\(markers))") : ""))
             }
             Spacer(minLength: 0)
-            Text("Editroom-only effects (color grades, voice isolation, equalizers, speed ramps) don't transfer via XML.")
-                .font(.system(size: 10.5))
+            Text(ui("调色、语音隔离、均衡器等效果无法完整保留。变速曲线会阻止导出。","Grades, voice isolation and EQ may differ. Speed ramps block export."))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro))
                 .foregroundStyle(SheetStyle.label.opacity(0.8))
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -312,11 +319,11 @@ struct ExportSheet: View {
     private func xmlSummaryLine(_ symbol: String, _ text: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 11))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro))
                 .foregroundStyle(SheetStyle.label)
                 .frame(width: 14)
             Text(text)
-                .font(.system(size: 11.5))
+                .font(.system(size: WorkspaceTokens.TypeSize.support))
                 .foregroundStyle(SheetStyle.text)
                 .lineLimit(2)
         }
@@ -331,7 +338,7 @@ struct ExportSheet: View {
             if let symbol {
                 Image(systemName: symbol).font(.system(size: 11.5)).foregroundStyle(SheetStyle.label)
             }
-            Text(text).font(.system(size: 11.5)).foregroundStyle(SheetStyle.label).lineLimit(1)
+            Text(text).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(SheetStyle.label).lineLimit(1)
         }
     }
 
@@ -375,7 +382,7 @@ struct ExportSheet: View {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.directoryURL = folder
-        panel.prompt = "Choose"
+        panel.prompt = ui("选择","Choose")
         if panel.runModal() == .OK, let url = panel.url { folder = url }
     }
 
@@ -392,21 +399,37 @@ struct ExportSheet: View {
         let url = folder.appendingPathComponent(clean + "." + settings.fileExtension)
         if FileManager.default.fileExists(atPath: url.path) {
             let alert = EditroomAlert()
-            alert.messageText = "Replace “\(url.lastPathComponent)”?"
-            alert.informativeText = "A file with this name already exists in \(folder.lastPathComponent)."
-            alert.addButton(withTitle: "Replace")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = ui("替换“\(url.lastPathComponent)”?","Replace “\(url.lastPathComponent)”?")
+            alert.informativeText = ui("存在同名文件，所在位置为 \(folder.lastPathComponent).","A file with that name already exists in \(folder.lastPathComponent).")
+            alert.addButton(withTitle: ui("替换","Replace"))
+            alert.addButton(withTitle: ui("取消","Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         model.commitLive()
         let p = model.project
         if settings.format == .wav && !p.clips.contains(where: { $0.kind == .audio }) {
-            failure = "There's no audio on the timeline."
+            failure = ui("时间线上没有音频。","There is no audio on the timeline.")
             return
         }
         if settings.format == .fcpxml && p.clips.isEmpty {
-            failure = "There's nothing on the timeline."
+            failure = ui("时间线为空。","The timeline is empty.")
             return
+        }
+        if settings.format == .fcpxml {
+            let output = settings.output(p)
+            do { try ZsirNLEExporters.check(output, profile: .finalCutPro, acceptWarnings: true) }
+            catch { failure = error.localizedDescription; return }
+            let report = ZsirNLEExporters.plan(output, profile: .finalCutPro)
+            if report.warningCount > 0 {
+                let alert = EditroomAlert()
+                alert.messageText = ui("有 \(report.warningCount) 项交接差异","Handoff warnings (\(report.warningCount))")
+                let groups = Dictionary(grouping: report.issues.filter { $0.severity == .warning }, by: \.message)
+                alert.informativeText = groups.keys.sorted().map { ui("\($0)（\(groups[$0]?.count ?? 0) 处）","\($0) (\(groups[$0]?.count ?? 0))") }.joined(separator: "\n")
+                alert.addButton(withTitle: ui("返回检查","Review"))
+                alert.addButton(withTitle: ui("接受差异并导出","Accept and Export"))
+                guard alert.runModal() == .alertSecondButtonReturn else { return }
+                settings.acceptsHandoffWarnings = true
+            }
         }
         model.setExportTarget(name: clean, directory: folder.path)
         // It runs in the background; the toolbar shows how it's going.
@@ -420,7 +443,7 @@ struct ExportSheet: View {
         HStack(spacing: 10) {
             if let failure {
                 Text(failure)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support))
                     .foregroundStyle(Color(hex: 0xFF7A6B))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -431,8 +454,8 @@ struct ExportSheet: View {
 
     private var buttons: some View {
         HStack(spacing: 8) {
-            PillButton(title: "Cancel", prominent: false, large: true, shortcut: .cancelAction) { model.showExport = false }
-            PillButton(title: "Export", prominent: true, large: true, shortcut: .defaultAction) { start() }
+            PillButton(title: ui("取消","Cancel"), prominent: false, large: true, shortcut: .cancelAction) { model.showExport = false }
+            PillButton(title: ui("导出","Export"), prominent: true, large: true, shortcut: .defaultAction) { start() }
                 .disabled(model.project.duration <= 0)
         }
     }
@@ -448,7 +471,7 @@ private struct FolderButton: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 Text((folder.path as NSString).abbreviatingWithTildeInPath)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
                     .foregroundStyle(SheetStyle.text)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -462,8 +485,8 @@ private struct FolderButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .help("Choose where exports are saved")
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
+        .help(ui("选择导出文件夹","Choose Export Folder"))
     }
 }
 
@@ -483,6 +506,7 @@ final class PreviewPlayer: ObservableObject {
     private var timeObserver: Any?
 
     func load(_ model: EditorModel, project p: Project) {
+        if TestRuntime.silent { player.isMuted = true }
         if let o = timeObserver { player.removeTimeObserver(o); timeObserver = nil }
         if let o = endObserver { NotificationCenter.default.removeObserver(o); endObserver = nil }
         if isPlaying { player.pause(); isPlaying = false }
@@ -610,7 +634,7 @@ private struct PreviewPlayerBox: View {
                     .foregroundStyle(.white)
                     .shadow(color: .black.opacity(0.5), radius: 6)
                     .scaleEffect(hovering ? 1.08 : 1)
-                    .animation(.easeOut(duration: 0.12), value: hovering)
+                    .animation(WorkspaceMotion.control(hovering), value: hovering)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
@@ -618,9 +642,9 @@ private struct PreviewPlayerBox: View {
         .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .onTapGesture { player.toggle() }
-        .help("Play preview")
+        .help(ui("播放预览","Play preview"))
     }
 }
 
@@ -688,7 +712,7 @@ private struct ScrubBar: View {
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
-            .animation(.easeOut(duration: 0.12), value: hovering)
+            .animation(WorkspaceMotion.control(hovering), value: hovering)
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
@@ -713,7 +737,7 @@ struct PillButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .semibold))
                 .foregroundStyle(prominent ? Theme.onText : Theme.text)
                 .padding(.horizontal, large ? 18 : 15)
                 .frame(height: 28)
@@ -731,7 +755,7 @@ struct PillButton: View {
         .keyboardShortcut(shortcut)
         .opacity(enabled ? 1 : 0.4)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
     }
 }
 
@@ -761,7 +785,7 @@ private struct SheetMenu<Content: View>: View {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.accent)
                 }
-                Text(label).font(.system(size: 11.5, weight: .medium)).foregroundStyle(SheetStyle.text).lineLimit(1)
+                Text(label).font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium)).foregroundStyle(SheetStyle.text).lineLimit(1)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(SheetStyle.text.opacity(0.85))
             }
@@ -775,7 +799,7 @@ private struct SheetMenu<Content: View>: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
     }
 }
 
@@ -795,10 +819,10 @@ private struct AccentSwitch: View {
         }
         .frame(width: 34, height: 20)
         .brightness(hovering ? 0.06 : 0)
-        .animation(.easeOut(duration: 0.14), value: isOn)
+        .animation(WorkspaceMotion.control(isOn), value: isOn)
         .contentShape(Capsule())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
         .onTapGesture { isOn.toggle() }
     }
 }

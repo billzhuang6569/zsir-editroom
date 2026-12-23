@@ -6,7 +6,12 @@ import UniformTypeIdentifiers
 
 enum Tool { case move, cut }
 
+enum InspectorPanel: String, CaseIterable {
+    case details, captions, content
+}
+
 enum DragPayload: Equatable {
+    case marked(SourcePlacement)
     case asset(UUID)
     case solid
     case text
@@ -43,16 +48,63 @@ final class Clock: ObservableObject {
     }
 }
 
-struct SavedDocument: Codable {
-    var version = 1
+struct SavedDocument: Codable, Equatable {
+    static let currentVersion = 2
+    var version = Self.currentVersion
     var project: Project
+    var library: LibraryBook?
+    var edits: CutLedger?
 }
 
 @MainActor
 final class EditorModel: ObservableObject {
+    @Published private(set) var book = LibraryBook()
+    @Published private(set) var eventFilter: EventFilter = .all
+    @Published var eventExpanded = true
+    private var eventUndo: [LibraryEventChange] = []
+    private var eventRedo: [LibraryEventChange] = []
+    private var browsing: [String:(EventFilter,Bool)] = [:]
+    var eventScroll: [String:[EventFilter:MediaPick]] = [:]
+    var eventDrag: (token:String,id:UUID,stamp:CutStamp)?
+    weak var timelineCanvas: TimelineCanvas?
+    private struct TimelineHistory {
+        var undo: [Project]
+        var redo: [Project]
+        var known: [Set<UUID>]
+        var position: Double
+        var chat: AgentConversation
+        var interview: InterviewSession
+        var presets: [CaptionStylePreset]?
+        var sourceCaptions: [UUID:SourceCaptions]?
+        var sourceBreaks: [UUID:ContentBreak.Map]?
+    }
+    private var histories: [String: TimelineHistory] = [:]
+    @Published private(set) var edits = CutLedger()
+    @Published private(set) var cutInFlight = false
+    @Published private(set) var cutRecoveryPending = false
+    private(set) var pendingCutURL: URL?
+    private var installingCut = false
+    private var storageEpoch = 0
+    var injectCutFailure: CutInterruption?
+    var cutStamp: CutStamp {
+        let slot = book.current.slot
+        return CutStamp(projectID: edits.projectID, slot: slot, revision: edits.revisions[slot] ?? 0,
+                        poolRevision: edits.poolRevision, generation: documentGeneration)
+    }
     @Published private(set) var project = Project() {
         didSet {
+            captionCache = nil
+            sourceDifferenceCache = nil
             lastEdit = Date()
+            if !installingCut && oldValue != project {
+                if interviewMonitor != nil { stopInterviewPreview() }
+                if oldValue.assets != project.assets || oldValue.folders != project.folders ||
+                    oldValue.sourceCaptions != project.sourceCaptions || oldValue.sourceBreaks != project.sourceBreaks ||
+                    oldValue.captionStylePresets != project.captionStylePresets || oldValue.hiddenMedia != project.hiddenMedia {
+                    edits.poolRevision += 1
+                }
+                edits.advance(book.current.slot)
+            }
             // A track locked (by its lock, undo or an AI app): its clips are let go of, so nothing on it can be changed
             // from the inspector either. Clips on locked tracks can't be picked in the first place.
             if !selection.isEmpty, project.videoTracks != oldValue.videoTracks || project.audioTracks != oldValue.audioTracks {
@@ -66,6 +118,7 @@ final class EditorModel: ObservableObject {
     }
     @Published var selection: Set<UUID> = [] {
         didSet {
+            if !selection.isEmpty { editingCaptionPosition = false }
             if !selection.isEmpty, !captionSelection.isEmpty || captionsFocused { captionSelection = []; captionsFocused = false }
             // Clips picked on the timeline (a click, ⌘A, a drop): Media lets go of its picks, so Delete is for the clips.
             if !selection.isEmpty, selection != oldValue, !mediaSelection.isEmpty || !folderSelection.isEmpty || !incomingSelection.isEmpty {
@@ -76,14 +129,34 @@ final class EditorModel: ObservableObject {
 
     /// Captions picked on the caption track (by `CaptionBlock.id`); picking clips clears them.
     @Published var captionSelection: Set<String> = []
+    @Published var sourceCaptionSelection: Set<String> = []
+    let sourceCaptionCache = SourceCaptionCache()
+    var sourceDifferenceCache:(stamp:CutStamp,list:[SourceCaptionDifference],lookup:[String:Int])?
     /// The caption track's header was clicked: the inspector shows the caption style.
     @Published var captionsFocused = false
     /// A caption to retype: the inspector puts its text field on it.
     @Published var captionEditRequest: String?
     /// Bumped as transcripts become ready, so captions waiting for one appear.
     private var transcriptVersion = 0
-    private var captionCache: (key: Int, blocks: [CaptionBlock])?
+    private var captionCache: [UUID:(key:Int,blocks:[CaptionBlock])]?
+    @Published var selectedCaptionTrack: UUID?
+    @Published var inspectedCaptionDifference: String?
+    @Published var referenceDifferences:[CaptionDifference] = []
+    @Published var showRecognitionSetup = false
+    let captionLocate = PassthroughSubject<Void,Never>()
+    @Published var captionMove: CaptionMovement?
+    @Published var editingCaptionPosition = false
+    var captionDragCancelled = false
+    let translation = CaptionTranslation()
+    var captionOperation:(CutRequest,String,Task<CutReceipt,Error>)?
+    private var recognitionTask:Task<CutReceipt?,Error>?
+    private var localRetry:(stamp:CutStamp,targets:Set<UUID>,retry:Bool,reference:CaptionReference,expires:Date)?
+    var recognitionID = UUID()
     private var transcriptWatch: AnyCancellable?
+    /// Caption work is surfaced in the Inspector instead of making the user guess whether a click worked.
+    @Published var captionRecognitionActive = false
+    @Published var captionRecognitionMessage = ""
+    @Published var captionRecognitionProgress: Double?
     /// Items picked in the Media panel (click, ⇧-click for a range, ⌘-click to add or take away).
     /// Delete removes these while there are any; clicking the timeline clears them.
     @Published var mediaSelection: Set<UUID> = []
@@ -169,10 +242,26 @@ final class EditorModel: ObservableObject {
     @Published private(set) var fileURL: URL?
     @Published private(set) var isDirty = false
     @Published var showExport = false
+    @Published var showCaptionExport = false
+    /// The right-hand sidebar's top-level panel.
+    @Published var inspectorSection: InspectorPanel = .details
+    let contentSession = ContentSession()
+    @Published var contentExpanded = false
+    @Published var agentPanelOpen = false
+    @Published private(set) var agentChat = AgentConversation()
+
+    func showAgentPanel(_ open: Bool) {
+        if !open { stopInterviewPreview(restoring:true) }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        if open { PanelLayout.shared.inspectorCollapsed = false }
+        agentPanelOpen = open
+    }
+    /// Kept for compatibility with older menu actions. The sidebar now owns the caption workspace.
+    @Published var showCaptions = false
     @Published var showAgents = false
     /// Playback starts over from the beginning when it reaches the end.
     @Published var loop = UserDefaults.standard.bool(forKey: "loopPlayback") {
-        didSet { UserDefaults.standard.set(loop, forKey: "loopPlayback") }
+        didSet { if !auditionOnly { UserDefaults.standard.set(loop, forKey: "loopPlayback") } }
     }
     /// Only the viewer is shown, full screen.
     @Published private(set) var viewerOnly = false
@@ -181,9 +270,24 @@ final class EditorModel: ObservableObject {
 
     let view = TimelineViewState()
     let clock = Clock()
-    let media = MediaStore()
+    let media: MediaStore
+    @Published private(set) var interview = InterviewSession()
+    let externalInterviews = InterviewBridge()
+    @Published private(set) var interviewMonitor: EditorModel?
+    private var auditionTask: Task<Void,Never>?
+    private var resumeAfterAudition = false
+    private let auditionOnly: Bool
+    /// Each preview has its own monitor. A user seek breaks its coverage even
+    /// when the seek is shorter than one poll or happens while paused.
+    private var auditionSkipped = false
     let meters = MeterState()
     let sourcePreview = SourcePreviewState()
+    let browser = SourceBrowser()
+    @Published var editorArea: EditorArea = .timeline
+    /// A skim is a viewing context, never a bin selection or a timeline edit.
+    var activeAgentPreviewID:UUID?
+    @Published var sourceReviewID: UUID?
+    var beforeSourceReview: (panel:InspectorPanel, agent:Bool, collapsed:Bool)?
     let engine = PlaybackEngine()
     let exports = ExportQueue()
 
@@ -211,7 +315,9 @@ final class EditorModel: ObservableObject {
     private(set) var needsRestore: Bool
     private var rebuildOnWake = false
 
-    init(slot: String = "", background: Bool = false, atLaunch: Bool = false) {
+    init(slot: String = "", background: Bool = false, atLaunch: Bool = false, auditionMedia: MediaStore? = nil) {
+        media = auditionMedia ?? MediaStore()
+        auditionOnly = auditionMedia != nil
         self.slot = slot
         isBackground = background
         let args = CommandLine.arguments
@@ -227,6 +333,10 @@ final class EditorModel: ObservableObject {
             }
             self.isPlaying = false
             self.playhead = self.project.duration
+        }
+        if auditionOnly {
+            loop = false
+            return
         }
         NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
@@ -251,6 +361,7 @@ final class EditorModel: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.project.captions != nil else { return }
                 self.transcriptVersion += 1
+                self.sourceDifferenceCache = nil
                 self.objectWillChange.send()
                 self.setNeedsRebuild()
             }
@@ -616,14 +727,14 @@ final class EditorModel: ObservableObject {
                     if let k = args.firstIndex(of: "--magic-tab"), args.count > k + 1, let tab = MagicAgent.Tab(rawValue: args[k + 1]) {
                         MagicAgent.shared.tab = tab
                     }
-                    MagicAgent.shared.asking = true
+                    self.showAgentPanel(true)
                     // `--magic-reopen` (testing): close the popover and open it again, as after looking around.
                     if args.contains("--magic-reopen") {
                         try? await Task.sleep(nanoseconds: 2_500_000_000)
-                        MagicAgent.shared.asking = false
+                        self.showAgentPanel(false)
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
                         FileHandle.standardError.write("MAGIC REOPEN kept \"\(MagicAgent.shared.prompt)\"\n".data(using: .utf8)!)
-                        MagicAgent.shared.asking = true
+                        self.showAgentPanel(true)
                     }
                 }
                 // `--magic-note` (testing): shows a sample finished note.
@@ -680,8 +791,8 @@ final class EditorModel: ObservableObject {
     // MARK: Autosave and recovery
 
     private var autosaveTimer: Timer?
-    private var lastEdit = Date.distantPast
-    private var lastRecovered: Project?
+    private(set) var lastEdit = Date.distantPast
+    private var lastRecovered: SavedDocument?
     private let autosaveQueue = DispatchQueue(label: "editroom.autosave", qos: .utility)
     private var autosaveInFlight = false
 
@@ -692,7 +803,7 @@ final class EditorModel: ObservableObject {
     /// Unsaved work on an untitled project is kept here, and reopened on the next launch (one for each tab).
     var recoveryURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Editroom/Recovery", isDirectory: true)
+            .appendingPathComponent("zsir-editroom/Recovery", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Test launches (`--open`, `--selftest`) keep theirs apart, so they never touch a real tab's.
         let args = CommandLine.arguments
@@ -716,7 +827,9 @@ final class EditorModel: ObservableObject {
 
     /// The tab is closed for good: what it kept for next time goes.
     func forgetSlot() {
-        try? FileManager.default.removeItem(at: recoveryURL)
+        if cutRecoveryPending && !CommandLine.arguments.contains("--selftest") { return }
+        storageEpoch &+= 1
+        PreparedCutFile.clearRecovery(recoveryURL)
         lastSession = nil
         recoveryFor = nil
         autosaveTimer?.invalidate()
@@ -740,81 +853,64 @@ final class EditorModel: ObservableObject {
     /// saved in place (or, with Auto-save off, kept in the recovery copy), and untitled work goes to the recovery copy.
     /// Encodes and writes atomically on a background queue so Dropbox/iCloud/disk fsync never stalls playback.
     private func autosaveIfIdle() {
-        guard isDirty, liveSnapshot == nil, !needsRestore, !autosaveInFlight, Date().timeIntervalSince(lastEdit) > 2 else { return }
+        guard !cutInFlight, !cutRecoveryPending, isDirty, liveSnapshot == nil, !needsRestore, !autosaveInFlight, Date().timeIntervalSince(lastEdit) > 2 else { return }
         if let url = fileURL, Self.autosaves {
             // Copies dropped from Photos while it was unsaved go beside the project first.
             adoptHeldMedia(projectDir: url.deletingLastPathComponent())
-            var saved = project
-            let snapshot = project
-            saved.stampRelativePaths(projectDir: url.deletingLastPathComponent())
+            var saved = document
+            let snapshot = document
+            saved.project.stampRelativePaths(projectDir: url.deletingLastPathComponent())
             let removeRecovery = recoveryFor != nil
             let recURL = recoveryURL
             autosaveInFlight = true
             autosaveQueue.async { [weak self] in
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                let ok: Bool
-                if let data = try? encoder.encode(SavedDocument(project: saved)) {
-                    ok = (try? data.write(to: url, options: .atomic)) != nil
-                    if ok && removeRecovery { try? FileManager.default.removeItem(at: recURL) }
-                } else {
-                    ok = false
-                }
+                let ok = (try? PreparedCutFile.save(saved,to:url)) != nil
+                if ok && removeRecovery { PreparedCutFile.clearRecovery(recURL) }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         self.autosaveInFlight = false
-                        guard ok else { return }
+                        guard ok, self.fileURL == url else { return }
                         self.recoveryFor = nil
                         self.lastRecovered = nil
                         self.lastSession = url.path
-                        if self.project == snapshot { self.isDirty = false }
+                        if self.document == snapshot { self.isDirty = false }
                     }
                 }
             }
         } else if let url = fileURL {
-            guard lastRecovered != project else { return }
-            let snapshot = project
+            guard lastRecovered != document else { return }
+            let snapshot = document
             let recURL = recoveryURL
             autosaveInFlight = true
             autosaveQueue.async { [weak self] in
-                let ok: Bool
-                if let data = try? JSONEncoder().encode(SavedDocument(project: snapshot)) {
-                    ok = (try? data.write(to: recURL, options: .atomic)) != nil
-                } else {
-                    ok = false
-                }
+                let ok = (try? PreparedCutFile.save(snapshot,to:recURL)) != nil
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         self.autosaveInFlight = false
-                        guard ok else { return }
+                        guard ok, self.fileURL == url else { return }
                         self.lastRecovered = snapshot
                         self.recoveryFor = url.path
                         self.lastSession = url.path
                     }
                 }
             }
-        } else if project.clips.isEmpty && project.assets.isEmpty {
+        } else if !hasLibraryContent {
             let recURL = recoveryURL
-            autosaveQueue.async { try? FileManager.default.removeItem(at: recURL) }
+            autosaveQueue.async { PreparedCutFile.clearRecovery(recURL) }
             if lastSession == "untitled" { lastSession = nil }
-        } else if lastRecovered != project {
-            let snapshot = project
+        } else if lastRecovered != document {
+            let snapshot = document
             let recURL = recoveryURL
             autosaveInFlight = true
             autosaveQueue.async { [weak self] in
-                let ok: Bool
-                if let data = try? JSONEncoder().encode(SavedDocument(project: snapshot)) {
-                    ok = (try? data.write(to: recURL, options: .atomic)) != nil
-                } else {
-                    ok = false
-                }
+                let ok = (try? PreparedCutFile.save(snapshot,to:recURL)) != nil
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self else { return }
                         self.autosaveInFlight = false
-                        guard ok else { return }
+                        guard ok, self.fileURL == nil else { return }
                         self.lastRecovered = snapshot
                         self.recoveryFor = nil
                         self.lastSession = "untitled"
@@ -825,8 +921,11 @@ final class EditorModel: ObservableObject {
     }
 
     func autosaveNow() {
+        guard !cutRecoveryPending else { return }
+        storageEpoch &+= 1
         // Not reopened yet: what it keeps on disk is left as it is.
-        guard !needsRestore else { return }
+        guard !needsRestore, isDirty || liveSnapshot != nil else { return }
+        autosaveQueue.sync {}
         commitLive()
         if let url = fileURL, Self.autosaves {
             guard isDirty else { return }
@@ -834,21 +933,18 @@ final class EditorModel: ObservableObject {
             lastSession = url.path
         } else if let url = fileURL {
             // Auto-save off: the file is left alone, and the changes wait in the recovery copy.
-            guard isDirty, lastRecovered != project else { return }
-            if let data = try? JSONEncoder().encode(SavedDocument(project: project)) {
-                try? data.write(to: recoveryURL, options: .atomic)
-                lastRecovered = project
+            guard isDirty, lastRecovered != document else { return }
+            if (try? PreparedCutFile.save(document,to:recoveryURL)) != nil {
+                lastRecovered = document
                 recoveryFor = url.path
                 lastSession = url.path
             }
-        } else if project.clips.isEmpty && project.assets.isEmpty {
-            try? FileManager.default.removeItem(at: recoveryURL)
+        } else if !hasLibraryContent {
+            PreparedCutFile.clearRecovery(recoveryURL)
             if lastSession == "untitled" { lastSession = nil }
-        } else if isDirty, lastRecovered != project {
-            let encoder = JSONEncoder()
-            if let data = try? encoder.encode(SavedDocument(project: project)) {
-                try? data.write(to: recoveryURL, options: .atomic)
-                lastRecovered = project
+        } else if isDirty, lastRecovered != document {
+            if (try? PreparedCutFile.save(document,to:recoveryURL)) != nil {
+                lastRecovered = document
                 recoveryFor = nil
                 lastSession = "untitled"
             }
@@ -857,7 +953,9 @@ final class EditorModel: ObservableObject {
 
     /// Unsaved changes are let go: the recovery copy is removed, and the project counts as unchanged.
     func dropUnsaved() {
-        try? FileManager.default.removeItem(at: recoveryURL)
+        guard !cutRecoveryPending else { return }
+        storageEpoch &+= 1
+        PreparedCutFile.clearRecovery(recoveryURL)
         recoveryFor = nil
         lastRecovered = nil
         isDirty = false
@@ -877,9 +975,7 @@ final class EditorModel: ObservableObject {
         if last == "untitled" {
             guard let data = try? Data(contentsOf: recoveryURL),
                   let doc = try? JSONDecoder().decode(SavedDocument.self, from: data) else { return }
-            load(doc.project, url: nil, offerLocate: true)
-            lastRecovered = doc.project
-            isDirty = true
+            restoreRecovery(doc, url: nil)
         } else if FileManager.default.fileExists(atPath: last) {
             let url = URL(fileURLWithPath: last)
             open(url: url)
@@ -887,18 +983,29 @@ final class EditorModel: ObservableObject {
             if recoveryFor == last, let data = try? Data(contentsOf: recoveryURL),
                var doc = try? JSONDecoder().decode(SavedDocument.self, from: data) {
                 doc.project.resolveMovedMedia(projectDir: url.deletingLastPathComponent())
-                load(doc.project, url: url, offerLocate: true)
-                lastRecovered = doc.project
-                isDirty = true
+                restoreRecovery(doc, url: url)
             }
         }
+    }
+
+    /// Compare against the normalized in-memory state. Loading a legacy document
+    /// creates a default timeline ID and may resolve bookmarks, neither is an edit.
+    func restoreRecovery(_ doc: SavedDocument, url: URL?) {
+        guard doc.library?.valid != false else {
+            importError = ui("恢复文件的时间线索引损坏，未载入该项目。","The recovery file has a damaged timeline index. The project was left closed.")
+            return
+        }
+        load(doc.project, url: url, offerLocate: true, library: doc.library, edits: doc.edits)
+        lastRecovered = document
+        isDirty = true
     }
 
     func open(url: URL) {
         do {
             var doc = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: url))
+            guard doc.library?.valid != false else { throw CocoaError(.fileReadCorruptFile) }
             doc.project.resolveMovedMedia(projectDir: url.deletingLastPathComponent())
-            load(doc.project, url: url, offerLocate: true)
+            load(doc.project, url: url, offerLocate: true, library: doc.library, edits: doc.edits)
             noteRecent(url)
             // Test launches (`--open`, `--selftest`) don't change what opens next time.
             if !CommandLine.arguments.contains("--selftest"), !CommandLine.arguments.contains("--open") { lastSession = url.path }
@@ -909,7 +1016,7 @@ final class EditorModel: ObservableObject {
 
     var title: String {
         if needsRestore, let last = lastSession, last != "untitled" { return URL(fileURLWithPath: last).deletingPathExtension().lastPathComponent }
-        return fileURL?.deletingPathExtension().lastPathComponent ?? "Untitled"
+        return book.name ?? fileURL?.deletingPathExtension().lastPathComponent ?? project.exportName ?? ui("未命名","Untitled")
     }
     /// For its tab: unsaved changes, including ones waiting in a tab not reopened yet.
     var showsUnsaved: Bool {
@@ -917,19 +1024,23 @@ final class EditorModel: ObservableObject {
         return last == "untitled" || recoveryFor == last
     }
     /// The project file open in this tab (or to be, once it's reopened).
+    var pendingRecovery: URL? { needsRestore && lastSession == "untitled" ? recoveryURL : nil }
     var openPath: String? {
         if needsRestore, let last = lastSession, last != "untitled" { return last }
         return fileURL?.standardizedFileURL.path
     }
     /// Nothing in it: opening something can use this tab rather than a new one.
     var isBlank: Bool {
-        !needsRestore && fileURL == nil && project.clips.isEmpty && project.assets.isEmpty && (project.folders ?? []).isEmpty
+        !needsRestore && fileURL == nil && !hasLibraryContent
     }
 
     // MARK: Tabs in the background
 
     /// Sent behind another tab: playback stops and the player lets go of its frames and sound.
     func suspend() {
+        leaveSource()
+        stopInterviewPreview()
+        interview.cancel()
         guard !isBackground else { return }
         if isPlaying { pause() }
         commitLive()
@@ -957,35 +1068,46 @@ final class EditorModel: ObservableObject {
         reloadChangedMedia()
         Task { await syncFolders() }
     }
-    var canUndo: Bool { !undoStack.isEmpty || liveSnapshot != nil }
-    var canRedo: Bool { !redoStack.isEmpty }
+    var canUndo: Bool { !eventUndo.isEmpty || !undoStack.isEmpty || liveSnapshot != nil || undoableCut != nil }
+    var canRedo: Bool { !eventRedo.isEmpty || !redoStack.isEmpty || redoableCut != nil }
 
     // MARK: Mutation & undo
 
     /// One undoable change.
     func mutate(_ body: (inout Project) -> Void) {
+        guard !cutRecoveryPending else { return }
         commitLive()
         var p = project
         body(&p)
         p.sanitize()
-        guard p != project else { return }
+        guard p != project, captionWriteAllowed(p) else { return }
+        // Repair the old one-lane offset on the next captioned insertion.
+        // A user scrolled deeper into the A/V tracks keeps that viewport.
+        let revealCaptions:Bool = {
+            guard view.scrollY > 0, view.scrollY <= lastCaptionSpace + 0.5 else { return false }
+            let old = Set(project.captionedClips.map(\.id))
+            return p.captionedClips.contains { !old.contains($0.id) }
+        }()
+        eventRedo.removeAll()
         undoStack.append(project)
         if undoStack.count > 200 { undoStack.removeFirst() }
         redoStack.removeAll()
         redoKnown.removeAll()
         project = p
         didChange()
+        if revealCaptions { setView(scrollY:0) }
     }
 
     /// A change that belongs to the last undo step (Magic's captions on the cut it just made): one Undo takes
     /// back both. With nothing to undo, it's a step of its own.
     func amendLastStep(_ body: (inout Project) -> Void) {
+        guard !cutRecoveryPending else { return }
         commitLive()
         guard !undoStack.isEmpty else { return mutate(body) }
         var p = project
         body(&p)
         p.sanitize()
-        guard p != project else { return }
+        guard p != project, captionWriteAllowed(p) else { return }
         redoStack.removeAll()
         redoKnown.removeAll()
         project = p
@@ -994,9 +1116,10 @@ final class EditorModel: ObservableObject {
 
     /// Continuous change (drag, slider). Coalesces into a single undo step.
     func live(autoCommit: Bool = true, _ body: (inout Project) -> Void) {
+        guard !cutRecoveryPending else { return }
         var p = project
         body(&p)
-        guard p != project else { return }
+        guard p != project, captionWriteAllowed(p) else { return }
         if liveSnapshot == nil { liveSnapshot = project }
         let gainsChanged = p.audioTracks.count == project.audioTracks.count
             && zip(p.audioTracks, project.audioTracks).contains { $0.gainDB != $1.gainDB }
@@ -1035,20 +1158,24 @@ final class EditorModel: ObservableObject {
         liveSnapshot = nil
         if snapshot != project {
             undoStack.append(snapshot)
+            eventRedo.removeAll()
             redoStack.removeAll()
         redoKnown.removeAll()
         }
     }
 
     func undo() {
+        guard !cutInFlight && !cutRecoveryPending else { return }
         commitLive()
+        if replayEvent(redo:false) { return }
+        if let id = undoableCut { queueCutHistory(id, redo:false); return }
         guard var prev = undoStack.popLast() else { return }
         redoStack.append(project)
         redoKnown.append(Set(prev.assets.map(\.id)))
         // The library isn't undone (imports and relinks stay), except that items a step deleted come back.
         prev.assets = Self.restoring(prev.assets, into: project.assets)
         // Except items whose file was deleted from a linked folder, unless this step's clips use them.
-        let usedThen = Set(prev.clips.compactMap(\.assetID))
+        let usedThen = Set(prev.clips.compactMap(\.assetID)).union(book.referenced)
         prev.assets.removeAll { droppedFromDisk.contains($0.id) && !usedThen.contains($0.id) }
         Self.keepFolders(&prev, from: project, importing: importingFolders)
         // Magic's prompt history isn't undone either.
@@ -1075,12 +1202,15 @@ final class EditorModel: ObservableObject {
     }
 
     func redo() {
+        guard !cutInFlight && !cutRecoveryPending else { return }
         commitLive()
+        if replayEvent(redo:true) { return }
+        if let id = redoableCut { queueCutHistory(id, redo:true); return }
         guard var next = redoStack.popLast() else { return }
         let known = redoKnown.popLast() ?? []
         undoStack.append(project)
         // Items the step deleted go again; everything else in the library stays as it is now.
-        let deleted = known.subtracting(next.assets.map(\.id))
+        let deleted = known.subtracting(next.assets.map(\.id)).subtracting(book.referenced)
         next.assets = project.assets.filter { !deleted.contains($0.id) }
         Self.keepFolders(&next, from: project, importing: importingFolders)
         next.magicHistory = project.magicHistory
@@ -1102,10 +1232,19 @@ final class EditorModel: ObservableObject {
         let valid = selection.intersection(Set(project.clips.map(\.id)))
         if valid != selection { selection = valid }
         isDirty = true
-        // Adding or removing a video track moves the video/audio gap; keep it where it was on screen.
-        let above = rowsAbove
-        if lastRowsAbove > 0, above != lastRowsAbove {
-            setView(scrollY: view.scrollY + above - lastRowsAbove)
+        // Preserve the A/V divider on video-track changes, but never scroll
+        // a newly created caption lane behind the ruler. This also handles
+        // dropping on “+ Video” and creating C1 in the same transaction.
+        let above = rowsAbove, space = TimelineLayout.captionSpace(project)
+        if lastRowsAbove > 0, above != lastRowsAbove || space != lastCaptionSpace {
+            let anchored = view.scrollY + above - lastRowsAbove
+            if space > lastCaptionSpace || (space > 0 && view.scrollY <= 0) {
+                setView(scrollY:min(0,anchored))
+            } else if space < lastCaptionSpace {
+                setView(scrollY:max(min(0,view.scrollY),anchored))
+            } else {
+                setView(scrollY:anchored)
+            }
         } else {
             clampView()
         }
@@ -1217,7 +1356,7 @@ final class EditorModel: ObservableObject {
             editingMarker = here.id
             return
         }
-        let m = Marker(time: t, name: "Marker \((project.markers?.count ?? 0) + 1)")
+        let m = Marker(time: t, name: ui("标记 \((project.markers?.count ?? 0) + 1)","Marker \((project.markers?.count ?? 0) + 1)"))
         mutate { p in p.markers = (p.markers ?? []) + [m] }
     }
 
@@ -1287,6 +1426,8 @@ final class EditorModel: ObservableObject {
     }
 
     func togglePlay() {
+        if performSource(.playPause) { return }
+        if let preview = interviewMonitor { preview.togglePlay(); return }
         isPlaying ? pause() : play()
     }
 
@@ -1314,6 +1455,9 @@ final class EditorModel: ObservableObject {
     static let playFromSkimmerKey = "playFromSkimmer"
 
     func play() {
+        captionLocate.send()
+        if editorArea != .timeline { focusArea(.timeline) }
+        stopInterviewPreview()
         sourcePreview.clear()
         if let s = skimTime {
             if UserDefaults.standard.object(forKey: Self.playFromSkimmerKey) as? Bool ?? true {
@@ -1372,6 +1516,10 @@ final class EditorModel: ObservableObject {
     }
 
     func seek(to time: Double) {
+        if sourceReviewID != nil { focusArea(.timeline) }
+        if auditionOnly { auditionSkipped = true }
+        defer { clock.update(time:playhead,fps:project.fps);captionLocate.send() }
+        stopInterviewPreview()
         sourcePreview.clear()
         skimTime = nil
         settleWork?.cancel()
@@ -1389,6 +1537,9 @@ final class EditorModel: ObservableObject {
     /// Only moving drags use the proxy. A click and the end of a drag go directly
     /// to the exact player frame without first presenting a different picture.
     func scrub(to time: Double) {
+        if sourceReviewID != nil { focusArea(.timeline) }
+        if auditionOnly { auditionSkipped = true }
+        defer { clock.update(time:playhead,fps:project.fps);captionLocate.send() }
         sourcePreview.clear()
         skimTime = nil
         if isPlaying {
@@ -1529,7 +1680,7 @@ final class EditorModel: ObservableObject {
     /// `fixed + rows * rowHeight`.
     func rowAnchor(at y: CGFloat) -> (fixed: CGFloat, rows: CGFloat) {
         let r = view.rowHeight
-        var segments: [(length: CGFloat, row: Bool)] = [(TimelineLayout.zone, false)]
+        var segments: [(length: CGFloat, row: Bool)] = [(TimelineLayout.captionSpace(project) + TimelineLayout.zone, false)]
         for _ in project.videoTracks { segments += [(r, true), (TimelineLayout.gap, false)] }
         segments.append((TimelineLayout.divider, false))
         for _ in project.audioTracks { segments += [(r, true), (TimelineLayout.gap, false)] }
@@ -1578,11 +1729,13 @@ final class EditorModel: ObservableObject {
         let y = min(max(minScrollY, scrollY ?? view.scrollY), maxScrollY)
         if y != view.scrollY { view.scrollY = y }
         lastRowsAbove = rowsAbove
+        lastCaptionSpace = TimelineLayout.captionSpace(project)
     }
 
     func clampView() { setView() }
 
     private var lastRowsAbove: CGFloat = 0
+    private var lastCaptionSpace: CGFloat = 0
 
     /// Zooms around the playhead: it keeps its place on screen, or is brought to the centre if it was off screen.
     func setZoom(_ newPPS: CGFloat) {
@@ -1624,6 +1777,7 @@ final class EditorModel: ObservableObject {
     func importFiles(_ urls: [URL], offerMatch offer: Bool = true, then completion: (([MediaAsset]) -> Void)? = nil) {
         guard !urls.isEmpty else { return }
         importCount += 1
+        let event = selectedEvent?.id
         Task {
             var files: [String] = []
             var linked: [MediaFolder] = []
@@ -1662,6 +1816,7 @@ final class EditorModel: ObservableObject {
                 if var asset = await media.importFile(URL(fileURLWithPath: path)) {
                     asset.bookmark = Bookmark.make(path)
                     project.assets.append(asset)
+                    if let event { assignEvent([asset.id], to: event) }
                     isDirty = true
                     imported.append(asset)
                     if offer { offerMatch(asset) }
@@ -1689,7 +1844,16 @@ final class EditorModel: ObservableObject {
             }
             // Brought in by hand (not by an agent, or found in a linked folder): shown where it sits in Media,
             // picked and scrolled to, so it's clear what came in.
-            if offer { showImported(imported, folders: linked, opened: opened) }
+            if offer, eventFilter == .all { showImported(imported, folders: linked, opened: opened) }
+            else if offer {
+                let visible = Set(eventAssets.map(\.id))
+                let added = imported.filter { visible.contains($0.id) }
+                if !added.isEmpty {
+                    mediaFolder = nil
+                    folderSelection = []
+                    mediaSelection = Set(added.map(\.id))
+                }
+            }
             completion?(imported)
         }
     }
@@ -1712,7 +1876,12 @@ final class EditorModel: ObservableObject {
     func revealInMedia(_ clipID: UUID? = nil) {
         let asset = clipID.flatMap { project.clip($0)?.assetID }.flatMap { project.asset($0) } ?? revealableAsset
         guard let asset else { return }
-        mediaFolder = MediaTree(project).folder(of: asset)
+        revealMediaAsset(asset)
+    }
+
+    func revealMediaAsset(_ asset: MediaAsset) {
+        if !eventAssets.contains(where: { $0.id == asset.id }) { filterEvent(.all) }
+        mediaFolder = eventFilter == .all ? MediaTree(project).folder(of: asset) : nil
         mediaSelection = [asset.id]
         folderSelection = []
         incomingSelection = []
@@ -1806,7 +1975,7 @@ final class EditorModel: ObservableObject {
         // Deleted from a linked folder on disk (or put in the Trash) and not used on the timeline: gone from Media too,
         // as from the folder. Used ones stay, shown missing, so the edit doesn't lose a clip without a word. (The
         // folder itself has to be there: a whole linked folder gone is found again with Locate.)
-        let used = Set(project.clips.compactMap(\.assetID))
+        let used = Set(project.clips.compactMap(\.assetID)).union(book.referenced)
         let gone = Set(project.assets.filter { a in
             !used.contains(a.id) && !FileManager.default.fileExists(atPath: a.path)
                 && project.linkedFolder(holding: a.path).map { MediaFolder.isFolder($0.path) } == true
@@ -1897,7 +2066,7 @@ final class EditorModel: ObservableObject {
     func locateFolder(_ id: UUID) {
         guard let f = project.folders?.first(where: { $0.id == id }) else { return }
         let panel = NSOpenPanel()
-        panel.message = "Locate the folder “\(f.name)”"
+        panel.message = ui("定位文件夹「\(f.name)」","Locate the folder “\(f.name)”")
         panel.prompt = "Locate"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -1906,6 +2075,68 @@ final class EditorModel: ObservableObject {
             await relinkFolder(f.path, to: url.standardizedFileURL.path)
             if !missingAssets.isEmpty { offerToLocateMissing() }
         }
+    }
+
+    /// Lets the user choose a media root and reconnects every missing asset that can be
+    /// matched by filename. When duplicate names exist, the candidate with the longest
+    /// matching path suffix wins, which preserves the camera/card folder layout when it
+    /// is available on the new volume.
+    func locateMissingInFolder() {
+        guard !missingAssets.isEmpty else { return }
+        let panel = NSOpenPanel()
+        panel.message = ui("选择包含丢失素材的文件夹","Choose the folder that contains the missing media")
+        panel.prompt = ui("查找丢失素材","Find Missing Media")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await relinkMissingAssets(in: url.standardizedFileURL) }
+    }
+
+    private func relinkMissingAssets(in root: URL) async {
+        let files = await Task.detached {
+            let fm = FileManager.default
+            let keys: [URLResourceKey] = [.isRegularFileKey]
+            guard let e = fm.enumerator(at: root, includingPropertiesForKeys: keys,
+                                        options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [URL]() }
+            return e.compactMap { item -> URL? in
+                guard let file = item as? URL,
+                      (try? file.resourceValues(forKeys: Set(keys)).isRegularFile) == true,
+                      MediaFolder.isMedia(file) else { return nil }
+                return file
+            }
+        }.value
+        let byName = Dictionary(grouping: files) { $0.lastPathComponent.lowercased() }
+        var replacements: [(UUID, MediaAsset)] = []
+        let missing = missingAssets
+        func suffixScore(_ old: String, _ candidate: String) -> Int {
+            let a = old.split(separator: "/").map(String.init).reversed()
+            let b = candidate.split(separator: "/").map(String.init).reversed()
+            var score = 0
+            for (left, right) in zip(a, b) where left.caseInsensitiveCompare(right) == .orderedSame { score += 1 }
+            return score
+        }
+        for asset in missing {
+            let filename = URL(fileURLWithPath: asset.path).lastPathComponent.lowercased()
+            let candidates = byName[filename] ?? []
+            guard let candidate = candidates.max(by: { suffixScore(asset.path, $0.path) < suffixScore(asset.path, $1.path) }),
+                  var fresh = await media.importFile(candidate, replacing: asset) else { continue }
+            fresh.bookmark = Bookmark.make(candidate.path)
+            replacements.append((asset.id, fresh))
+        }
+        guard !replacements.isEmpty else {
+            importError = ui("所选文件夹中未找到匹配的素材。","No missing media matched in the selected folder.")
+            return
+        }
+        commitLive()
+        let byID = Dictionary(uniqueKeysWithValues: replacements.map { ($0.0, $0.1) })
+        for i in project.assets.indices where byID[project.assets[i].id] != nil {
+            project.assets[i] = byID[project.assets[i].id]!
+        }
+        undoStack.removeAll(); redoStack.removeAll(); redoKnown.removeAll()
+        didChange()
+        setNeedsRebuild()
+        let remaining = missingAssets.count
+        if remaining > 0 { importError = ui("已找到 \(replacements.count) 个素材，仍缺少 \(remaining) 个。","Located \(replacements.count) assets. \(remaining) still missing.") }
     }
 
     /// Points a linked folder, and everything in it, at where it is now.
@@ -1938,11 +2169,11 @@ final class EditorModel: ObservableObject {
         project.settingsLocked = true
         if asset.width == project.width, asset.height == project.height, fps == project.fps { return }
         let alert = EditroomAlert()
-        alert.messageText = "Match the sequence to “\(asset.name)”?"
-        alert.informativeText = "\(asset.width) × \(asset.height) · \(InspectorView.fpsLabel(fps))\nThe sequence is currently \(project.width) × \(project.height) · \(InspectorView.fpsLabel(project.fps))."
-        alert.addButton(withTitle: "Match")
+        alert.messageText = ui("将时间线设为与「\(asset.name)」相同的规格？","Match the sequence to “\(asset.name)”?")
+        alert.informativeText = ui("\(asset.width) × \(asset.height) · \(InspectorView.fpsLabel(fps))\n当前时间线为 \(project.width) × \(project.height) · \(InspectorView.fpsLabel(project.fps))。","\(asset.width) × \(asset.height) · \(InspectorView.fpsLabel(fps))\nThe sequence is currently \(project.width) × \(project.height) · \(InspectorView.fpsLabel(project.fps)).")
+        alert.addButton(withTitle: ui("匹配","Match"))
         // Esc keeps the sequence as it is.
-        alert.addButton(withTitle: "Keep Current").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: ui("保持当前设置","Keep Current")).keyEquivalent = "\u{1b}"
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         mutate { p in
             p.width = asset.width
@@ -2008,6 +2239,8 @@ final class EditorModel: ObservableObject {
         mediaSelection = Set(picked.compactMap { if case .asset(let a) = $0 { a } else { nil } })
         folderSelection = Set(picked.compactMap { if case .folder(let f) = $0 { f } else { nil } })
         incomingSelection = Set(picked.compactMap { if case .incoming(let i) = $0 { i } else { nil } })
+        focusArea(.media)
+        if let source = selectedSource { showSourceDocument(source) }
         // One thing selected at a time: Delete then means these.
         selection = []
         // Out of the search field, so Delete reaches the editor rather than the text.
@@ -2025,6 +2258,10 @@ final class EditorModel: ObservableObject {
         // Items picked on their own (not in a folder that's going).
         let loose = picked.subtracting(inFolders)
         let ids = loose.union(inFolders)
+        guard ids.isDisjoint(with: book.referenced) else {
+            importError = ui("其他时间线仍在使用选中的素材，请先移除对应片段。","Other timelines still use this media. Remove the related clips first.")
+            return
+        }
         if ids.isEmpty {
             // Folders with nothing in them (missing ones, say): just let go.
             guard !folders.isEmpty else { return }
@@ -2042,11 +2279,11 @@ final class EditorModel: ObservableObject {
             let names = project.assets.filter { loose.contains($0.id) }.map(\.name) + folders.map { tree.name($0) }
             let alert = EditroomAlert()
             alert.messageText = names.count == 1
-                ? (folders.isEmpty ? "Delete “\(names[0])”?" : "Delete the folder “\(names[0])”?")
-                : "Delete \(names.count) items?"
-            alert.informativeText = "\(clipCount) clip\(clipCount == 1 ? " on the timeline uses" : "s on the timeline use") \(names.count == 1 ? "it" : "them") and will be deleted too. The files stay on your Mac, and Undo brings everything back."
-            alert.addButton(withTitle: "Delete")
-            alert.addButton(withTitle: "Cancel")
+                ? (folders.isEmpty ? ui("删除「\(names[0])」？","Delete “\(names[0])”?") : ui("删除文件夹「\(names[0])」？","Delete the folder “\(names[0])”?"))
+                : ui("删除 \(names.count) 项？","Delete \(names.count) items?")
+            alert.informativeText = ui("将同时删除时间线上的 \(clipCount) 个相关片段。原文件保留，可撤销。","\(clipCount) clip\(clipCount == 1 ? " on the timeline uses" : "s on the timeline use") \(names.count == 1 ? "it" : "them") and will be deleted too. The files stay on your Mac, and Undo brings everything back.")
+            alert.addButton(withTitle: ui("删除","Delete"))
+            alert.addButton(withTitle: ui("取消","Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         let importing = importingFolders
@@ -2065,6 +2302,19 @@ final class EditorModel: ObservableObject {
             p.clips.removeAll { $0.assetID.map(ids.contains) == true }
             p.assets.removeAll { ids.contains($0.id) }
             p.pruneFolders(keeping: importing)
+        }
+        // Do not resurrect unrelated assets on another timeline's next undo.
+        for key in Array(histories.keys) {
+            guard var history = histories[key] else { continue }
+            func rebase(_ stack: inout [Project]) {
+                for i in stack.indices {
+                    let used = Set(stack[i].clips.compactMap(\.assetID))
+                    stack[i].assets.removeAll { ids.contains($0.id) && !used.contains($0.id) }
+                }
+            }
+            rebase(&history.undo)
+            rebase(&history.redo)
+            histories[key] = history
         }
         mediaSelection.subtract(ids)
         folderSelection = folderSelection.filter { f in !folders.contains { MediaFolder.contains($0, f) } }
@@ -2093,6 +2343,7 @@ final class EditorModel: ObservableObject {
     // MARK: Adding clips
 
     func payloadDuration(_ payload: DragPayload) -> Double {
+        if case .marked(let p) = payload { return validSourcePayload(payload) ? p.length(project.fps) : 0 }
         if case .asset(let id) = payload, let a = project.asset(id), a.kind != .image {
             return max(1 / project.fps, floor(a.duration * project.fps + 1e-6) / project.fps)
         }
@@ -2103,6 +2354,14 @@ final class EditorModel: ObservableObject {
     func makeClips(_ payload: DragPayload, at start: Double, videoTrack: UUID, audioTrack: UUID) -> [Clip] {
         let dur = payloadDuration(payload)
         switch payload {
+        case .marked(let range):
+            guard dur > 0 else { return [] }
+            return makeClips(.asset(range.id), at:start, videoTrack:videoTrack, audioTrack:audioTrack).map { original in
+                var c = original
+                c.sourceStart = range.from
+                c.duration = dur
+                return c
+            }
         case .solid:
             return [Clip(trackID: videoTrack, kind: .solid, start: start, duration: dur)]
         case .text:
@@ -2133,7 +2392,9 @@ final class EditorModel: ObservableObject {
             p.clips.append(contentsOf: clips)
             p.materializeTokens()
             p.resolveOverlaps(keeping: ids)
+            composeSourceCaptions(in:&p,ids:ids)
         }
+        guard let first = clips.first, project.clip(first.id) != nil else { return }
         selection = ids
     }
 
@@ -2352,23 +2613,22 @@ final class EditorModel: ObservableObject {
 
     /// The captions as they show: each captioned clip's words, in short phrases where they're said.
     var captionBlocks: [CaptionBlock] {
-        guard project.captions != nil else { return [] }
-        var h = Hasher()
-        h.combine(project.captionedClips)
-        h.combine(project.captionFixes)
-        h.combine(transcriptVersion)
-        // Which of their files have loaded: a project just opened has none yet, and its captions come in as they do.
-        for c in project.captionedClips { h.combine(c.assetID.map { media.soundURL($0) != nil } ?? false) }
-        let key = h.finalize()
-        if let c = captionCache, c.key == key { return c.blocks }
-        let blocks = CaptionLayout.blocks(project) { media.transcript($0.id) }
-        captionCache = (key, blocks)
-        return blocks
+        guard let track = currentCaptionTrack else { return [] }
+        return blocks(on:track.id)
+    }
+    func blocks(on id:UUID) -> [CaptionBlock] {
+        if let cached = captionCache?[id], cached.key == transcriptVersion { return cached.blocks }
+        let rows = CaptionLayout.blocks(project,track:id,transcript:contentTranscript)
+        if captionCache == nil { captionCache = [:] }
+        captionCache?[id] = (transcriptVersion,rows)
+        return rows
     }
 
     /// Clips that will have captions once what's said in them has been heard.
     var captionsWaiting: Bool {
-        project.captionedClips.contains { c in
+        if captionRecognitionActive { return true }
+        return project.captionedClips.contains { c in
+            guard c.captionTake == nil else { return false }
             guard let id = c.assetID, let url = media.soundURL(id) else { return false }
             let state = Transcripts.shared.state(for: url)
             return state == .waiting || state == .working
@@ -2380,41 +2640,323 @@ final class EditorModel: ObservableObject {
     /// Returns how many clips were captioned.
     @discardableResult
     func addCaptions(to ids: Set<UUID>? = nil) -> Int {
-        let picked = ids ?? selection
-        // Everything picked (⌘A), or nothing: everyone talking, not the music. With nobody talking in the cut (a song
-        // or a recording on its own, say), picking everything means what was picked.
-        let everything = picked.isEmpty || picked.isSuperset(of: Set(project.clips.map(\.id)))
-        let talking = project.defaultCaptionTargets
-        let targets = project.unlocked(everything && !talking.isEmpty ? talking : project.captionTargets(picked))
-        guard !targets.isEmpty else { return 0 }
-        for c in project.clips where targets.contains(c.id) {
-            if let id = c.assetID, let url = media.soundURL(id) { Transcripts.shared.make(url, soon: true) }
-        }
-        mutate { $0.addCaptions(targets) }
+        let targets = project.captionRequestTargets(ids ?? selection)
+        guard !targets.isEmpty, !captionRecognitionActive else { return 0 }
+        startCaptionRecognition(targets: targets, retry: false)
         return targets.count
+    }
+
+    func recognizeEntireTimeline(reference:CaptionReference = CaptionReference()) {
+        guard !captionRecognitionActive else { return }
+        let targets = project.mixTargets
+        guard !targets.isEmpty else {
+            captionRecognitionMessage = ui("请先添加可听见且未锁定的音频。","Add audible, unlocked audio first.")
+            return
+        }
+        startCaptionRecognition(targets: targets, retry: true, reference:reference)
+    }
+
+    var canRetryLocalRecognition:Bool {
+        guard let f = localRetry, f.expires > Date() else { return false }
+        return cutStamp == f.stamp && !captionRecognitionActive && !translation.active
+    }
+    func retryCaptionRecognition() {
+        guard let f = localRetry,canRetryLocalRecognition else { return }
+        startCaptionRecognition(targets:f.targets,retry:f.retry,reference:f.reference)
+    }
+    func stopCaptionRecognition() { recognitionTask?.cancel() }
+    func dismissRecognitionStatus() { localRetry = nil;captionRecognitionMessage = "" }
+    private func resetCaptionWork() {
+        captionOperation?.2.cancel()
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionID = UUID()
+        captionRecognitionActive = false
+        captionRecognitionProgress = nil
+        dismissRecognitionStatus()
+        translation.reset()
+        referenceDifferences = []; inspectedCaptionDifference = nil
+    }
+
+    func restorePreviousCaptions() {
+        guard let previous = project.previousCaptions, project.canRestore(previous),
+              !project.captionedClips.contains(where: { project.isLocked($0.trackID) }) else { return }
+        let current = project.captionRevision(transcript: media.transcript)
+        mutate {
+            $0.installCaptionRevision(previous)
+            $0.previousCaptions = current
+        }
+        referenceDifferences = []; inspectedCaptionDifference = nil
+        captionRecognitionMessage = ""
+    }
+
+    private var documentGeneration = 0
+    func startCaptionRecognition(targets:Set<UUID>,retry:Bool,reference:CaptionReference = CaptionReference()) {
+        guard !captionRecognitionActive, !translation.active else { return }
+        _ = beginRecognition(targets:targets,retry:retry,reference:reference,agent:nil,connected:{true})
+    }
+
+    @discardableResult func performRecognition(targets:Set<UUID>,retry:Bool,reference:CaptionReference,
+                                               agent:CutRequest? = nil,connected:@escaping ()->Bool = {true}) async throws -> CutReceipt? {
+        guard !captionRecognitionActive, !translation.active else { throw MCPToolError("job_in_progress") }
+        if let agent, let cached = try edits.replay(agent) { return cached }
+        try Task.checkCancellation()
+        let work = beginRecognition(targets:targets,retry:retry,reference:reference,agent:agent,connected:connected)
+        return try await withTaskCancellationHandler(operation:{ try await work.value },onCancel:{ work.cancel() })
+    }
+
+    /// Caption controls and either agent entry point cancel this very same task.
+    /// Capture scope before yielding so a tab switch cannot retarget the work.
+    private func beginRecognition(targets:Set<UUID>,retry:Bool,reference:CaptionReference,
+                                  agent:CutRequest?,connected:@escaping ()->Bool) -> Task<CutReceipt?,Error> {
+        let snapshot = project, stamp = cutStamp
+        let generation = documentGeneration, ticket = UUID()
+        localRetry = nil
+        translation.message = ""
+        recognitionID = ticket
+        captionRecognitionActive = true
+        captionRecognitionProgress = 0
+        let worker = Task { @MainActor in
+            defer {
+                if ticket == recognitionID { captionRecognitionActive = false; recognitionTask = nil }
+            }
+            return try await recognizeMix(snapshot,stamp:stamp,generation:generation,ticket:ticket,targets:targets,
+                                          retry:retry,reference:reference,agent:agent,connected:connected)
+        }
+        recognitionTask = worker
+        return worker
+    }
+
+    private func recognizeMix(_ snapshot:Project,stamp:CutStamp,generation:Int,ticket:UUID,targets:Set<UUID>,
+                              retry:Bool,reference:CaptionReference,agent:CutRequest?,connected:@escaping ()->Bool) async throws -> CutReceipt? {
+        do {
+            try Task.checkCancellation()
+            guard snapshot.captions?.locked != true, !edits.subtitleLocks.contains(book.current.slot) else {
+                throw MCPToolError(ui("原声字幕已锁定。","Original captions are locked."))
+            }
+            let audible = snapshot.mixTargets.intersection(targets)
+            guard !audible.isEmpty, !snapshot.captionedClips.contains(where:{ snapshot.isLocked($0.trackID) }) else {
+                throw MCPToolError(ui("请检查音轨的静音、独听和锁定状态。","Check audio track mute, solo and locks."))
+            }
+            guard snapshot.clips.filter({ audible.contains($0.id) }).allSatisfy({ $0.assetID.flatMap { media.soundURL($0) } != nil }) else {
+                throw MCPToolError(ui("声音素材尚未就绪，请检查重链接。","Relink unavailable audio before recognizing."))
+            }
+            let service = reference.service
+            let apiKey = service == .device ? nil : DoubaoAPIKeyStore.read()?.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard service == .device || apiKey?.isEmpty == false else {
+                throw DoubaoAPIKeyStore.configured() ? DoubaoASRError.keyAccess : DoubaoASRError.missingAPIKey
+            }
+            guard connected(), stamp == cutStamp else { throw MCPToolError("scope_mismatch") }
+            try Task.checkCancellation()
+            self.captionRecognitionMessage = ui("正在准备音频…","Preparing audio…")
+            let native = try await DoubaoLocalAudioPreparer.withWorkspace { folder -> Transcript in
+                let prepared = try await DoubaoLocalAudioPreparer.prepare(project:snapshot,media:self.media,in:folder)
+                let segments = try DoubaoLocalAudioPreparer.segmentsIfNeeded(prepared,in:folder)
+                let client = apiKey.map { DoubaoASRClient(configuration:DoubaoASRConfiguration(apiKey:$0,language:"",hotwords:reference.hints)) }
+                var words: [Transcript.Word] = []
+                var language = ""
+                for (index,segment) in segments.enumerated() {
+                    try Task.checkCancellation()
+                    guard connected(), stamp == self.cutStamp else { throw MCPToolError("scope_mismatch") }
+                    self.captionRecognitionProgress = 0.25 + 0.65 * Double(index) / Double(max(1, segments.count))
+                    self.captionRecognitionMessage = segments.count == 1
+                        ? ui("正在识别字幕…","Transcribing…")
+                        : ui("正在识别第 \(index+1) 段，共 \(segments.count) 段","Transcribing part \(index+1) of \(segments.count)")
+                    let result:Transcript
+                    if let client {
+                        if service == .flash {
+                            result = try await client.recognize(localAudioURL:segment.url,format:"wav").nativeTranscript
+                        } else {
+                            guard let endpoint = DoubaoUploadSettings.endpoint else { throw DoubaoUploadError.missingEndpoint }
+                            let store = try DoubaoHTTPSUploadBridge(endpoint:endpoint,
+                                                                    token:DoubaoUploadTokenStore.read(),
+                                                                    responseURLKeyPath:DoubaoUploadSettings.responseURLKeyPath)
+                            result = try await client.recognize(localAudioURL:segment.url,via:store,
+                                                                format:"wav",timeout:.seconds(1_800)).nativeTranscript
+                        }
+                    } else {
+                        guard case .heard(let heard) = await Transcripts.transcribe(segment.url) else {
+                            throw MCPToolError(ui("本机识别暂不可用，请检查语音语言设置或改用豆包。","On-device transcription is unavailable. Check speech language settings or try Doubao."))
+                        }
+                        result = heard
+                    }
+                    language = result.language
+                    Self.appendSegment(result.words,offset:segment.offset,to:&words)
+                }
+                return Transcript(words:Self.mergeSegmentWords(words),language:language)
+            }
+            guard !native.words.isEmpty else {
+                throw DoubaoASRError.requestFailed(ui("未识别到可用语音，保留原稿。","No speech found. Original retained."))
+            }
+            try Task.checkCancellation()
+            guard ticket == self.recognitionID, generation == self.documentGeneration, self.project == snapshot else {
+                throw DoubaoASRError.requestFailed(ui("识别期间工程已变化，保留原字幕。请重新识别。","Project changed during recognition. Original retained."))
+            }
+            captionRecognitionProgress = 0.91
+            captionRecognitionMessage = ui("正在核对专名和断句…","Checking terms and phrasing…")
+            let prior = snapshot.captionRevision(transcript:media.transcript)
+            let staged = try await Task.detached(priority:.userInitiated) {
+                try Self.stageMix(native.words,targets:targets,retry:retry,reference:reference,base:snapshot,prior:prior)
+            }.value
+            try Task.checkCancellation()
+            var next = staged.0, note = ""
+            if reference.allowReview {
+                guard ticket == recognitionID, stamp == cutStamp,connected() else { throw MCPToolError("stale_recognition") }
+                captionRecognitionMessage = ui("Codex 正在检查断句…","Codex is checking line breaks…")
+                do {
+                    let (candidate,count) = try await CaptionReview.run(next,targets:targets)
+                    next = candidate
+                    if count > 0 { note = ui(" · 已复核 \(count) 条"," · \(count) reviewed") }
+                } catch {
+                    try Task.checkCancellation()
+                    note = ui(" · 复核不可用，保留本机断句"," · Review unavailable, local breaks retained")
+                }
+            }
+            try Task.checkCancellation()
+            let proposed = next
+            async let candidates = reference.comparisons(in:proposed,targets:targets)
+            let checks = await candidates
+            try Task.checkCancellation()
+            guard ticket == recognitionID, generation == documentGeneration, project == snapshot, stamp == cutStamp, connected() else {
+                throw MCPToolError(ui("工程已变化，原字幕保持不变。","Project changed. Captions unchanged."))
+            }
+            guard captionWriteAllowed(next) else { throw MCPToolError(captionRecognitionMessage) }
+            let receipt:CutReceipt?
+            if let agent {
+                receipt = try await commitAgentEdit(next,stamp:stamp,request:agent,connected:{ connected() && !Task.isCancelled && self.recognitionID == ticket })
+            } else {
+                try edits.checkLocks(snapshot,next,slot:stamp.slot)
+                mutate { $0 = next }; receipt = nil
+                guard project.captions == next.captions else { throw MCPToolError("recognition_not_installed") }
+            }
+            selectedCaptionTrack = project.captions?.id
+            referenceDifferences = checks; inspectedCaptionDifference = nil
+            if !checks.isEmpty { note += ui(" · \(checks.count) 处待核对"," · \(checks.count) to review") }
+            captionRecognitionProgress = 1
+            transcriptVersion &+= 1
+            captionCache = nil
+            sourceDifferenceCache = nil
+            let hints = reference.hints.count
+            if hints > 0 { note += ui(" · 已发送 \(hints) 个参考词"," · \(hints) terms sent") }
+            captionRecognitionMessage = ui("已生成 \(captionBlocks.count) 条字幕","\(captionBlocks.count) captions created") + note
+            return receipt
+        } catch {
+            guard recognitionID == ticket else { throw error }
+            if !Task.isCancelled, agent == nil, reference.service == .device, !reference.allowReview, stamp == cutStamp {
+                localRetry = (stamp,targets,retry,reference,Date().addingTimeInterval(3600))
+            }
+            if Task.isCancelled && !(error is DoubaoUploadError) { captionRecognitionMessage = ui("已停止，原稿保持不变。","Stopped. Captions unchanged.") }
+            else if let failure = error as? MCPToolError { captionRecognitionMessage = failure.message }
+            else if error is DoubaoASRParseError { captionRecognitionMessage = ui("豆包未返回可用字幕，请重试或选择本机识别。","No usable captions from Doubao. Retry or transcribe on this Mac.") }
+            else if error is URLError { captionRecognitionMessage = ui("识别服务连接中断，请检查网络后重试。","Speech service unavailable. Check the connection and retry.") }
+            else { captionRecognitionMessage = error.localizedDescription }
+            throw MCPToolError(captionRecognitionMessage)
+        }
+    }
+
+    /// The WAV chunks overlap by one second. Use one recognition of that interval,
+    /// cutting between words near its centre. If either side is silent, keep the other.
+    static func appendSegment(_ words: [Transcript.Word], offset: Double, to result: inout [Transcript.Word]) {
+        let next = words.map { original in var w = original; w.start += offset; w.end += offset; return w }
+        guard offset > 0, let last = result.last, let first = next.first, last.end > first.start else {
+            result.append(contentsOf: next)
+            return
+        }
+        // Prefer a matching token near the seam. Slight timestamp jitter must not drop it
+        // from both halves or keep both copies. Match occurrences, not a set of words.
+        var best: (old: Int, new: Int, distance: Double)?
+        for i in result.indices.reversed() {
+            let x = result[i]
+            if x.end < offset { break }
+            for j in next.indices {
+                let y = next[j]
+                if y.start > last.end { break }
+                guard min(x.end, y.end) > max(x.start, y.start),
+                      CaptionText.normalize(x.text) == CaptionText.normalize(y.text) else { continue }
+                let distance = abs((x.start + x.end) * 0.5 - offset - 0.5) + abs(x.start - y.start)
+                if distance < (best?.distance ?? .infinity) { best = (i, j, distance) }
+            }
+        }
+        if let best {
+            result.removeSubrange((best.old + 1)...)
+            result.append(contentsOf: next.dropFirst(best.new + 1))
+            return
+        }
+        let cut = min(last.end, max(first.start, offset + 0.5))
+        while let word = result.last, (word.start + word.end) * 0.5 >= cut { result.removeLast() }
+        result.append(contentsOf: next.filter { ($0.start + $0.end) * 0.5 >= cut })
+    }
+
+    private static func mergeSegmentWords(_ words: [Transcript.Word]) -> [Transcript.Word] {
+        var merged: [Transcript.Word] = []
+        for word in words.sorted(by: { ($0.start, $0.end) < ($1.start, $1.end) }) {
+            if let last = merged.last,
+               CaptionText.normalize(last.text) == CaptionText.normalize(word.text),
+               word.start < last.end, abs(last.start - word.start) < 0.08 {
+                merged[merged.count - 1].end = max(last.end, word.end)
+            } else {
+                merged.append(word)
+            }
+        }
+        return merged
+    }
+
+    /// Stage independently. Failed or stale jobs never erase corrections or change the media cache.
+    @discardableResult
+    func commitCaptionMix(_ words: [Transcript.Word], targets: Set<UUID>, retry: Bool, reference:CaptionReference? = nil) throws -> Int {
+        let prior = project.captionRevision(transcript:media.transcript)
+        let (staged,count) = try Self.stageMix(words,targets:targets,retry:retry,reference:reference,base:project,prior:prior)
+        guard captionWriteAllowed(staged) else { throw MCPToolError(captionRecognitionMessage) }
+        mutate { $0 = staged }
+        selectedCaptionTrack = project.captions?.id
+        return count
+    }
+
+    nonisolated static func stageMix(_ words:[Transcript.Word],targets:Set<UUID>,retry:Bool,reference:CaptionReference?,
+                                     base:Project,prior:CaptionRevision) throws -> (Project,Int) {
+        var staged = base
+        let changed = retry ? targets.union(base.captionedClips.map(\.id)) : targets
+        if staged.captions == nil { staged.captions = CaptionTrack() }
+        if retry, prior.clips.values.contains(where: { $0.words.isEmpty && prior.fixes?[$0.id]?.isEmpty == false }) {
+            throw DoubaoASRError.requestFailed(ui("原稿仍在载入，暂时无法备份校对。请检查素材后重试。","The source is loading. Wait for it to finish before backing up corrections."))
+        }
+        let count = staged.applyMix(words, targets: changed, prior:prior)
+        if let reference {
+            var old = base
+            if !((prior.fixes ?? [:]).isEmpty && (prior.splits ?? []).isEmpty) {
+                old.liftCaptionCorrections(prior)
+            }
+            staged.prepareSheets(changed,reference:reference,old:old)
+        }
+        guard count > 0, !CaptionLayout.blocks(staged, transcript: { _ in nil }).isEmpty else {
+            throw DoubaoASRError.requestFailed(ui("没有可用字幕，已保留原稿。","No usable captions. The original was kept."))
+        }
+        if retry && (!prior.clips.values.allSatisfy({ $0.words.isEmpty }) || prior.fixes != nil) {
+            // Repeated retries should not evict the last hand-edited draft.
+            if prior.sheets?.values.joined().contains(where:{ $0.protectedChange }) == true ||
+                prior.fixes?.isEmpty == false || prior.splits?.isEmpty == false ||
+                (base.previousCaptions?.fixes?.isEmpty != false && base.previousCaptions?.splits?.isEmpty != false &&
+                 base.previousCaptions?.sheets?.values.joined().contains(where:{ $0.protectedChange }) != true) {
+                staged.previousCaptions = prior
+            }
+        }
+        return (staged,count)
     }
 
     /// Clip › Add Captions (and the clip's right-click menu), or Remove Captions once every picked clip has them: with
     /// some captioned and some not, it adds the missing ones first.
-    var captionsMenuTitle: String { !selection.isEmpty && allCaptioned(selection) ? "Remove Captions" : "Add Captions" }
+    var captionsMenuTitle: String { !selection.isEmpty && allCaptioned(selection) ? ui("移除字幕","Remove Captions") : ui("添加字幕","Add Captions") }
 
     func captionsFromMenu() {
         if !selection.isEmpty, allCaptioned(selection) { return removeCaptions() }
-        let before = Set(project.clips.filter { $0.captioned == true }.map(\.id))
-        guard addCaptions() == 0 else {
-            let added = Set(project.clips.filter { $0.captioned == true }.map(\.id)).subtracting(before)
-            return checkForSpeech(in: added, after: project)
+        let picked = selection
+        PanelLayout.shared.inspectorCollapsed = false
+        focusCaptions()
+        if picked.isEmpty {
+            if project.captions == nil { showRecognitionSetup = true }
+        } else if addCaptions(to: picked) == 0, !captionRecognitionActive {
+            captionRecognitionMessage = ui("请选择有声音、可听见且未锁定的片段。","Select an audible, unlocked clip.")
         }
-        // Nothing could be captioned: say why, rather than nothing happening.
-        let sound = project.captionTargets(selection)
-        let alert = EditroomAlert()
-        alert.messageText = "Nothing to caption"
-        alert.informativeText = selection.isEmpty
-            ? "Captions come from what's said in clips of people talking. Add some to the timeline, or pick a clip with sound."
-            : sound.isEmpty ? "The picked clips have no sound to caption."
-            : project.unlocked(sound).isEmpty ? "The picked clips are on locked tracks. Unlock them to add captions."
-            : "The picked clips have nothing said in them to caption."
-        alert.runModal()
     }
 
     /// Takes captions off the picked clips (and what's linked to them).
@@ -2425,42 +2967,10 @@ final class EditorModel: ObservableObject {
     }
 
     func removeCaptionTrack() {
+        guard let id = currentCaptionTrack?.id, !captionReadOnly else { return }
         captionSelection = []
-        mutate { $0.removeCaptionTrack() }
-    }
-
-    /// Whether any of these clips (or what's linked to them) have captions.
-    /// Once the clips just captioned have been heard: if none of them has anything said in it (music, say), their
-    /// captions come off again, and why is said, rather than an empty caption track being left. When nothing else has
-    /// changed meanwhile it's as if Add Captions never happened (no undo step for it). If a transcript can't be made, or
-    /// some speech is found, the captions stay.
-    private func checkForSpeech(in ids: Set<UUID>, after: Project) {
-        let clips = project.clips.filter { ids.contains($0.id) }
-        guard !clips.isEmpty else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            for c in clips {
-                guard let id = c.assetID, let url = self.media.soundURL(id) else { return }
-                guard let heard = await Transcripts.shared.ready(url) else { return }
-                let lo = c.sourceStart, hi = c.sourceStart + c.sourceLength
-                if heard.words.contains(where: { $0.end > lo && $0.start < hi }) { return }
-            }
-            if self.project == after {
-                self.undo()
-                self.redoStack.removeAll()
-                self.redoKnown.removeAll()
-            } else {
-                self.mutate { $0.removeCaptions(ids) }
-            }
-            // (Not while the self-test runs, which would wait on it.)
-            guard !CommandLine.arguments.contains("--selftest") else { return }
-            let name = clips.count == 1 ? clips[0].assetID.flatMap { self.project.asset($0)?.name } : nil
-            let alert = EditroomAlert()
-            alert.messageText = "No speech found"
-            alert.informativeText = (name.map { "Nothing is said in \($0)" } ?? "Nothing is said in the picked clips")
-                + ". Captions come from what's said, and this seems to be only music or other sound."
-            alert.runModal()
-        }
+        mutate { $0.discardTrack(id) }
+        selectedCaptionTrack = project.captionTracks.first?.id
     }
 
     /// Every picked clip with sound has captions.
@@ -2478,6 +2988,7 @@ final class EditorModel: ObservableObject {
 
     /// Clicking elsewhere on the timeline lets go of captions.
     func releaseCaptions() {
+        editingCaptionPosition = false
         if !captionSelection.isEmpty { captionSelection = [] }
         if captionsFocused { captionsFocused = false }
     }
@@ -2487,6 +2998,8 @@ final class EditorModel: ObservableObject {
         if !selection.isEmpty { selection = [] }
         captionSelection = []
         captionsFocused = true
+        inspectorSection = .captions
+        showCaptions = true
     }
 
     /// Leaves the picked captions' words out (the speech isn't touched).
@@ -2494,32 +3007,151 @@ final class EditorModel: ObservableObject {
         let picked = captionBlocks.filter { captionSelection.contains($0.id) }
         guard !picked.isEmpty else { return }
         captionSelection = []
-        mutate { p in for b in picked { p.setCaptionText(b, to: "") } }
+        guard !captionReadOnly else { return }
+        let rows = captionBlocks
+        mutate { p in p.materialize(rows); for b in picked { p.setCaptionText(b,to:"") } }
     }
 
     func setCaptionText(_ block: CaptionBlock, to text: String) {
-        mutate { $0.setCaptionText(block, to: text) }
+        guard !captionReadOnly, block.trackID == currentCaptionTrack?.id else { return }
+        let rows = captionBlocks
+        mutate { p in
+            p.materialize(rows,limit:block.clipID)
+            p.setCaptionText(block,to:text)
+            mirrorOriginalEdits([block],in:&p)
+        }
+    }
+
+    /// Commit both halves together. A Chinese correction may span many original words,
+    /// or the provider may have returned a whole sentence as a single token.
+    func finishCaptionEdit(_ block: CaptionBlock, text: String, caret: Int) {
+        guard caret > 0, caret < text.count else {
+            if text != block.text { setCaptionText(block,to:text) }
+            return
+        }
+        if let target = splitCaption(block,value:text,caret:caret) { captionEditRequest = target }
+    }
+
+    func splitCaptionRow(_ block: CaptionBlock) {
+        splitCaptionRow(block, atCharacter: nil)
+    }
+
+    /// Splits at the nearest spoken-word boundary before the text caret. A nil
+    /// caret keeps the old end-of-row behavior for callers that only know the row.
+    func splitCaptionRow(_ block: CaptionBlock, atCharacter characterOffset: Int?) {
+        guard let last = block.words.last else { return }
+        var boundary = last
+        if let characterOffset, characterOffset > 0 {
+            var cursor = 0
+            for index in block.words.indices.dropLast() {
+                cursor += block.words[index].text.count
+                if index + 1 < block.words.count,
+                   CaptionText.needsSpace(between: block.words[index].text, and: block.words[index + 1].text) { cursor += 1 }
+                if characterOffset <= cursor {
+                    boundary = block.words[index]
+                    break
+                }
+            }
+        }
+        let existing = project.captionSplits ?? []
+        guard !existing.contains(where: { $0.clipID == block.clipID && abs($0.afterSource - boundary.source) < 0.0005 }) else { return }
+        mutate { project in
+            if project.captionSplits == nil { project.captionSplits = [] }
+            project.captionSplits?.append(CaptionSplit(clipID: block.clipID, afterSource: boundary.source))
+            project.captionSplits?.sort { ($0.clipID.uuidString, $0.afterSource) < ($1.clipID.uuidString, $1.afterSource) }
+        }
+    }
+
+    /// Adds a new caption row at the next spoken boundary. The button uses the
+    /// selected row when possible, otherwise the row at the playhead.
+    func addCaptionRow() {
+        let blocks = captionBlocks
+        guard !blocks.isEmpty else { return }
+        let source = blocks.first { captionSelection.contains($0.id) } ?? blocks.first { playhead < $0.end } ?? blocks.last
+        guard let source else { return }
+        finishCaptionEdit(source, text: source.text, caret: max(1, source.text.count / 2))
+        if let next = captionBlocks.first(where: { $0.start > source.start + 0.001 }) {
+            selectCaptions([next.id])
+        }
+    }
+
+    /// Replaces text in the generated caption blocks in one undoable change.
+    /// Corrections to original speech reach the source in the same undo step.
+    /// Translations and independent text never alter source speech.
+    @discardableResult
+    func replaceCaptionText(_ find: String, with replacement: String, in ids: Set<String>? = nil, source: UUID? = nil) -> Int {
+        let needle = find.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return 0 }
+        let rows = inspectorRows(source)
+        let blocks = rows.filter { block in
+            (ids == nil || ids!.contains(block.id)) &&
+            block.text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+        guard !blocks.isEmpty, source != nil || !captionReadOnly else { return 0 }
+        func write(_ project:inout Project) {
+            project.materialize(rows)
+            for block in blocks {
+                let text = block.text.replacingOccurrences(of: needle, with: replacement,
+                                                            options: [.caseInsensitive, .diacriticInsensitive])
+                project.setCaptionText(block, to: text)
+            }
+        }
+        if let source {
+            guard updateSourceCaptions(source,rows:blocks,write) else { return 0 }
+        } else { mutate { p in write(&p); mirrorOriginalEdits(blocks,in:&p) } }
+        return blocks.count
     }
 
     /// A caption's words as they're typed, shown at once; one undo step when typing ends (commitLive),
     /// or put back with discardLive. Empty text waits for more typing rather than removing the caption.
     func typeCaptionText(_ block: CaptionBlock, _ text: String) {
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        live(autoCommit: false) { $0.setCaptionText(block, to: text) }
+        guard !captionReadOnly else { return }
+        let rows = captionBlocks
+        live(autoCommit:false) { p in
+            p.materialize(rows,limit:block.clipID)
+            p.setCaptionText(block,to:text)
+            self.mirrorOriginalEdits([block],in:&p)
+        }
     }
 
     func setCaptionsHidden(_ hidden: Bool) {
-        mutate { $0.captions?.hidden = hidden }
+        guard let id = currentCaptionTrack?.id, !captionReadOnly else { return }
+        mutate { p in p.editTrack(id) { $0.hidden = hidden } }
     }
 
     /// Style changes; `live` for a slider being dragged.
     /// `settles`: a live change that becomes an undo step by itself once it stops (colour wells).
     func setCaptionStyle(live: Bool = false, settles: Bool = false, _ change: (inout CaptionStyle) -> Void) {
-        guard project.captions != nil else { return }
-        if live {
-            self.live(autoCommit: settles) { p in if p.captions != nil { change(&p.captions!.style) } }
-        } else {
-            mutate { p in if p.captions != nil { change(&p.captions!.style) } }
+        guard let id = currentCaptionTrack?.id, !captionReadOnly else { return }
+        func apply(_ p:inout Project) {
+            p.editTrack(id) { track in
+                let old = track.style
+                change(&track.style)
+                if old.x != track.style.x || old.y != track.style.y { track.manuallyPlaced = true }
+            }
+        }
+        if live { self.live(autoCommit:settles,apply) } else { mutate(apply) }
+    }
+
+    func saveCaptionStylePreset(named rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let style = currentCaptionTrack?.style else { return }
+        mutate { project in
+            if project.captionStylePresets == nil { project.captionStylePresets = [] }
+            project.captionStylePresets?.removeAll { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            project.captionStylePresets?.append(CaptionStylePreset(name: name, style: style))
+        }
+    }
+
+    func applyCaptionStylePreset(_ preset: CaptionStylePreset) {
+        setCaptionStyle { $0 = preset.style }
+    }
+
+    func deleteCaptionStylePreset(_ preset: CaptionStylePreset) {
+        mutate { project in
+            project.captionStylePresets?.removeAll { $0.id == preset.id }
+            if project.captionStylePresets?.isEmpty == true { project.captionStylePresets = nil }
         }
     }
 
@@ -2567,7 +3199,7 @@ final class EditorModel: ObservableObject {
     var reverseTitle: String {
         let clips = reverseTargets
         if clips.isEmpty || clips.allSatisfy({ !$0.isReversed }) { return "Reverse" }
-        return clips.allSatisfy(\.isReversed) ? "Play Forwards" : "Toggle Reverse"
+        return clips.allSatisfy(\.isReversed) ? ui("正向播放","Play Forwards") : ui("切换倒放","Toggle Reverse")
     }
 
     /// Reflect the entire range in time, keeping track assignments, gaps and linked offsets.
@@ -3159,7 +3791,7 @@ final class EditorModel: ObservableObject {
     var canFreezeFrame: Bool { freezeTarget != nil }
     var canDeleteSelected: Bool { !selection.isEmpty || !mediaSelection.isEmpty || !folderSelection.isEmpty || !incomingSelection.isEmpty || !captionSelection.isEmpty }
     /// Picked clips with sound to caption (or captions to remove).
-    var canCaption: Bool { Transcripts.available && !project.captionTargets(selection).isEmpty }
+    var canCaption: Bool { !captionRecognitionActive && (!project.captionTargets(selection).isEmpty || (selection.isEmpty && !project.mixTargets.isEmpty)) }
 
     /// The Playback section back as it was: 100% with no ramp, and these clips' volume at 0 dB.
     func resetPlayback(volume: Set<UUID>) {
@@ -3243,25 +3875,25 @@ final class EditorModel: ObservableObject {
     func confirmDiscard(quitting: Bool = false) -> Bool {
         if Self.autosaves {
             // Quitting keeps untitled work in the recovery copy, which reopens next time.
-            guard !quitting, isDirty, !project.clips.isEmpty else { return true }
+            guard !quitting, isDirty, hasLibraryContent else { return true }
             if fileURL != nil { autosaveNow(); return true }
             let alert = EditroomAlert()
-            alert.messageText = "Discard unsaved changes?"
-            alert.informativeText = "Your changes to “\(title)” will be lost."
-            alert.addButton(withTitle: "Discard")
-            alert.addButton(withTitle: "Cancel")
+            alert.messageText = ui("放弃未保存的更改？","Discard unsaved changes?")
+            alert.informativeText = ui("「\(title)」中的更改将丢失。","Your changes to “\(title)” will be lost.")
+            alert.addButton(withTitle: ui("放弃更改","Discard"))
+            alert.addButton(withTitle: ui("取消","Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return false }
             dropUnsaved()
             return true
         }
         commitLive()
-        guard isDirty, !(project.clips.isEmpty && project.assets.isEmpty) else { return true }
+        guard isDirty, hasLibraryContent else { return true }
         let alert = EditroomAlert()
-        alert.messageText = "Save changes to “\(title)”?"
-        alert.informativeText = "Your changes will be lost if you don't save them."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        let dont = alert.addButton(withTitle: "Don't Save")
+        alert.messageText = ui("保存对「\(title)」的更改？","Save changes to “\(title)”?")
+        alert.informativeText = ui("未保存的更改将丢失。","Your changes will be lost if you don't save them.")
+        alert.addButton(withTitle: ui("保存","Save"))
+        alert.addButton(withTitle: ui("取消","Cancel"))
+        let dont = alert.addButton(withTitle: ui("不保存","Don't Save"))
         dont.keyEquivalent = "d"
         dont.keyEquivalentModifierMask = .command
         switch alert.runModal() {
@@ -3286,7 +3918,7 @@ final class EditorModel: ObservableObject {
         for project in urls where Self.isProjectFile(project) { Workspace.shared.open(project) }
         let media = urls.filter { !Self.isProjectFile($0) }
         if !media.isEmpty { importFiles(media) }
-        NSApp.activate()
+        if !TestRuntime.background { NSApp.activate() }
     }
 
     /// The project is closed, leaving an empty Untitled one in its place (⌘W on the only tab). Unsaved work
@@ -3297,15 +3929,14 @@ final class EditorModel: ObservableObject {
         guard !isBlank else { return true }
         guard confirmDiscard() else { return false }
         load(Project(), url: nil)
-        try? FileManager.default.removeItem(at: recoveryURL)
+        PreparedCutFile.clearRecovery(recoveryURL)
         recoveryFor = nil
         lastRecovered = nil
         lastSession = nil
         return true
     }
 
-    /// File > New: a new tab.
-    func newProject() { Workspace.shared.newTab() }
+    func newProject() { Workspace.shared.newProject() }
 
     // MARK: Recent projects
 
@@ -3316,6 +3947,9 @@ final class EditorModel: ObservableObject {
     private func noteRecent(_ url: URL) {
         let args = CommandLine.arguments
         guard !args.contains("--selftest"), !args.contains("--open") else { return }
+        let paths = UserDefaults.standard.stringArray(forKey: "roomCatalog") ?? []
+        let path = url.standardizedFileURL.path
+        if !paths.contains(path) { UserDefaults.standard.set(paths + [path], forKey: "roomCatalog") }
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         recentProjects = NSDocumentController.shared.recentDocumentURLs
     }
@@ -3341,12 +3975,14 @@ final class EditorModel: ObservableObject {
     }
 
     func save() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         guard let url = fileURL else { return saveAs() }
         write(to: url)
         noteRecent(url)
     }
 
     func saveAs() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "room") ?? .json]
         panel.nameFieldStringValue = title + ".room"
@@ -3358,28 +3994,100 @@ final class EditorModel: ObservableObject {
     /// Self-tests: saves as Save As would, without its panel.
     func saveForTest(to url: URL) { write(to: url) }
 
-    private func write(to url: URL) {
+    func saveForAgent(stamp: CutStamp, connected: () -> Bool) async throws {
+        try await startCut()
+        defer { cutInFlight = false }
+        try validateCutStamp(stamp)
+        guard connected(), let url = fileURL else { throw MCPToolError(ui("项目尚未保存或连接已关闭。","The project is unsaved or the connection has closed.")) }
+        guard write(to:url) else { throw MCPToolError(importError ?? ui("无法保存。","Could not save the project.")) }
+    }
+
+    @discardableResult
+    private func write(to url: URL) -> Bool {
+        guard !cutRecoveryPending else { importError = ui("工程需要重新打开核对，暂时不能覆盖。","Reopen the project before saving changes."); return false }
+        storageEpoch &+= 1
         commitLive()
         do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             // Copies dropped from Photos while it was unsaved go beside the project now.
             adoptHeldMedia(projectDir: url.deletingLastPathComponent())
             var saved = project
             saved.stampRelativePaths(projectDir: url.deletingLastPathComponent())
-            try encoder.encode(SavedDocument(project: saved)).write(to: url, options: .atomic)
-            if fileURL == nil || recoveryFor != nil { try? FileManager.default.removeItem(at: recoveryURL) }
+            autosaveQueue.sync {}
+            var savedEdits = edits
+            if let fileURL, fileURL.standardizedFileURL != url.standardizedFileURL {
+                savedEdits = CutLedger()
+                savedEdits.locks = edits.locks
+                savedEdits.subtitleLocks = edits.subtitleLocks
+            }
+            try PreparedCutFile.save(SavedDocument(project:saved, library:book, edits:savedEdits),to:url)
+            edits = savedEdits
+            // Keep zsir metadata beside the native .room file. The native project remains authoritative for
+            // playback, while the sidecar gives agents and interchange tools stable IDs and integer frames.
+            // A destination with an existing valid sidecar keeps its identity. Save As without one starts a
+            // separate project identity so two copies cannot collide during later collaboration or handoff.
+            let destinationSidecar = ZsirSidecarStore.sidecarURL(for: url)
+            let fm = FileManager.default
+            var canWriteSidecar = true
+            var existingSidecar: ZsirSidecar?
+            if fm.fileExists(atPath: destinationSidecar.path) {
+                do {
+                    existingSidecar = try ZsirSidecarStore.read(from: destinationSidecar)
+                } catch {
+                    // Never replace a sidecar we cannot understand. A future zsir version may own it.
+                    canWriteSidecar = false
+                    importError = ui("已保存 \(url.lastPathComponent)，原有项目元数据无法读取，已保留原样。","Saved \(url.lastPathComponent), but its zsir metadata was left unchanged because it could not be read.")
+                }
+            }
+            do {
+                // Save As creates an independent project identity unless the destination already has one.
+                if canWriteSidecar {
+                    let sidecar = ZsirProjectAdapter.makeSidecar(from: saved, roomURL: url, existing: existingSidecar)
+                    try ZsirSidecarStore.write(sidecar, to: destinationSidecar)
+                }
+            } catch {
+                importError = ui("已保存 \(url.lastPathComponent)，但无法保存项目元数据。","Saved \(url.lastPathComponent), but zsir metadata could not be saved.")
+            }
+            if fileURL == nil || recoveryFor != nil { PreparedCutFile.clearRecovery(recoveryURL) }
             recoveryFor = nil
             lastRecovered = nil
             fileURL = url
             isDirty = false
             lastSession = url.path
+            return true
         } catch {
-            importError = "Couldn't save to \(url.lastPathComponent)."
+            importError = ui("无法保存到 \(url.lastPathComponent)。","Could not save \(url.lastPathComponent).")
+            return false
         }
     }
 
-    func load(_ p: Project, url: URL?, offerLocate: Bool = false) {
+    func load(_ p: Project, url: URL?, offerLocate: Bool = false, library: LibraryBook? = nil, edits savedEdits: CutLedger? = nil) {
+        browser.close(reset:true)
+        sourceReviewID = nil
+        beforeSourceReview = nil
+        eventUndo = []; eventRedo = []; browsing = [:]; eventExpanded = true; eventScroll = [:]
+        editorArea = .timeline
+        if let library, !library.valid {
+            importError = ui("时间线索引损坏，未载入该项目。","The timeline index is damaged. The project was left closed.")
+            return
+        }
+        storageEpoch &+= 1
+        installingCut = true
+        defer { installingCut = false }
+        cutRecoveryPending = (savedEdits?.version ?? 1) != 1
+        pendingCutURL = cutRecoveryPending ? url : nil
+        edits = savedEdits ?? CutLedger()
+        book = library ?? LibraryBook()
+        histories.removeAll()
+        eventFilter = .all
+        documentGeneration &+= 1
+        resetCaptionWork()
+        selectedCaptionTrack = nil
+        stopInterviewPreview()
+        interview.reset()
+        externalInterviews.clear()
+        contentSession.reset()
+        agentChat.reset()
+        agentPanelOpen = false
         // Something's open now: what was open last time isn't reopened over it.
         needsRestore = false
         if isPlaying { pause() }
@@ -3563,7 +4271,7 @@ final class EditorModel: ObservableObject {
         guard let asset = project.assets.first(where: { $0.id == id }) else { return }
         let original = URL(fileURLWithPath: asset.path)
         let panel = NSOpenPanel()
-        panel.message = "Locate “\(original.lastPathComponent)”"
+        panel.message = ui("定位「\(original.lastPathComponent)」","Locate “\(original.lastPathComponent)”")
         panel.prompt = "Locate"
         panel.allowedContentTypes = Self.importTypes
         panel.allowsOtherFileTypes = true
@@ -3585,20 +4293,841 @@ final class EditorModel: ObservableObject {
         if let f = project.folders?.first(where: { f in !MediaFolder.isFolder(f.path) && missing.contains { MediaFolder.contains(f.path, $0.path) } }) {
             let n = missing.filter { MediaFolder.contains(f.path, $0.path) }.count
             let alert = EditroomAlert()
-            alert.messageText = "The folder “\(f.name)” is missing"
-            alert.informativeText = "\(n) item\(n == 1 ? " in it can't" : "s in it can't") be found. Locate the folder and everything in it is found again."
-            alert.addButton(withTitle: "Locate…")
-            alert.addButton(withTitle: "Not Now")
+            alert.messageText = ui("找不到文件夹「\(f.name)」","The folder “\(f.name)” is missing")
+            alert.informativeText = ui("找不到文件夹中的 \(n) 项素材。重新定位文件夹即可恢复关联。","\(n) item\(n == 1 ? " in it can't" : "s in it can't") be found. Locate the folder and everything in it is found again.")
+            alert.addButton(withTitle: ui("定位…","Locate…"))
+            alert.addButton(withTitle: ui("暂不处理","Not Now"))
             if alert.runModal() == .alertFirstButtonReturn { locateFolder(f.id) }
             return
         }
         let names = missing.prefix(6).map { URL(fileURLWithPath: $0.path).lastPathComponent }
         let alert = EditroomAlert()
-        alert.messageText = missing.count == 1 ? "1 media file is missing" : "\(missing.count) media files are missing"
+        alert.messageText = missing.count == 1 ? ui("找不到 1 个素材文件","1 media file is missing") : ui("找不到 \(missing.count) 个素材文件","\(missing.count) media files are missing")
         alert.informativeText = names.joined(separator: "\n") + (missing.count > names.count ? "\n…" : "")
-            + "\n\nLocate one and any others in the same folder are found too."
-        alert.addButton(withTitle: "Locate…")
-        alert.addButton(withTitle: "Not Now")
-        if alert.runModal() == .alertFirstButtonReturn { locate(first.id, thenOthers: true) }
+            + ui("\n\n定位一个素材后，将自动查找同目录下的其他素材。","\n\nLocate one and any others in the same folder are found too.")
+        alert.addButton(withTitle: ui("选择文件夹…","Choose Folder…"))
+        alert.addButton(withTitle: ui("定位一个文件…","Locate One…"))
+        alert.addButton(withTitle: ui("暂不处理","Not Now"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: locateMissingInFolder()
+        case .alertSecondButtonReturn: locate(first.id, thenOthers: true)
+        default: break
+        }
+    }
+}
+
+// MARK: Project library
+
+extension EditorModel {
+    private var document: SavedDocument { SavedDocument(project: project, library: book, edits: edits) }
+    var timelineTitle: String { book.current.title }
+    var hasLibraryContent: Bool {
+        !project.assets.isEmpty || !project.clips.isEmpty || !(project.folders ?? []).isEmpty ||
+            book.name != nil || !book.events.isEmpty || book.timelines.count > 1 ||
+            !["时间线 1","Timeline 1"].contains(timelineTitle) || !(project.captionStylePresets ?? []).isEmpty
+    }
+    private func libraryChanged() {
+        isDirty = true
+        lastEdit = Date()
+    }
+    func setContentShelf(_ items: [ContentShelfItem]) {
+        guard items != contentShelf else { return }
+        book.contentShelf = items.isEmpty ? nil : items
+        libraryChanged()
+    }
+    func nameLibrary(_ name: String) {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        book.name = clean
+        libraryChanged()
+    }
+    func renameTimeline(_ slot: String, to raw: String) {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let i = book.timelines.firstIndex(where: { $0.slot == slot }),
+              name != book.timelines[i].title else { return }
+        book.timelines[i].title = name
+        libraryChanged()
+    }
+    func moveTimeline(_ slot: String, beforeSlot target: String) {
+        var order = book.timelines
+        guard let i = order.firstIndex(where: { $0.slot == slot }),
+              let j = order.firstIndex(where: { $0.slot == target }), i != j else { return }
+        order.insert(order.remove(at: i), at: j)
+        book.timelines = order
+        libraryChanged()
+    }
+    func closeTimeline(_ slot: String) {
+        guard let next = book.timelines.first(where: { !$0.closed && $0.slot != slot }),
+              let i = book.timelines.firstIndex(where: { $0.slot == slot }) else { return }
+        if book.current.slot == slot { switchTimeline(next.slot) }
+        book.timelines[i].closed = true
+        libraryChanged()
+    }
+    func addTimeline(_ imported: Project? = nil) {
+        if book.name == nil && fileURL == nil { book.name = project.exportName }
+        var edit = imported ?? Project()
+        if imported == nil {
+            edit.fps = project.fps
+            edit.width = project.width
+            edit.height = project.height
+            edit.hdr = project.hdr
+        } else {
+            // Reuse known files by path when bringing a timeline into this library.
+            var ids: [UUID:UUID] = [:]
+            for asset in edit.assets {
+                if let old = project.assets.first(where: { $0.path == asset.path }) { ids[asset.id] = old.id }
+                else { project.assets.append(asset) }
+            }
+            for i in edit.clips.indices {
+                if let id = edit.clips[i].assetID, let known = ids[id] { edit.clips[i].assetID = known }
+            }
+            media.expect(project.assets)
+            let toRestore = project.assets
+            Task { _ = await media.restore(toRestore); setNeedsRebuild() }
+        }
+        edit.usePool(of: Project())
+        var n = book.timelines.count + 1
+        while book.timelines.contains(where: { $0.title == ui("时间线 \(n)","Timeline \(n)") }) { n += 1 }
+        let entry = LibraryBook.Timeline(title: edit.exportName ?? ui("时间线 \(n)","Timeline \(n)"), edit: edit)
+        book.timelines.append(entry)
+        switchTimeline(entry.slot)
+    }
+    func switchTimeline(_ slot: String) {
+        guard !cutRecoveryPending else { return }
+        var next = book
+        guard let i = next.timelines.firstIndex(where: { $0.slot == slot }),
+              let j = next.timelines.firstIndex(where: { $0.edit == nil }),
+              var incoming = next.timelines[i].edit else { return }
+        if NSApp.keyWindow?.firstResponder is NSText { NSApp.keyWindow?.makeFirstResponder(nil) }
+        let wasBackground = isBackground
+        suspend()
+        commitLive()
+        let old = next.timelines[j].slot
+        browsing[old] = (eventFilter,eventExpanded)
+        histories[old] = TimelineHistory(undo: undoStack, redo: redoStack, known: redoKnown,
+                                         position: playhead, chat: agentChat, interview: interview, presets: project.captionStylePresets,
+                                         sourceCaptions: project.sourceCaptions, sourceBreaks: project.sourceBreaks)
+        let history = histories.removeValue(forKey: slot)
+        var outgoing = project
+        outgoing.usePool(of: Project())
+        incoming.usePool(of: project)
+        next.timelines[j].edit = outgoing
+        next.timelines[i].edit = nil
+        next.timelines[i].closed = false
+        documentGeneration &+= 1
+        resetCaptionWork()
+        stopInterviewPreview()
+        interview = history?.interview ?? InterviewSession()
+        contentSession.reset()
+        agentChat = history?.chat ?? AgentConversation()
+        selection = []
+        captionSelection = []
+        captionsFocused = false
+        captionEditRequest = nil
+        clearMediaPicks()
+        captionCache = nil
+        book = next
+        if let choice = browsing[slot] {
+            eventExpanded = choice.1
+            eventFilter = choice.0
+            if case .event = eventFilter, selectedEvent == nil { eventFilter = .all }
+        }
+        let prior = installingCut
+        installingCut = true
+        project = incoming
+        installingCut = prior
+        undoStack = history?.undo ?? []
+        redoStack = history?.redo ?? []
+        redoKnown = history?.known ?? []
+        // A sibling may have saved a look while this timeline was parked.
+        // Its pool must survive undoing a local cut.
+        if history?.presets != project.captionStylePresets {
+            for i in undoStack.indices { undoStack[i].captionStylePresets = project.captionStylePresets }
+            for i in redoStack.indices { redoStack[i].captionStylePresets = project.captionStylePresets }
+        }
+        // Only rebase assets actually corrected on another timeline. Undo for
+        // unrelated sources and this timeline's occurrences stays independent.
+        func rebase<Value:Equatable>(_ field:WritableKeyPath<Project,[UUID:Value]?>,from saved:[UUID:Value]?) {
+            let then = saved ?? [:], now = project[keyPath:field] ?? [:]
+            let changed = Set(then.keys).union(now.keys).filter { then[$0] != now[$0] }
+            guard !changed.isEmpty else { return }
+            func merge(_ p:inout Project) {
+                var merged = p[keyPath:field] ?? [:]
+                for key in changed { merged[key] = now[key] }
+                p[keyPath:field] = merged.isEmpty ? nil : merged
+            }
+            for i in undoStack.indices { merge(&undoStack[i]) }
+            for i in redoStack.indices { merge(&redoStack[i]) }
+        }
+        rebase(\.sourceCaptions,from:history?.sourceCaptions)
+        rebase(\.sourceBreaks,from:history?.sourceBreaks)
+        sourceCaptionSelection = []
+        playhead = min(history?.position ?? 0, project.duration)
+        clock.update(time:playhead,fps:project.fps)
+        interview.resumeList(on:self)
+        view.needsInitialFit = project.duration > 0
+        if project.duration > 0 { zoomToFit() } else { setView(pps: 80, scrollX: 0) }
+        fitRows()
+        libraryChanged()
+        if !wasBackground { resume() }
+        setNeedsRebuild()
+    }
+
+    var selectedEvent: LibraryBook.Event? {
+        guard case .event(let id) = eventFilter else { return nil }
+        return book.events.first { $0.id == id }
+    }
+    func filterEvent(_ filter: EventFilter) {
+        clearMediaPicks()
+        mediaFolder = nil
+        browser.close()
+        eventFilter = filter
+        focusArea(.events)
+    }
+    var eventAssets: [MediaAsset] {
+        switch eventFilter {
+        case .all: return project.assets
+        case .unassigned:
+            let assigned = Set(book.events.flatMap(\.members))
+            return project.assets.filter { !assigned.contains($0.id) }
+        case .event:
+            let members = selectedEvent?.members ?? []
+            return project.assets.filter { members.contains($0.id) }
+        }
+    }
+    private func changeEvents(_ next: [LibraryBook.Event]) {
+        guard !cutInFlight, !cutRecoveryPending, book.events != next else { return }
+        commitLive()
+        var counts = histories.mapValues { $0.undo.count }
+        counts[book.current.slot] = undoStack.count
+        eventUndo.append(LibraryEventChange(before:book.events,after:next,levels:counts))
+        if eventUndo.count > 200 { eventUndo.removeFirst() }
+        eventRedo.removeAll()
+        installEvents(next)
+    }
+    private func installEvents(_ next: [LibraryBook.Event]) {
+        book.events = next
+        edits.poolRevision += 1
+        if case .event = eventFilter, selectedEvent == nil { filterEvent(.all) }
+        if eventFilter != .all {
+            let shown = Set(eventAssets.map(\.id))
+            if !mediaSelection.isSubset(of:shown) { clearMediaPicks();leaveSource() }
+        }
+        libraryChanged()
+    }
+    private func replayEvent(redo: Bool) -> Bool {
+        guard let step = redo ? eventRedo.last : eventUndo.last else { return false }
+        let barrier = step.levels[book.current.slot] ?? 0
+        if redo ? (undoStack.count < barrier && !redoStack.isEmpty) : undoStack.count > barrier { return false }
+        guard let next = step.apply(book.events,forward:redo,assets:Set(project.assets.map(\.id))) else {
+            importError = ui("事件已在别处修改，未覆盖最新归类。","Events changed elsewhere. Nothing was overwritten.")
+            if redo { eventRedo.removeLast() } else { eventUndo.removeLast() }
+            return true
+        }
+        if redo { eventRedo.removeLast();eventUndo.append(step) }
+        else { eventUndo.removeLast();eventRedo.append(step) }
+        installEvents(next)
+        return true
+    }
+    func saveEvent(_ raw: String, id: UUID? = nil, includeSelection: Bool = true, members: Set<UUID>? = nil) {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if book.events.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame && $0.id != id }) {
+            importError = ui("已有同名事件，请换个名称。","An event already has this name.")
+            return
+        }
+        var events = book.events
+        if let id {
+            guard let i = events.firstIndex(where: { $0.id == id }) else { return }
+            events[i].name = name
+            changeEvents(events)
+        } else {
+            let ids = includeSelection ? (members ?? mediaSelection).intersection(project.assets.map(\.id)) : []
+            for i in events.indices { events[i].members.subtract(ids) }
+            let event = LibraryBook.Event(id:UUID(),name:name,members:ids)
+            events.append(event)
+            changeEvents(events)
+            eventExpanded = true
+            filterEvent(.event(event.id))
+        }
+    }
+    func assignEvent(_ ids: Set<UUID>, to event: UUID?) {
+        guard !ids.isEmpty, ids.isSubset(of:project.assets.map(\.id)),
+              event == nil || book.events.contains(where: { $0.id == event }) else { return }
+        var events = book.events
+        for i in events.indices {
+            if events[i].id == event { events[i].members.formUnion(ids) }
+            else { events[i].members.subtract(ids) }
+        }
+        changeEvents(events)
+    }
+    func reorderEvent(_ id:UUID, before target:UUID?) {
+        guard id != target, let event = book.events.first(where:{ $0.id == id }) else { return }
+        var next = book.events.filter { $0.id != id }
+        if let target {
+            guard let index = next.firstIndex(where:{ $0.id == target }) else { return }
+            next.insert(event,at:index)
+        } else { next.append(event) }
+        changeEvents(next)
+    }
+    func removeEvent(_ id: UUID) { changeEvents(book.events.filter { $0.id != id }) }
+}
+
+// MARK: - Durable Agent transactions. The document, its receipt and its inverse are one snapshot.
+extension EditorModel {
+    func interviewEvidence(scope: InterviewScope) throws -> InterviewEvidence {
+        let speech = project.asset(scope.sourceID).map { sourceSheet($0).0 }
+        return try InterviewEvidence(project: project, doc: contentDocument(scope.sourceID), scope: scope, stamp: cutStamp, playhead:playhead, waveforms:media.waveforms,
+                              playbackStamps:media.playbackStamps,sourceSheet:speech)
+    }
+
+    /// Text lookup works from the saved document while the movie is opening.
+    /// An edit cannot start from a wholly unavailable source. Check other
+    /// clips individually once we know exactly which excerpts will be used.
+    func requireInterviewSource(_ scope: InterviewScope) throws {
+        if let source = scope.sourceID { return try requireInterviewMedia([source]) }
+        let audible = Set(project.audioTracks.filter(project.isAudible).map(\.id))
+        let ids = Set(project.clips.compactMap { c -> UUID? in
+            guard c.kind == .audio, audible.contains(c.trackID) else { return nil }
+            if case .range(let a, let b) = scope, c.end <= a || c.start >= b { return nil }
+            return c.assetID
+        })
+        if !ids.isEmpty, !ids.contains(where:{ media.playbackStamps[$0] != nil }) {
+            try requireInterviewMedia(ids)
+        }
+    }
+
+    func requireInterviewMedia(_ ids: Set<UUID>) throws {
+        if !media.opening.isDisjoint(with:ids) {
+            throw MCPToolError(ui("素材还在载入。请查看 macOS 的文件访问提示，载入后重试。现在仍可以查原话。","Media is loading. Check for macOS file access prompts and retry. You can still search the transcript."))
+        }
+        for id in ids {
+            guard let a = project.asset(id), !media.isOffline(a), media.playbackStamps[id] != nil else {
+                throw MCPToolError("offline_media：未读到原片。请在素材面板重新链接或导入文件，再试听。")
+            }
+        }
+    }
+
+    func validateCutStamp(_ expected: CutStamp) throws {
+        let actual = cutStamp
+        guard actual.projectID == expected.projectID && actual.slot == expected.slot && actual.generation == expected.generation else {
+            throw MCPToolError("scope_mismatch：项目或时间线已切换，请重新选择。")
+        }
+        guard expected == actual, liveSnapshot == nil else {
+            throw MCPToolError("stale：工程已从修订 \(expected.revision) 变为 \(actual.revision)。保留当前修改，请重新生成。")
+        }
+    }
+
+    func validateCut(_ draft: CutDraft) throws {
+        let evidence = draft.evidence
+        try validateCutStamp(evidence.stamp)
+        guard evidence.project == project else { throw MCPToolError("stale：工程已更改。") }
+        let current = try interviewEvidence(scope: evidence.scope)
+        guard current.resultSet == evidence.resultSet else { throw MCPToolError("stale：文稿已刷新，请重新检索。") }
+        // Check player readiness before touching paths. A macOS access panel
+        // may still be waiting while the saved transcript is already readable.
+        try requireInterviewMedia(Set(draft.plan.clips.compactMap(\.assetID)))
+        try evidence.checkFiles(draft.plan.clips)
+        try validateInterviewAudio(draft.plan.project)
+        if let locked = edits.locks[evidence.stamp.slot], evidence.scope.sourceID == nil {
+            for segment in draft.plan.segments {
+                for r in segment.intervals where project.clips.contains(where: {
+                    locked.contains($0.id) && $0.start < evidence.time.seconds(r.upperBound) && $0.end > evidence.time.seconds(r.lowerBound)
+                }) { throw MCPToolError("locked_object：选段中有已锁定的片段。") }
+            }
+        }
+        if edits.subtitleLocks.contains(cutStamp.slot), project.captions != nil {
+            throw MCPToolError("locked_object：字幕已锁定。")
+        }
+    }
+
+    private func startCut() async throws {
+        while cutInFlight || autosaveInFlight {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        guard !cutRecoveryPending else { throw MCPToolError("pending_recovery：请重新打开工程核对。") }
+        try Task.checkCancellation()
+        cutInFlight = true
+    }
+
+    /// Stage on the same queue as autosave. No UI state is installed until the complete file
+    /// is readable. A competing manual edit or close invalidates the staged result.
+    private func persistCut(_ next: SavedDocument, from original: SavedDocument,
+                            check: () throws -> Void, install: () -> Void) async throws {
+        let named = fileURL != nil && Self.autosaves
+        let url = named ? fileURL! : recoveryURL
+        let epoch = storageEpoch
+        let stamp = cutStamp
+        let interruption = injectCutFailure
+        injectCutFailure = nil
+        guard let ledger = next.edits, next.library?.valid == true else { throw MCPToolError(ui("无效的项目快照。","Invalid project snapshot.")) }
+        let prepared: PreparedCutFile = try await withCheckedThrowingContinuation { continuation in
+            autosaveQueue.async {
+                do { continuation.resume(returning: try PreparedCutFile.stage(next, url:url, named:named)) }
+                catch { continuation.resume(throwing:error) }
+            }
+        }
+        defer { try? FileManager.default.removeItem(at: prepared.temporary) }
+        try Task.checkCancellation()
+        try validateCutStamp(stamp)
+        guard epoch == storageEpoch, original == document, !cutRecoveryPending,
+              named == (fileURL != nil && Self.autosaves) else { throw MCPToolError("stale：保存期间工程已变化。") }
+        try check()
+        if interruption == .beforeReplace { throw MCPToolError("模拟保存前退出") }
+        try prepared.replace()
+        if interruption == .afterReplace || PreparedCutFile.identity(url) != prepared.stagedIdentity {
+            quarantineCut(at:url,named:named)
+            throw MCPToolError("pending_recovery：写入结果待核对，请重新打开工程。")
+        }
+        installingCut = true
+        install()
+        edits = ledger
+        installingCut = false
+        guard next == document else {
+            quarantineCut(at:url,named:named)
+            throw MCPToolError("pending_recovery：工程回读不一致，请重新打开。")
+        }
+        if named {
+            if recoveryFor != nil { PreparedCutFile.clearRecovery(recoveryURL) }
+            recoveryFor = nil; lastRecovered = nil; lastSession = url.path; isDirty = false
+        } else {
+            lastRecovered = next; recoveryFor = fileURL?.path; lastSession = fileURL?.path ?? "untitled"; isDirty = true
+        }
+        lastEdit = Date()
+    }
+
+    private func quarantineCut(at url: URL, named: Bool) {
+        pendingCutURL = url
+        cutRecoveryPending = true
+        if !named { recoveryFor = fileURL?.path }
+        lastSession = fileURL?.path ?? "untitled"
+        stopInterviewPreview()
+    }
+
+    func recoverCut() {
+        guard cutRecoveryPending, let url = pendingCutURL else { return }
+        guard let data = try? Data(contentsOf:url),
+              let doc = try? JSONDecoder().decode(SavedDocument.self,from:data),
+              let ledger = doc.edits, ledger.version == 1, ledger.projectID == edits.projectID,
+              ledger.sequence >= edits.sequence, doc.library?.valid == true else {
+            importError = ui("无法核对这个文件，请保留原件，使用兼容版本打开。","Could not verify this file. Keep the original and open it with a compatible version.")
+            return
+        }
+        if url == recoveryURL { restoreRecovery(doc,url:fileURL) }
+        else { open(url:url) }
+    }
+
+    func changedCutLocation(_ id: String) -> Double? {
+        guard let r = edits.rounds[id], r.slot == book.current.slot,
+              let expected = try? CutRound.unpack(r.after,pool:project) else { return nil }
+        return Set(expected.clips).symmetricDifference(Set(project.clips)).map(\.start).min()
+    }
+
+    private func receipt(_ request: CutRequest, in ledger: CutLedger, target: String, project p: Project,
+                         count: Int, warnings: [String] = [], draftKey: String? = nil,
+                         proof: InterviewProof? = nil) -> CutReceipt {
+        CutReceipt(id: UUID().uuidString, author: request.author, tool: request.tool, operation: request.operation,
+                   fingerprint: request.fingerprint, sourceSlot: cutStamp.slot, slot: target, before: cutStamp.revision,
+                   after: ledger.revisions[target] ?? 0, sequence: ledger.sequence,
+                   frames: CutTime(p.fps).frame(p.duration,.toNearestOrAwayFromZero),
+                   count: count, warnings: warnings, draftKey: draftKey, recorded: Date(), run: proof)
+    }
+
+    func applyShortCut(_ draft: CutDraft, request: CutRequest, proof: InterviewProof? = nil,
+                       connected: () -> Bool = { true }) async throws -> CutReceipt {
+        try await startCut()
+        defer { cutInFlight = false }
+        guard connected(), draft.evidence.stamp.projectID == edits.projectID else { throw MCPToolError("scope_mismatch") }
+        if let replay = try edits.replay(request) { return replay }
+        if let key = edits.applications[draft.key], let landed = edits.results[key] { return landed }
+        try validateCut(draft)
+        guard draft.plan.canApply else { throw MCPToolError("duration_exceeded：超出 \(draft.plan.total-draft.plan.limit) 帧。") }
+        let recomputed = try CutCompiler.compile(draft.recipe, in:draft.evidence)
+        guard try draft.matches(recomputed) else { throw MCPToolError("stale：草稿已更新。") }
+        let original = document
+        let base = book.current.slot
+        let fresh = UUID().uuidString
+        let new = draft.plan.project
+        var index = 1
+        while book.timelines.contains(where: { $0.title == ui("采访短版 \(index)","Interview Cut \(index)") }) { index += 1 }
+        let name = ui("采访短版 \(index)","Interview Cut \(index)")
+        var state = edits
+        state.advance(fresh)
+        let result = receipt(request,in:state,target:fresh,project:new,count:draft.plan.segments.count,
+                             warnings:draft.plan.warnings, draftKey:draft.key, proof:proof)
+        let stored = try await Task.detached { try CutRound.pack(new) }.value
+        state.results[request.key] = result
+        state.applications[draft.key] = request.key
+        state.rounds[result.id] = CutRound(id: result.id, newTimeline:true, title:name, slot:fresh, parent:base,
+            before:nil, after:stored, guardRevision:1, guardPool: state.poolRevision, lastChange:state.sequence)
+        var updated = original.library!
+        updated.park(original.project)
+        updated.timelines.append(.init(slot:fresh, title:name))
+        let next = SavedDocument(project:new, library:updated, edits:state)
+        try await persistCut(next, from:original, check: {
+            guard connected() else { throw MCPToolError(ui("连接已关闭。","Connection closed.")) }
+            try self.validateCut(draft)
+        }) {
+            self.book.timelines.append(.init(slot:fresh, title:name, edit:new))
+            self.switchTimeline(fresh)
+        }
+        return result
+    }
+
+    func commitAgentEdit(_ next: Project, stamp: CutStamp, request: CutRequest,
+                         downloads: [MediaAsset] = [], connected: () -> Bool = { true }) async throws -> CutReceipt {
+        try await startCut()
+        defer { cutInFlight = false }
+        guard connected(), stamp.projectID == edits.projectID else { throw MCPToolError("scope_mismatch") }
+        if let replay = try edits.replay(request) { return replay }
+        try validateCutStamp(stamp)
+        let original = document, slot = stamp.slot
+        var prior = project
+        prior.assets.append(contentsOf: downloads)
+        let old = prior
+        var p = next
+        p.sanitize()
+        try edits.checkLocks(old,p,slot:slot)
+        guard p.assets == old.assets, p.captionStylePresets == old.captionStylePresets, p.sourceCaptions == old.sourceCaptions, p.sourceBreaks == old.sourceBreaks,
+              p.folders == old.folders, p.hiddenMedia == old.hiddenMedia else { throw MCPToolError(ui("不能跨时间线覆盖素材池。","The shared media pool cannot be replaced across timelines.")) }
+        var state = edits
+        if !downloads.isEmpty { state.poolRevision += 1 }
+        if project != p { state.advance(slot) } else { state.sequence += 1 }
+        let changed = Set(old.clips).symmetricDifference(Set(p.clips)).map(\.id)
+        let result = receipt(request,in:state,target:slot,project:p,count:Set(changed).count,
+                             warnings: downloads.isEmpty ? [] : ["library_import_persists"])
+        state.results[request.key] = result
+        if old != p {
+            let after = p
+            let diff = try await Task.detached { try (CutRound.pack(old),CutRound.pack(after)) }.value
+            state.rounds[result.id] = CutRound(id:result.id,newTimeline:false,title:timelineTitle,slot:slot,
+                parent:slot,before:diff.0,after:diff.1,guardRevision:result.after,guardPool:state.poolRevision,lastChange:state.sequence)
+        }
+        let file = SavedDocument(project:p,library:original.library,edits:state)
+        try await persistCut(file, from:original, check:{
+            guard connected() else { throw MCPToolError(ui("连接已关闭。","Connection closed.")) }
+            try self.validateCutStamp(stamp)
+        }) {
+            self.mutate { $0 = p }
+        }
+        return result
+    }
+}
+
+extension EditorModel {
+    private func visibleRound(redo: Bool) -> String? {
+        guard !cutInFlight, !cutRecoveryPending, liveSnapshot == nil else { return nil }
+        let stamp = cutStamp
+        return edits.rounds.values.filter {
+            $0.undone == redo && $0.guardPool == stamp.poolRevision && $0.guardRevision == stamp.revision &&
+                ($0.newTimeline && redo ? $0.parent : $0.slot) == stamp.slot &&
+                (!$0.newTimeline || redo || $0.title == timelineTitle)
+        }.max { $0.lastChange < $1.lastChange }?.id
+    }
+    var undoableCut: String? { visibleRound(redo:false) }
+    var redoableCut: String? { visibleRound(redo:true) }
+
+    func queueCutHistory(_ id: String, redo: Bool) {
+        let current = cutStamp
+        Task { @MainActor [weak self] in
+            guard let self, self.cutStamp == current else { return }
+            do { _ = try await self.reverseCut(round:id,redo:redo,request:.local(redo ? "redo":"undo_round",id)) }
+            catch { self.importError = (error as? MCPToolError)?.message ?? error.localizedDescription }
+        }
+    }
+
+    func reverseCut(round id: String, redo: Bool, request: CutRequest,
+                    connected: () -> Bool = { true }) async throws -> CutReceipt {
+        let initial = cutStamp
+        try await startCut()
+        defer { cutInFlight = false }
+        guard connected(), initial.projectID == edits.projectID else { throw MCPToolError("scope_mismatch") }
+        if let replay = try edits.replay(request) { return replay }
+        guard var action = edits.rounds[id] else { throw MCPToolError(ui("没有这轮剪辑记录。","No record of this edit.")) }
+        if action.undone != redo, let result = edits.results.values.first(where: { $0.sequence == action.lastChange }) {
+            return result
+        }
+        try validateCutStamp(initial)
+        let slot = action.slot, parent = action.parent, newLine = action.newTimeline
+        let current = newLine && redo ? parent : slot
+        guard initial.slot == current, initial.revision == action.guardRevision,
+              initial.poolRevision == action.guardPool, !newLine || redo || timelineTitle == action.title else {
+            let whereChanged = changedCutLocation(id).map { "首处片段差异在 " + InterviewEvidence.clock($0) + "。" } ?? ""
+            throw MCPToolError("locked：请在「\(action.title)」核对。预期修订 \(action.guardRevision)，当前 \(initial.revision)。\(whereChanged)已保留后续修改。")
+        }
+        let original = document
+        var state = edits, updated = book
+        let replacement: Project
+        let target = newLine && !redo ? parent : slot
+        if newLine && !redo {
+            guard var prior = book.timelines.first(where: { $0.slot == parent })?.edit,
+                  try CutRound.unpack(action.after,pool:project) == project else { throw MCPToolError("locked：短版已有改动。") }
+            prior.usePool(of:project)
+            replacement = prior
+            updated.timelines.removeAll { $0.slot == slot }
+            guard let index = updated.timelines.firstIndex(where:{ $0.slot == parent }) else { throw MCPToolError(ui("找不到源时间线。","Source timeline not found.")) }
+            updated.timelines[index].edit = nil
+            updated.timelines[index].closed = false
+        } else if newLine {
+            guard !updated.timelines.contains(where: { $0.slot == slot || $0.title == action.title }) else {
+                throw MCPToolError(ui("短版名称已使用，请先修改同名时间线。","Another timeline has this name. Rename it first."))
+            }
+            replacement = try CutRound.unpack(action.after,pool:project)
+            updated.park(project)
+            updated.timelines.append(.init(slot:slot,title:action.title))
+        } else {
+            guard let before = action.before,
+                  try CutRound.unpack(redo ? before : action.after,pool:project) == project else { throw MCPToolError("locked：已修改，无法跨过后续编辑。") }
+            replacement = try CutRound.unpack(redo ? action.after : before,pool:project)
+            try edits.checkLocks(project,replacement,slot:slot)
+        }
+        state.advance(slot)
+        let result = receipt(request,in:state,target:target,project:replacement,count:replacement.clips.count)
+        action.undone = !redo
+        action.guardRevision = state.revisions[target] ?? 0
+        action.lastChange = state.sequence
+        state.rounds[id] = action
+        state.results[request.key] = result
+        let file = SavedDocument(project:replacement, library:updated, edits:state)
+        try await persistCut(file,from:original,check:{
+            guard connected() else { throw MCPToolError(ui("连接已关闭。","Connection closed.")) }
+        }) {
+            if newLine {
+                if redo {
+                    self.book.timelines.append(.init(slot:slot,title:action.title,edit:replacement))
+                    self.switchTimeline(slot)
+                } else {
+                    self.switchTimeline(parent)
+                    self.book.timelines.removeAll { $0.slot == slot }
+                    self.histories[slot] = nil
+                }
+            } else {
+                if redo {
+                    if self.redoStack.last == replacement { self.redoStack.removeLast(); _ = self.redoKnown.popLast() }
+                    self.undoStack.append(self.project)
+                } else {
+                    if self.undoStack.last == replacement { self.undoStack.removeLast() }
+                    self.redoStack.append(self.project)
+                    self.redoKnown.append(Set(replacement.assets.map(\.id)))
+                }
+                self.project = replacement
+                self.didChange()
+            }
+        }
+        if !newLine { interview.restorePlacement(id,redo:redo,on:self) }
+        return result
+    }
+
+    func toggleAgentLock(subtitles: Bool = false) {
+        guard !cutRecoveryPending, !cutInFlight else { return }
+        let slot = book.current.slot
+        if subtitles {
+            if edits.subtitleLocks.contains(slot) { edits.subtitleLocks.remove(slot) }
+            else { edits.subtitleLocks.insert(slot) }
+        } else {
+            let selected = Set(selection.filter { project.clip($0) != nil })
+            guard !selected.isEmpty else { return }
+            if selected.isSubset(of: edits.locks[slot] ?? []) { edits.locks[slot]?.subtract(selected) }
+            else { edits.locks[slot,default:[]].formUnion(selected) }
+        }
+        edits.advance(slot)
+        libraryChanged()
+    }
+}
+
+// MARK: - Preview. The disposable monitor shares decoded media and the standard player,
+// not edit history, registered clients, recovery files, or the main playback cursor.
+extension EditorModel {
+    /// Track metadata alone is insufficient. A stream can exist with an empty or
+    /// shifted time range, leaving a seemingly valid transcript cut without audio.
+    func validateInterviewAudio(_ p: Project) throws {
+        let heard = Set(p.audioTracks.filter(p.isAudible).map(\.id))
+        var found = false
+        for clip in p.clips where clip.kind == .audio && heard.contains(clip.trackID) {
+            guard let asset = clip.assetID, let runtime = media.runtimes[asset], runtime.audioTrack != nil else {
+                throw MCPToolError("主声未载入，请检查素材是否在线。")
+            }
+            let span = runtime.audioRange
+            let a = span.start.seconds, b = span.end.seconds
+            let source = clip.sourceStart, end = source + clip.duration
+            let slack = 1.0 / p.fps
+            guard a.isFinite, b.isFinite, b > a, min(b,end) > max(a,source),
+                  a <= source + slack, b >= end - slack else {
+                throw MCPToolError("这段原话的音轨没有覆盖剪点，请检查音画同步或改选有效范围。")
+            }
+            found = true
+        }
+        guard found else { throw MCPToolError("找不到可播放的采访主声。") }
+    }
+
+    func stopInterviewPreview(restoring: Bool = false) {
+        let resume = resumeAfterAudition
+        resumeAfterAudition = false
+        auditionTask?.cancel()
+        auditionTask = nil
+        guard let preview = interviewMonitor else { return }
+        preview.pause()
+        preview.engine.unload()
+        interviewMonitor = nil
+        interview.auditionLabel = ""
+        interview.stoppedListening()
+        if let id = sourceReviewID, browser.target?.id == id { browser.show(self) }
+        if restoring && resume && !isBackground { play() }
+    }
+
+    func auditionCut(_ p: Project, range: Range<Double>, label: String, id: String?) throws {
+        guard !auditionOnly, range.lowerBound >= 0, range.upperBound <= p.duration+0.001, !range.isEmpty else {
+            throw MCPToolError("该片段已无法播放。")
+        }
+        let resume = isPlaying || resumeAfterAudition
+        stopInterviewPreview()
+        browser.stop()
+        contentSession.stop()
+        if isPlaying { pause() }
+        skim(to:nil)
+        sourcePreview.clear()
+        let monitor = EditorModel(slot:UUID().uuidString,auditionMedia:media)
+        monitor.installingCut = true
+        monitor.project = p
+        monitor.installingCut = false
+        monitor.playhead = range.lowerBound
+        AudioKeepAlive.shared.touch()
+        monitor.engine.interviewStartMargin = 0.50
+        monitor.engine.rebuild(project:p, media:media, at:range.lowerBound)
+        guard !monitor.engine.isEmpty else {
+            if resume && !isBackground { play() }
+            throw MCPToolError("试听未能建立，请检查原始素材是否在线。")
+        }
+        resumeAfterAudition = resume
+        interviewMonitor = monitor
+        interview.auditionLabel = label
+        let stamp = cutStamp
+        monitor.play()
+        auditionTask = Task { [weak self, weak monitor] in
+            let began = Date()
+            var playing = false, continuous = true, last = range.lowerBound
+            let clock = CMClockGetHostTimeClock()
+            var priorHost = CMClockGetTime(clock)
+            while !Task.isCancelled, let self, let monitor, self.interviewMonitor === monitor {
+                do { try await Task.sleep(for:.milliseconds(45)) } catch { break }
+                guard !Task.isCancelled, self.interviewMonitor === monitor else { return }
+                guard self.cutStamp == stamp else { self.stopInterviewPreview(); return }
+                let position = monitor.engine.currentTime
+                let host = CMClockGetTime(clock)
+                if monitor.auditionSkipped || position < last - 0.12 { continuous = false }
+                if position > last + 0.55 {
+                    // A busy main queue can miss polls while the renderer plays
+                    // continuously. Only bridge that gap with independent sound
+                    // clock evidence at BOTH ends, never with a timer alone.
+                    let sound = monitor.engine.audio
+                    if let lo = sound.timelineTime(atHost:priorHost), let hi = sound.timelineTime(atHost:host) {
+                        continuous = continuous && abs(max(lo,range.lowerBound) - last) <= 0.12
+                            && abs(hi-position) <= 0.12 && position - last <= (host-priorHost).seconds + 0.12
+                    } else {
+                        continuous = false
+                    }
+                }
+                priorHost = host
+                last = position
+                if position > range.lowerBound + min(0.12,(range.upperBound-range.lowerBound)*0.45) {
+                    if !playing {
+                        playing = true
+                        if let id { self.interview.beganPreview(id) }
+                    }
+                    // Count a finished segment as soon as it is heard. Never
+                    // credit a seek, a partial excerpt, or a new draft version.
+                    if let id, continuous, position < range.upperBound {
+                        self.interview.completedPreview(id,range:range.lowerBound..<position)
+                    }
+                }
+                if position >= range.upperBound - 0.025 || (!monitor.isPlaying && monitor.playhead >= range.upperBound-0.05) {
+                    if let id, playing && continuous {
+                        self.interview.completedPreview(id, range:range)
+                        self.externalInterviews.complete(id,range:range)
+                    } else if let id, self.interview.draft?.key == id, !self.interview.canApply {
+                        self.interview.problem = ui("试听中断了，请重新播放草稿后再应用。","Playback was interrupted. Replay the draft before applying it.")
+                    }
+                    self.stopInterviewPreview(restoring:true)
+                    return
+                }
+                if !playing && Date().timeIntervalSince(began) > 12 {
+                    self.stopInterviewPreview(restoring:true)
+                    self.interview.problem = ui("播放器未能开始试听，请检查音视频是否在线。","Playback could not start. Check that the audio and video are available.")
+                    return
+                }
+            }
+        }
+    }
+}
+
+extension EditorModel {
+    /// Scratch document for legacy history and library import. No window, observers,
+    /// recovery slot or mutation of the active project's timeline.
+    func agentStaging() -> EditorModel {
+        let other = EditorModel(slot:UUID().uuidString,background:true,auditionMedia:media)
+        other.installingCut = true
+        other.book = book
+        other.eventFilter = eventFilter
+        other.project = project
+        other.fileURL = fileURL
+        return other
+    }
+
+    func commitImportedPool(_ stage: EditorModel, stamp: CutStamp, request: CutRequest,
+                            connected: () -> Bool) async throws -> CutReceipt {
+        try await startCut()
+        defer { cutInFlight = false }
+        guard connected(), stamp.projectID == edits.projectID else { throw MCPToolError("scope_mismatch") }
+        if let hit = try edits.replay(request) { return hit }
+        try validateCutStamp(stamp)
+        let original = document
+        // Imports persist across undo in the native editor. Never remove original files.
+        var p = project, updated = book, state = edits
+        p.usePool(of:stage.project)
+        updated.events = stage.book.events
+        let count = p.assets.count - project.assets.count
+        if p != project || updated.events != book.events { state.poolRevision += 1; state.advance(stamp.slot) }
+        else { state.sequence += 1 }
+        let result = receipt(request,in:state,target:stamp.slot,project:p,count:max(0,count),warnings:["library_import_persists"])
+        state.results[request.key] = result
+        let next = SavedDocument(project:p,library:updated,edits:state)
+        try await persistCut(next,from:original,check:{
+            guard connected() else { throw MCPToolError(ui("连接已关闭。","Connection closed.")) }
+        }) {
+            self.book = updated
+            self.project = p
+        }
+        return result
+    }
+
+    func commitPriorHistory(redo: Bool, stamp: CutStamp, request: CutRequest,
+                            connected: () -> Bool) async throws -> CutReceipt {
+        try await startCut()
+        defer { cutInFlight = false }
+        guard connected(), stamp.projectID == edits.projectID else { throw MCPToolError("scope_mismatch") }
+        if let hit = try edits.replay(request) { return hit }
+        try validateCutStamp(stamp)
+        guard redo ? !redoStack.isEmpty : !undoStack.isEmpty else { throw MCPToolError("没有可撤销或重做的步骤。") }
+        let stage = agentStaging(), original = document
+        stage.undoStack = undoStack; stage.redoStack = redoStack; stage.redoKnown = redoKnown
+        stage.droppedFromDisk = droppedFromDisk; stage.importingFolders = importingFolders
+        if redo { stage.redo() } else { stage.undo() }
+        let p = stage.project
+        try edits.checkLocks(project,p,slot:stamp.slot)
+        var state = edits
+        state.advance(stamp.slot)
+        if p.assets != project.assets || p.folders != project.folders || p.hiddenMedia != project.hiddenMedia ||
+            p.sourceCaptions != project.sourceCaptions || p.sourceBreaks != project.sourceBreaks || p.captionStylePresets != project.captionStylePresets { state.poolRevision += 1 }
+        let result = receipt(request,in:state,target:stamp.slot,project:p,count:p.clips.count)
+        state.results[request.key] = result
+        let next = SavedDocument(project:p,library:book,edits:state)
+        try await persistCut(next,from:original,check:{
+            guard connected() else { throw MCPToolError(ui("连接已关闭。","Connection closed.")) }
+        }) {
+            self.undoStack = stage.undoStack; self.redoStack = stage.redoStack; self.redoKnown = stage.redoKnown
+            self.project = p
+            self.didChange()
+        }
+        return result
     }
 }

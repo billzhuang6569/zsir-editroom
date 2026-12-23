@@ -26,7 +26,9 @@ struct WindowDropCatcher: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? {
             // Only while a drag from another app is over the window: the mouse button is down, but the event
             // isn't one of Editroom's own clicks or drags.
-            guard NSEvent.pressedMouseButtons & 1 != 0 else { return nil }
+            // pressedMouseButtons is global. A click in a different application
+            // must never turn a mouse-transparent window into a file drop target.
+            guard window?.ignoresMouseEvents == false, NSEvent.pressedMouseButtons & 1 != 0 else { return nil }
             // A Media clip being dragged over the track headers: caught, to hand to the timeline at its start. (A click
             // on a header's buttons is a mouse down or up, and passes through.)
             let inWindow = superview?.convert(point, to: nil) ?? point
