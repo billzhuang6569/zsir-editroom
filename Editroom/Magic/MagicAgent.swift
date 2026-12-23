@@ -62,13 +62,15 @@ final class MagicAgent: ObservableObject {
     /// What the AI is doing, for the Magic button.
     @Published private(set) var status: String?
     @Published var note: Note?
-    /// The Magic button's "what should it make?" popover is open.
-    @Published var asking = false
     /// Finished while the person was in another app: shown on the button until they come back.
     @Published private(set) var ready: String?
     /// The popover's tab, remembered.
     /// The prompt being typed in the Magic box, kept while it's closed and cleared when it's sent.
     @Published var prompt = ""
+    /// Conversation state consumed by the in-editor Agent chat surface.
+    private weak var chat: AgentConversation?
+    func owns(_ session: AgentConversation) -> Bool { chat === session }
+    @Published private(set) var liveText = ""
     @Published var tab: Tab = Tab(rawValue: UserDefaults.standard.string(forKey: "magicTab") ?? "") ?? .claude {
         didSet { UserDefaults.standard.set(tab.rawValue, forKey: "magicTab") }
     }
@@ -95,6 +97,7 @@ final class MagicAgent: ObservableObject {
 
     private var process: Process?
     private var stopped = false
+    private var runID = UUID()
     private var pending = Data()
     private var errorText = Data()
     private var draft: MCPDraft?
@@ -246,6 +249,9 @@ final class MagicAgent: ObservableObject {
             lines.append("What they asked for: \"\(ask)\"")
         }
         if let pointers, let said = pointing(pointers, request: ask, project: p) { lines.append(said) }
+        if ask.localizedCaseInsensitiveContains("断句") || ask.localizedCaseInsensitiveContains("字幕") || ask.localizedCaseInsensitiveContains("subtitle") {
+            lines.append("For semantic subtitle resegmentation, read get_transcript with words=true and use set_caption_splits once with the complete boundary list. Do not use set_captions edit for breaks. Keep every recognized word, its source timing and the existing caption style unchanged.")
+        }
         if hasEdit {
             lines.append(String(format: """
             The timeline already has an edit (%d clips, about %.0f seconds). Work on that edit: change it to do what they \
@@ -428,11 +434,11 @@ final class MagicAgent: ObservableObject {
 
     // MARK: Running
 
-    func start(request: String, with kind: Kind, model: EditorModel) {
-        start(request: request, with: kind, model: model, pointers: nil)
+    func start(request: String, with kind: Kind, model: EditorModel, conversation: AgentConversation? = nil) {
+        start(request: request, with: kind, model: model, pointers: nil, conversation: conversation)
     }
 
-    private func start(request: String, with kind: Kind, model: EditorModel, pointers given: MagicPointers?) {
+    private func start(request: String, with kind: Kind, model: EditorModel, pointers given: MagicPointers?, conversation: AgentConversation?) {
         guard !running, !MagicShow.isRunning else { return }
         // Disconnected in AI Agents means Magic doesn't use it either.
         AgentConnect.shared.refresh()
@@ -447,21 +453,45 @@ final class MagicAgent: ObservableObject {
         lastRun = (request, kind, pointers)
         // Nothing plays while the AI works out the edit.
         model.pause()
+        let expected = model.cutStamp
+        runID = UUID()
+        let current = runID
         stopped = false
         running = true
         agent = kind
         note = nil
+        let cleanedRequest = request.trimmingCharacters(in: .whitespacesAndNewlines)
+        chat = conversation
+        if given == nil { chat?.begin(cleanedRequest, kind: kind) }
+        liveText = ""
         status = "\(kind.name) is starting"
         started = Date()
         runDetail = modelLabel(for: kind)
         log("MAGIC AI \(kind.rawValue) request \"\(request)\"")
         Task {
-            guard await serverReady() else {
+            let ready = await serverReady()
+            guard current == runID, !stopped else { return }
+            guard ready else {
                 alert("Couldn't start Magic", "Editroom couldn't open its connection for \(kind.name).")
                 return done()
             }
-            guard await signIn(kind, cli) else { return done() }
-            guard !stopped, let endpoint = MCPServer.shared.localEndpoint else { return done() }
+            let signedIn = await signIn(kind, cli)
+            guard current == runID, !stopped else { return }
+            guard signedIn else {
+                chat?.interrupt(failed: true)
+                return done()
+            }
+            guard !stopped, let endpoint = MCPServer.shared.localEndpoint else {
+                chat?.interrupt(failed: true)
+                return done()
+            }
+            do {
+                try model.validateCutStamp(expected)
+                guard connected(kind) else { throw MCPToolError("连接已关闭。") }
+            } catch {
+                done()
+                return alert("无法开始剪辑", InterviewSession.message(error))
+            }
             let d = MCPDraft.open(model.project, model: model)
             d.playhead = pointers.playhead
             draft = d
@@ -475,6 +505,7 @@ final class MagicAgent: ObservableObject {
     /// Stops the AI (or, once it's finished, its edit from being played), with nothing changed.
     func stop() {
         MagicThinking.current?.end()
+        if running || MagicShow.isRunning { chat?.interrupt() }
         stopped = true
         ready = nil
         process?.terminate()
@@ -644,21 +675,23 @@ final class MagicAgent: ObservableObject {
         errorText = Data()
         lastMessage = ""
         failure = nil
+        let current = runID
         output.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             // At the end, stop listening, or this is called again and again.
             if data.isEmpty { handle.readabilityHandler = nil; return }
-            Task { @MainActor in self.read(data, kind) }
+            Task { @MainActor in if current == self.runID && !self.stopped { self.read(data, kind) } }
         }
         errors.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil; return }
-            Task { @MainActor in self.errorText.append(data.prefix(20_000)) }
+            Task { @MainActor in if current == self.runID { self.errorText.append(data.prefix(max(0,20_000 - self.errorText.count))) } }
         }
         p.terminationHandler = { proc in
             Task { @MainActor in
                 // Let the last lines of output land first.
                 try? await Task.sleep(nanoseconds: 300_000_000)
+                guard self.runID == current else { return }
                 self.finish(code: proc.terminationStatus)
             }
         }
@@ -702,6 +735,7 @@ final class MagicAgent: ObservableObject {
             }
             if let text = content.last(where: { $0["type"] as? String == "text" })?["text"] as? String, !text.isEmpty {
                 lastMessage = text
+                liveText = text
             }
         default: break
         }
@@ -714,7 +748,7 @@ final class MagicAgent: ObservableObject {
         case ("item.started", "mcp_tool_call"):
             toolCalled(item["tool"] as? String ?? "")
         case ("item.completed", "agent_message"):
-            if let text = item["text"] as? String, !text.isEmpty { lastMessage = text }
+            if let text = item["text"] as? String, !text.isEmpty { lastMessage = text; liveText = text }
         case ("turn.failed", _):
             failure = ((json["error"] as? [String: Any])?["message"] as? String) ?? "ChatGPT stopped."
         case ("error", _):
@@ -733,6 +767,7 @@ final class MagicAgent: ObservableObject {
             }
             if step["step_type"] as? String == "agent_response", let text = step["text_delta"] as? String {
                 lastMessage = step["state"] as? String == "DONE" && lastMessage.isEmpty ? text : lastMessage + text
+                liveText = lastMessage
             }
         case "result":
             guard let result = json["result"] as? [String: Any] else { return }
@@ -749,6 +784,7 @@ final class MagicAgent: ObservableObject {
     private func toolCalled(_ tool: String) {
         guard let kind = agent else { return }
         log("MAGIC AI tool \(tool)")
+        chat?.record(tool.replacingOccurrences(of: "mcp__zsir-editroom__", with: ""))
         status = "\(kind.name) is " + Self.doing(tool)
     }
 
@@ -782,23 +818,23 @@ final class MagicAgent: ObservableObject {
         let stderr = String(data: errorText, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         log(String(format: "MAGIC AI finished code %d in %.0fs, %d tool calls, %d edits; said: %@", code, seconds,
                    draft?.calls ?? 0, edits.count, lastMessage))
-        if edits.isEmpty { MagicThinking.current?.end() }
-        if edits.isEmpty, failure != nil || code != 0, Self.signInExpired(failure ?? "") || Self.signInExpired(stderr) {
+        if edits.isEmpty || failure != nil || code != 0 { MagicThinking.current?.end() }
+        if failure != nil || code != 0, Self.signInExpired(failure ?? "") || Self.signInExpired(stderr) {
             log("MAGIC AI failure: signed out \(failure ?? "") \(stderr.suffix(400))")
             return signInAgain(kind)
         }
-        if let failure, edits.isEmpty {
+        if let failure {
             log("MAGIC AI failure: \(failure) \(stderr.suffix(400))")
             return alert("\(kind.name) couldn't make the edit", String(failure.prefix(600)))
         }
-        if edits.isEmpty, code != 0 {
+        if code != 0 {
             log("MAGIC AI failure: exit \(code) \(stderr.suffix(400))")
             return alert("\(kind.name) couldn't make the edit", String((stderr.isEmpty ? "It stopped (code \(code))." : stderr).suffix(600)))
         }
         let said = lastMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         // Played now, even from another app: it doesn't wait to be watched (the Dock icon bounces to say so).
-        if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
-        reveal(kind, edits, said)
+        if !TestRuntime.background && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+        reveal(kind, draft, said)
     }
 
     /// The program's sign-in has run out or been turned down (issue #25): "401", "OAuth access token has expired",
@@ -811,7 +847,7 @@ final class MagicAgent: ObservableObject {
 
     /// Signs in again, in the browser, with the same program Magic runs, and asks again.
     private func signInAgain(_ kind: Kind) {
-        if kind == .gemini { return askToSignInToAntigravity() }
+        if kind == .gemini { chat?.interrupt(failed: true); return askToSignInToAntigravity() }
         let ask = EditroomAlert()
         ask.messageText = "Sign in to \(kind.name) again"
         ask.informativeText = kind == .claude
@@ -820,7 +856,7 @@ final class MagicAgent: ObservableObject {
         ask.addButton(withTitle: "Sign In")
         ask.addButton(withTitle: "Cancel")
         guard ask.runModal() == .alertFirstButtonReturn,
-              let cli = kind.cli else { return }
+              let cli = kind.cli else { chat?.interrupt(failed: true); return }
         let retry = lastRun
         running = true
         stopped = false
@@ -835,41 +871,63 @@ final class MagicAgent: ObservableObject {
             }
             log("MAGIC AI signed in again; asking again")
             if let retry, retry.kind == kind, let model {
-                start(request: retry.request, with: kind, model: model, pointers: retry.pointers)
+                start(request: retry.request, with: kind, model: model, pointers: retry.pointers, conversation: chat)
             }
         }
     }
 
-    /// Plays the AI's edits onto the timeline with the swarm, then shows what it said.
-    private func reveal(_ kind: Kind, _ edits: [MagicEdit], _ said: String) {
-        guard !stopped else { return }
-        guard let model, !edits.isEmpty else {
-            note = Note(agent: kind, text: said.isEmpty ? "\(kind.name) didn't change anything." : said, changed: false, detail: noteDetail)
+    /// A panel request always returns to the same conversation. Other commands
+    /// (e.g. caption segmentation) retain their existing result note.
+    private func deliver(_ result: Note) {
+        if let chat, let model {
+            chat.finish(result, stamp: model.lastEdit)
+            chat.unread = !model.agentPanelOpen || PanelLayout.shared.inspectorCollapsed || Workspace.shared.active !== model
             return
         }
-        // Played onto the timeline as it is now (in case it changed while the AI was thinking).
-        // Shown as its result (every new clip flying in at once, like Local), not step by step as it worked.
-        let plan = MCPDraft.resultPlan(base: model.project, edits: edits)
-        log("MAGIC AI playing \(plan.tasks.count) edits")
+        note = result
+    }
+
+    /// Honor the document and slot captured before starting the CLI. Commit once, then
+    /// let the swarm illustrate the receipt without rewriting or rebasing the project.
+    private func reveal(_ kind: Kind, _ proposal: MCPDraft?, _ said: String) {
+        guard !stopped else { return }
+        guard let model, let proposal, !proposal.edits.isEmpty || !proposal.downloads.isEmpty else {
+            deliver(Note(agent: kind, text: said.isEmpty ? "时间线没有改动。" : said, changed: false, detail: noteDetail))
+            return
+        }
+        let current = runID
+        let plan = MCPDraft.resultPlan(base:proposal.base, edits:proposal.edits)
         let detail = noteDetail
-        let play = { [weak self] in
-            guard self?.stopped == false else { return }
-            // The same multicolour swarm as Local's: who made it is said before (the thinking show) and after (the note).
-            let shown = MagicShow.play(model: model, plan: plan) { [weak self] in
-                self?.note = Note(agent: kind, text: said, changed: true, detail: detail)
+        running = true
+        status = "正在核对并保存剪辑…"
+        Task {
+            do {
+                _ = try await proposal.commit(to:model,by:kind.rawValue,operation:current.uuidString) {
+                    self.runID == current && !self.stopped && self.model === model && self.connected(kind)
+                }
+            } catch {
+                guard current == runID else { return }
+                MagicThinking.current?.end()
+                done()
+                if !stopped { alert("未能应用本轮剪辑", InterviewSession.message(error)) }
+                return
             }
-            if !shown {
-                model.mutate { p in for e in edits { e.apply(&p, 1) } }
-                self?.note = Note(agent: kind, text: said, changed: true, detail: detail)
+            guard current == runID else { return }
+            done()
+            let finish = { [weak self] in
+                guard let self, self.runID == current else { return }
+                self.deliver(Note(agent:kind,text:said,changed:true,detail:detail))
             }
+            guard !model.isBackground, !plan.tasks.isEmpty else {
+                MagicThinking.current?.end()
+                return finish()
+            }
+            if let thinking = MagicThinking.current {
+                MagicShow.fit(model:model,plan:plan)
+                thinking.handOver()
+            }
+            if !MagicShow.play(model:model,plan:plan,alreadyCommitted:true,done:finish) { finish() }
         }
-        // The thinking show hands over to the swarm, which sets off as it fades: the timeline laid out
-        // for the finished cut first, so the sketched clips move with it to where they'll land.
-        if let thinking = MagicThinking.current {
-            MagicShow.fit(model: model, plan: plan)
-            thinking.handOver()
-        }
-        play()
     }
 
     private var noteDetail: String {
@@ -877,6 +935,7 @@ final class MagicAgent: ObservableObject {
     }
 
     private func alert(_ title: String, _ text: String) {
+        chat?.interrupt(failed: true)
         let a = EditroomAlert()
         a.messageText = title
         a.informativeText = text

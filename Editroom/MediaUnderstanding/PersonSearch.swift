@@ -15,8 +15,9 @@ enum PersonSearch {
     }
 
     static func find(reference: MediaAsset, referenceTime: Double?, candidates: [MediaAsset], maximumAssets: Int = 200) async -> [Match]? {
-        guard let referenceImage = await image(for: reference, at: referenceTime),
-              let referencePrints = facePrints(referenceImage), !referencePrints.isEmpty else { return nil }
+        guard let referenceImage = await image(for: reference, at: referenceTime) else { return nil }
+        let referencePrints = facePrints(referenceImage)
+        guard !referencePrints.isEmpty else { return nil }
         var matches: [Match] = []
         for asset in candidates.prefix(maximumAssets) where asset.id != reference.id && asset.kind != .audio {
             let times = FrameRequest.times(duration: asset.duration, frames: 8)
@@ -75,8 +76,8 @@ enum PersonSearch {
 
     private static func facePrints(_ image: CGImage) -> [VNFeaturePrintObservation] {
         let faceRequest = VNDetectFaceRectanglesRequest()
-        guard (try? VNImageRequestHandler(cgImage: image).perform([faceRequest])) != nil,
-              let faces = faceRequest.results, !faces.isEmpty else { return [] }
+        guard (try? VNImageRequestHandler(cgImage: image).perform([faceRequest])) != nil else { return [] }
+        guard let faces = faceRequest.results, !faces.isEmpty else { return [] }
         let width = CGFloat(image.width), height = CGFloat(image.height)
         return faces.compactMap { face in
             let b = face.boundingBox

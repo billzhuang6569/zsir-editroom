@@ -4,13 +4,63 @@ import Foundation
 /// so a later readback can match clips without relying on display names. Unsupported native effects
 /// remain in the handoff report instead of being silently flattened.
 enum ZsirNLEExporters {
+    static func plan(_ p: Project, profile: ZsirNLEProfile, projectID: String = "unsaved-project") -> ZsirHandoffReport {
+        let roomURL = URL(fileURLWithPath: "/unsaved.room")
+        let sidecar = ZsirProjectAdapter.makeSidecar(from: p, roomURL: roomURL)
+        let sidecarClips = Dictionary(uniqueKeysWithValues: sidecar.timeline.clips.map { ($0.id, $0) })
+        let snapshots = p.clips.sorted { $0.id.uuidString < $1.id.uuidString }.map { clip in
+            var flags: [String] = []
+            if clip.isReversed { flags.append("reversed") }
+            if clip.isFreeze { flags.append("freeze") }
+            if clip.ramp != nil { flags.append("speed_ramp") }
+            if abs(clip.speed - 1) > 0.0001 { flags.append("constant_speed") }
+            if clip.linkID != nil { flags.append("linked_clip") }
+            if clip.transitionIn != nil { flags.append("transition_in") }
+            if clip.captioned == true { flags.append("captions") }
+            if clip.kind == .text { flags.append("title") }
+            if clip.isTransformable, let transform = clip.transform, !transform.isIdentity { flags.append("transform") }
+            if clip.grade != nil || clip.mask != nil || clip.greenScreen != nil || clip.blend != nil || clip.eq != nil || clip.voiceIsolation != nil { flags.append("effects") }
+            if clip.kind == .audio || clip.kind == .video || clip.kind == .image {
+                let path = p.asset(clip.assetID)?.path
+                if path.map({ FileManager.default.isReadableFile(atPath: $0) && !URL(fileURLWithPath: $0).hasDirectoryPath }) != true {
+                    flags.append("offline_media")
+                }
+            }
+            if let sidecarClip = sidecarClips["clip_\(clip.id.uuidString.lowercased())"], let nativeFlags = sidecarClip.lossFlags {
+                flags.append(contentsOf: nativeFlags)
+            }
+            flags = Array(Set(flags)).sorted()
+            return ZsirHandoffClipSnapshot(id: clip.id.uuidString,
+                                           startFrame: sidecarClips["clip_\(clip.id.uuidString.lowercased())"]?.startFrame ?? 0,
+                                           endFrame: {
+                                               guard let value = sidecarClips["clip_\(clip.id.uuidString.lowercased())"] else { return 0 }
+                                               return value.startFrame + value.durationFrames
+                                           }(),
+                                           lossFlags: flags)
+        }
+        return ZsirHandoffPlanner.report(projectID: projectID, profile: profile, clips: snapshots)
+    }
+
+    static func check(_ p: Project, profile: ZsirNLEProfile, acceptWarnings: Bool) throws {
+        guard !p.clips.isEmpty, p.fps.isFinite, p.fps > 0 else { throw Failure.blocked("时间线为空或帧率无效。") }
+        let report = plan(p, profile: profile)
+        if let issue = report.issues.first(where: { $0.severity == .error }) {
+            throw Failure.blocked(issue.message + issue.recovery)
+        }
+        if report.warningCount > 0 && !acceptWarnings {
+            throw Failure.blocked("交接前请先确认 \(report.warningCount) 项兼容性提示。")
+        }
+    }
+
     enum Failure: LocalizedError {
+        case blocked(String)
         case unsupportedProfile
         case missingMedia(String)
         case existingFile(URL)
 
         var errorDescription: String? {
             switch self {
+            case .blocked(let reason): return reason
             case .unsupportedProfile: return "这个交接 profile 没有可用的导出器。"
             case .missingMedia(let name): return "交接素材不存在：\(name)"
             case .existingFile(let url): return "目标文件已经存在，为避免覆盖而停止：\(url.path)"
@@ -19,7 +69,8 @@ enum ZsirNLEExporters {
     }
 
     static func write(project: Project, title: String, profile: ZsirNLEProfile, to url: URL,
-                      projectID: String = "unsaved-project") throws {
+                      projectID: String = "unsaved-project", acceptWarnings: Bool = false) throws {
+        try check(project, profile: profile, acceptWarnings: acceptWarnings)
         var isDirectory: ObjCBool = false
         guard !FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
             throw Failure.existingFile(url)
@@ -57,10 +108,15 @@ enum ZsirNLEExporters {
         let clipByID = Dictionary(uniqueKeysWithValues: zip(project.clips, sidecar.timeline.clips).map { ($0.0.id, ($0.0, $0.1)) })
         let tracks = try sidecar.timeline.tracks.sorted { $0.kind == $1.kind ? $0.index < $1.index : $0.kind == "video" }
             .map { track throws -> [String: Any] in
-                let clips = project.clips.filter { $0.trackID.uuidString.lowercased() == track.id.replacingOccurrences(of: "trk_", with: "") }
-                    .sorted { $0.start == $1.start ? $0.id.uuidString < $1.id.uuidString : $0.start < $1.start }
+                let trackClips = project.clips.filter {
+                    $0.trackID.uuidString.lowercased() == track.id.replacingOccurrences(of: "trk_", with: "")
+                }
+                let clips = trackClips.sorted { (left: Clip, right: Clip) -> Bool in
+                    if left.start == right.start { return left.id.uuidString < right.id.uuidString }
+                    return left.start < right.start
+                }
                 var children: [[String: Any]] = []
-                var cursor = 0
+                var cursor: Int64 = 0
                 for clip in clips {
                     guard let pair = clipByID[clip.id] else { continue }
                     let native = pair.0, zclip = pair.1
@@ -69,15 +125,21 @@ enum ZsirNLEExporters {
                     }
                     guard let mediaID = zclip.mediaID, let media = mediaByID[mediaID] else {
                         if native.assetID != nil { throw Failure.missingMedia(native.id.uuidString) }
+                        // Titles and solids have no external media reference in OTIO. Emit their
+                        // occupied range as an explicit gap so later clips keep their timeline position.
+                        children.append(["OTIO_SCHEMA": "Gap.1", "source_range": range(start: 0, duration: zclip.durationFrames, rate: sidecar.timeline.frameRate)])
+                        cursor = max(cursor, zclip.startFrame + zclip.durationFrames)
                         continue
                     }
                     let sourceRate = zclip.sourceFrameRate ?? media.frameRate
-                    let sourceDuration = max(1, Int64((Double(zclip.durationFrames)
-                                                       * Double(sidecar.timeline.frameRate.denominator)
-                                                       / Double(sidecar.timeline.frameRate.numerator)
-                                                       * Double(max(0.001, abs(native.speed)))
-                                                       * Double(sourceRate.numerator)
-                                                       / Double(sourceRate.denominator)).rounded()))
+                    let timelineSeconds = Double(zclip.durationFrames)
+                        * Double(sidecar.timeline.frameRate.denominator)
+                        / Double(sidecar.timeline.frameRate.numerator)
+                    let sourceFrames = timelineSeconds
+                        * Double(max(0.001, abs(native.speed)))
+                        * Double(sourceRate.numerator)
+                        / Double(sourceRate.denominator)
+                    let sourceDuration = max(1, Int64(sourceFrames.rounded()))
                     var effects: [[String: Any]] = []
                     if native.isFreeze {
                         effects.append(["OTIO_SCHEMA": "FreezeFrame.1", "name": "", "effect_name": "FreezeFrame", "enabled": true, "time_scalar": 0])
@@ -85,7 +147,9 @@ enum ZsirNLEExporters {
                         effects.append(["OTIO_SCHEMA": "LinearTimeWarp.1", "name": "", "effect_name": "LinearTimeWarp", "enabled": true, "time_scalar": native.speed])
                     }
                     var metadata: [String: Any] = ["clip_id": zclip.id, "occurrence_id": zclip.occurrenceID,
-                                                    "media_id": media.id, "track_id": zclip.trackID]
+                                                    "media_id": media.id, "track_id": zclip.trackID,
+                                                    "timeline_start_frame": zclip.startFrame,
+                                                    "timeline_duration_frames": zclip.durationFrames]
                     if let linkID = native.linkID { metadata["link_id"] = linkID.uuidString.lowercased() }
                     children.append([
                         "OTIO_SCHEMA": "Clip.2", "name": media.name,
@@ -120,7 +184,7 @@ enum ZsirNLEExporters {
                                                      roomURL: URL(fileURLWithPath: "\(title.isEmpty ? "Untitled" : title).room"))
         let mediaByID = Dictionary(uniqueKeysWithValues: sidecar.media.map { ($0.id, $0) })
         let rate = sidecar.timeline.frameRate
-        let totalFrames = project.clips.reduce(0) { current, clip in
+        let totalFrames: Int64 = project.clips.reduce(Int64(0)) { current, clip in
             let end = clip.end.isFinite ? max(0, clip.end) : 0
             return max(current, Int64((end * Double(rate.numerator) / Double(rate.denominator)).rounded()))
         }
@@ -167,6 +231,27 @@ enum ZsirNLEExporters {
         }
         xml += "    </media>\n  </sequence>\n</xmeml>\n"
         return xml
+    }
+
+    /// Audio clips that the FCPXML writer folds into a linked video asset-clip. Readback uses the
+    /// same set so a legitimate merged audio item is not reported as missing.
+    static func consumedLinkedAudioIDs(_ project: Project) -> Set<UUID> {
+        var consumed = Set<UUID>()
+        let audioClips = project.clips.filter { $0.kind == .audio }
+        for video in project.clips where video.kind == .video {
+            guard let link = video.linkID, let assetID = video.assetID,
+                  let audio = audioClips.first(where: {
+                      $0.linkID == link && $0.assetID == assetID && !consumed.contains($0.id)
+                          && abs($0.start - video.start) < 1e-4
+                          && abs($0.duration - video.duration) < 1e-4
+                          && abs($0.sourceStart - video.sourceStart) < 1e-4
+                          && abs($0.speed - video.speed) < 1e-4
+                          && $0.playsBackwards == video.playsBackwards
+                          && !$0.isFreeze && !video.isFreeze
+                  }) else { continue }
+            consumed.insert(audio.id)
+        }
+        return consumed
     }
 
     private static func rationalTime(value: Int64, rate: ZsirFrameRate) -> [String: Any] {

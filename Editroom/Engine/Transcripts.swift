@@ -8,10 +8,59 @@ import Speech
 /// on-device speech recognition), in the background after import, and kept on disk, so Magic and Media
 /// search can use it at once and nothing is sent anywhere.
 struct Transcript: Codable, Equatable {
-    struct Word: Codable, Equatable {
+    struct Word: Codable, Hashable {
         var start: Double
         var end: Double
         var text: String
+        /// Original source anchor across unambiguous ASR refinements. Never a seek time.
+        var identityUs: Int64? = nil
+        var speaker: String? = nil
+        var confidence: Double? = nil
+        var uncertainSource: Bool? = nil
+        var sourceUs: Int64? {
+            guard start.isFinite, abs(start) < 1e10 else { return nil }
+            return Int64((start * 1e6).rounded())
+        }
+    }
+
+    /// Match only within one source and one time neighbourhood. A repeated syllable
+    /// never borrows the identity of a different occurrence. The actual timing is
+    /// always that of the latest recognition, invalidating proposals made before it.
+    static func carryingAnchors(_ next: [Word], from old: [Word]) -> [Word] {
+        guard !old.isEmpty, !next.isEmpty else { return next }
+        var index = [Int64:[Int]]()
+        for (i,w) in old.enumerated() {
+            if let us = w.sourceUs { index[us / 150000,default:[]].append(i) }
+        }
+        var out = next
+        var proposals = [Int:Int](), uses = [Int:Int]()
+        func neighbour(_ words: [Word], _ i: Int) -> String? { words.indices.contains(i) ? words[i].text : nil }
+        for (n,w) in next.enumerated() {
+            guard let us = w.sourceUs, w.end.isFinite else { continue }
+            let k = us / 150000
+            let near = (k-1...k+1).flatMap { index[$0] ?? [] }.filter {
+                abs(old[$0].start-w.start) <= 0.15 && abs(old[$0].end-w.end) <= 0.25 && old[$0].text == w.text
+            }
+            var choices = near
+            if choices.count > 1 {
+                choices = choices.filter { i in
+                    neighbour(old,i-1) == neighbour(next,n-1) && neighbour(old,i+1) == neighbour(next,n+1)
+                }
+            }
+            if choices.count == 1 {
+                proposals[n] = choices[0]
+                uses[choices[0],default:0] += 1
+            } else if !near.isEmpty {
+                out[n].identityUs = -abs(us)-1
+            }
+        }
+        for (n,i) in proposals {
+            if uses[i] == 1 {
+                let original = old[i].identityUs ?? old[i].sourceUs
+                out[n].identityUs = original == next[n].sourceUs ? nil : original
+            } else if let us = next[n].sourceUs { out[n].identityUs = -abs(us)-1 }
+        }
+        return out
     }
 
     var words: [Word]
@@ -192,9 +241,21 @@ final class Transcripts: ObservableObject {
     /// cache used by captions, search and MCP planning. The source media remains untouched.
     func install(_ transcript: Transcript, for url: URL) {
         guard !transcript.words.isEmpty else { return }
-        made[url.path] = transcript
+        var anchored = transcript
+        anchored.words = Transcript.carryingAnchors(transcript.words,from:self.transcript(for:url)?.words ?? [])
+        made[url.path] = anchored
         states[url.path] = .ready
-        save(transcript, for: url)
+        save(anchored, for: url)
+    }
+
+    /// Replaces a cached transcript, including with an empty result. Caption recognition uses this
+    /// when one mixed timeline pass proves that a source clip has no speech in its audible range.
+    func replace(_ transcript: Transcript, for url: URL) {
+        var anchored = transcript
+        anchored.words = Transcript.carryingAnchors(transcript.words,from:self.transcript(for:url)?.words ?? [])
+        made[url.path] = anchored
+        states[url.path] = .ready
+        save(anchored, for: url)
     }
 
     func state(for url: URL) -> State? { made[url.path] != nil ? .ready : states[url.path] }
@@ -297,7 +358,7 @@ final class Transcripts: ObservableObject {
     private func load(_ url: URL) -> Transcript? {
         guard let data = try? Data(contentsOf: file(for: url)), let t = try? JSONDecoder().decode(Transcript.self, from: data) else { return nil }
         // Heard in another language than the one now set (or the Mac's): heard again.
-        if !t.language.isEmpty, let now = currentLanguage, t.language != now { return nil }
+        if !t.language.isEmpty, let now = currentLanguage, Locale(identifier: t.language).identifier(.bcp47) != Locale(identifier: now).identifier(.bcp47) { return nil }
         made[url.path] = t
         return t
     }

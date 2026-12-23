@@ -7,9 +7,37 @@ struct ZsirSubtitleCue: Codable, Equatable, Hashable {
     let startMilliseconds: Int64
     let endMilliseconds: Int64
     let text: String
+    /// Optional word timing used by the renderer for Jianying-style highlight and reveal. Older
+    /// manifests omit this field and continue to render the complete cue as one line.
+    let words: [ZsirSubtitleWord]
 
-    init(id: String, startMilliseconds: Int64, endMilliseconds: Int64, text: String) {
+    init(id: String, startMilliseconds: Int64, endMilliseconds: Int64, text: String,
+         words: [ZsirSubtitleWord] = []) {
         self.id = id
+        self.startMilliseconds = max(0, startMilliseconds)
+        self.endMilliseconds = max(self.startMilliseconds + 1, endMilliseconds)
+        self.text = text
+        self.words = words
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, startMilliseconds, endMilliseconds, text, words }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(String.self, forKey: .id),
+                  startMilliseconds: try c.decode(Int64.self, forKey: .startMilliseconds),
+                  endMilliseconds: try c.decode(Int64.self, forKey: .endMilliseconds),
+                  text: try c.decode(String.self, forKey: .text),
+                  words: try c.decodeIfPresent([ZsirSubtitleWord].self, forKey: .words) ?? [])
+    }
+}
+
+struct ZsirSubtitleWord: Codable, Equatable, Hashable {
+    let startMilliseconds: Int64
+    let endMilliseconds: Int64
+    let text: String
+
+    init(startMilliseconds: Int64, endMilliseconds: Int64, text: String) {
         self.startMilliseconds = max(0, startMilliseconds)
         self.endMilliseconds = max(self.startMilliseconds + 1, endMilliseconds)
         self.text = text
@@ -35,7 +63,14 @@ struct ZsirSubtitleStyle: Codable, Equatable, Hashable {
     var reveal = false
     var highlight = true
     var shadowBlur = 14.0
+    var shadowSpread = 0.0
     var shadowDistance = 5.0
+    /// Optional rounded background behind each cue. Optional keeps manifests made
+    /// before the BG control readable.
+    var background: Bool? = false
+    var backgroundColor: String? = "#000000"
+    var backgroundOpacity: Double? = 0.68
+    var backgroundCornerRadius: Double? = 14
 }
 
 struct ZsirSubtitleFrameRate: Codable, Equatable, Hashable {
@@ -75,22 +110,49 @@ struct ZsirSubtitleOverlayManifest: Codable, Equatable {
     let pixelFormat: String
     let transparent: Bool
     let audio: Bool
+    /// Total render duration in integer milliseconds. Keeping this in the contract makes the
+    /// renderer independent from the current timeline and avoids a floating-point frame count.
+    let durationMilliseconds: Int64
     let style: ZsirSubtitleStyle
     let cues: [ZsirSubtitleCue]
 
     init(projectID: String, width: Int, height: Int, frameRate: ZsirSubtitleFrameRate,
-         style: ZsirSubtitleStyle, cues: [ZsirSubtitleCue]) {
+         style: ZsirSubtitleStyle, cues: [ZsirSubtitleCue], durationMilliseconds: Int64? = nil) {
         self.schema = Self.schema
         self.projectID = projectID
         self.width = width
         self.height = height
         self.frameRate = frameRate
         self.codec = "prores4444"
-        self.pixelFormat = "yuva444p10le"
+        // Apple's ProRes 4444 writer emits a 12-bit YUVA stream on current macOS codecs.
+        self.pixelFormat = "yuva444p12le"
         self.transparent = true
         self.audio = false
         self.style = style
         self.cues = cues.sorted { $0.startMilliseconds == $1.startMilliseconds ? $0.id < $1.id : $0.startMilliseconds < $1.startMilliseconds }
+        self.durationMilliseconds = max(1, durationMilliseconds ?? cues.map(\.endMilliseconds).max() ?? 1)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schema, projectID, width, height, frameRate, codec, pixelFormat, transparent, audio
+        case durationMilliseconds, style, cues
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try c.decode(String.self, forKey: .schema)
+        projectID = try c.decode(String.self, forKey: .projectID)
+        width = try c.decode(Int.self, forKey: .width)
+        height = try c.decode(Int.self, forKey: .height)
+        frameRate = try c.decode(ZsirSubtitleFrameRate.self, forKey: .frameRate)
+        codec = try c.decode(String.self, forKey: .codec)
+        pixelFormat = try c.decode(String.self, forKey: .pixelFormat)
+        transparent = try c.decode(Bool.self, forKey: .transparent)
+        audio = try c.decode(Bool.self, forKey: .audio)
+        style = try c.decode(ZsirSubtitleStyle.self, forKey: .style)
+        cues = try c.decode([ZsirSubtitleCue].self, forKey: .cues)
+        durationMilliseconds = max(1, try c.decodeIfPresent(Int64.self, forKey: .durationMilliseconds)
+                                   ?? cues.map(\.endMilliseconds).max() ?? 1)
     }
 }
 
@@ -106,7 +168,7 @@ enum ZsirSubtitleExport {
         let style = manifest.style
         let primary = assColor(style.textColor)
         let outline = assColor(style.outlineColor)
-        let shadow = style.shadow ? max(0, Int(style.shadowDistance.rounded())) : 0
+        let shadow = style.shadow ? max(0, Int((style.shadowDistance + style.shadowSpread).rounded())) : 0
         let border = style.outline ? max(0, Int(style.outlineWidth.rounded())) : 0
         // ASS's 1/2/3 anchors are bottom aligned. CaptionStyle.positionY is measured from the top,
         // so its equivalent bottom margin is the remaining distance to the lower edge.
@@ -115,11 +177,14 @@ enum ZsirSubtitleExport {
         let font = style.fontFamily == "system" ? "Helvetica Neue" : style.fontFamily
         let bold = style.bold ? -1 : 0
         let tracking = String(format: "%.2f", style.tracking)
-        let shadowAlpha = max(0, min(255, Int(((1 - style.shadowOpacity) * 255).rounded())))
+        let borderStyle = style.background == true ? 3 : 1
+        let back = style.backgroundColor ?? "#000000"
+        let backAlpha = max(0, min(255, Int(((1 - (style.backgroundOpacity ?? 0.68)) * 255).rounded())))
+        let backColour = assColor(back).replacingOccurrences(of: "&H00", with: "&H\(String(format: "%02X", backAlpha))")
         let header = [
             "[Script Info]", "ScriptType: v4.00+", "PlayResX: \(manifest.width)", "PlayResY: \(manifest.height)", "WrapStyle: 2", "",
             "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            "Style: Default,\(font),\(style.fontSize),\(primary),\(assColor(style.highlightColor)),\(outline),&H\(String(format: "%02X", shadowAlpha))000000&,\(bold),0,0,0,100,100,\(tracking),0,1,\(border),\(shadow),\(alignment),40,40,\(marginY),1", "",
+            "Style: Default,\(font),\(style.fontSize),\(primary),\(assColor(style.highlightColor)),\(outline),\(backColour),\(bold),0,0,0,100,100,\(tracking),0,\(borderStyle),\(border),\(shadow),\(alignment),40,40,\(marginY),1", "",
             "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         ]
         let x = max(0, min(manifest.width, Int((Double(manifest.width) * style.positionX).rounded())))
@@ -145,7 +210,7 @@ enum ZsirSubtitleExport {
         return String(format: "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
     }
 
-    private static func assTime(_ milliseconds: Int64) -> String {
+    static func assTime(_ milliseconds: Int64) -> String {
         let total = max(0, milliseconds)
         let hours = total / 3_600_000
         let minutes = (total / 60_000) % 60
@@ -161,7 +226,7 @@ enum ZsirSubtitleExport {
         return String(format: "&H00%02X%02X%02X", b, g, r)
     }
 
-    private static func assText(_ value: String) -> String {
+    static func assText(_ value: String) -> String {
         value.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "{", with: "\\{" )
             .replacingOccurrences(of: "}", with: "\\}")

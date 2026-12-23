@@ -1,38 +1,52 @@
 import SwiftUI
 import AppKit
 
-/// The open projects, as tabs across the title bar, each as wide as its name (up to a limit), with + for a
+/// The current library’s open timelines, as tabs across the title bar, each as wide as its name (up to a limit), with + for a
 /// new one. Only the tab in front has a pill; the others are just their names until hovered. With more than
-/// fit, they shrink evenly and their names are cut short. One project shows just its name.
+/// fit, they shrink evenly and their names are cut short. Each timeline keeps its film icon.
 struct TabStrip: View {
     @ObservedObject var workspace: Workspace
     @State private var frames: [String: CGRect] = [:]
-    @GestureState private var drag: TabDrag?
+    @State private var drag: TabDrag?
 
     /// Narrower than this, tabs are put in the "more tabs" menu instead.
-    static let minTab: CGFloat = 84
+    static let minTab: CGFloat = 108
     private static let spacing: CGFloat = 2
     private static let plusWidth: CGFloat = 26
-    private static let moreWidth: CGFloat = 124
+    private static let moreWidth: CGFloat = 100
+    private static let compactMore: CGFloat = 26
+
+    /// A narrow title bar must not put an invisible close button on top of
+    /// the assistant or export controls. Keep the active tab and its pointer.
+    static func capacity(count:Int,width:CGFloat) -> (limit:Int,more:CGFloat,minimum:CGFloat) {
+        let per = minTab + spacing
+        let overflow = count > 1 && CGFloat(count)*per + plusWidth > width
+        let menu = overflow ? (width >= moreWidth+4+per+plusWidth ? moreWidth : compactMore) : 0
+        let room = max(0,width - plusWidth - menu - (overflow ? 4 : 0))
+        let limit = overflow ? max(1,Int(room/per)) : count
+        return (limit,menu,min(minTab,max(0,room-spacing)))
+    }
 
     var body: some View {
         GeometryReader { g in
             let tabs = workspace.tabs
-            let (shown, hidden) = split(tabs, width: g.size.width)
+            let sizing = Self.capacity(count:tabs.count,width:g.size.width)
+            let (shown, hidden) = split(tabs, limit:sizing.limit)
             HStack(spacing: 4) {
                 if !hidden.isEmpty {
-                    MoreTabsButton(hidden: hidden) { workspace.select($0) }
+                    MoreTabsButton(hidden:hidden,compact:sizing.more == Self.compactMore) { workspace.select($0) }
+                        .frame(width:sizing.more)
                 }
-                TabRow(minTab: Self.minTab, spacing: Self.spacing) {
+                TabRow(minTab:sizing.minimum,spacing:Self.spacing) {
                     ForEach(shown, id: \.slot) { model in
                         let moving = drag?.source == model.slot
-                        TabItem(model: model, active: model === workspace.active, single: tabs.count == 1,
-                                moving: moving, reorder: reorder(model),
+                        TabItem(workspace: workspace, model: model, active: model.slot == workspace.active.book.current.slot, single: tabs.count == 1,
+                                compact:sizing.minimum < Self.minTab, moving: moving, reorder: reorder(model),
                                 select: { workspace.select(model) },
                                 close: { workspace.close(model) },
                                 closeOthers: tabs.count > 1 ? { workspace.closeOthers(than: model) } : nil)
                             .offset(x: drag?.offsets[model.slot] ?? 0)
-                            .animation(moving || drag == nil ? nil : .easeInOut(duration: 0.13), value: drag?.target)
+                            .animation(moving || drag == nil ? nil : WorkspaceMotion.control(), value: drag?.target)
                             // Measure the original slots, outside the moving content.
                             .background {
                                 GeometryReader { geo in
@@ -49,19 +63,16 @@ struct TabStrip: View {
             }
         }
         .frame(height: 28)
+        .clipped()
+        .contentShape(Rectangle())
     }
 
-    private func reorder(_ model: EditorModel) -> some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .global)
-            .updating($drag) { value, state, _ in
-                guard workspace.canReorderTabs else { return }
-                state = TabDrag(source: model.slot, dx: value.translation.width, frames: frames)
-            }
-            .onEnded { value in
-                if let drop = TabDrag(source: model.slot, dx: value.translation.width, frames: frames) {
-                    workspace.moveTab(model, toSlot: drop.target)
-                }
-            }
+    private func reorder(_ model: LibraryBook.Timeline) -> (CGFloat, Bool) -> Void {
+        { dx, ended in
+            let drop = TabDrag(source: model.slot, dx: dx, frames: frames)
+            drag = ended ? nil : drop
+            if ended, let drop { workspace.moveTab(model, toSlot: drop.target) }
+        }
     }
 
     private struct TabFrames: PreferenceKey {
@@ -101,16 +112,14 @@ struct TabStrip: View {
     }
 
     /// The tabs that fit, keeping the one in front, and the rest for the menu.
-    private func split(_ tabs: [EditorModel], width: CGFloat) -> ([EditorModel], [EditorModel]) {
-        let per = Self.minTab + Self.spacing
-        guard CGFloat(tabs.count) * per + Self.plusWidth <= width else {
-            let fit = max(1, Int((width - Self.plusWidth - Self.moreWidth - 4) / per))
-            let front = tabs.firstIndex { $0 === workspace.active } ?? 0
+    private func split(_ tabs: [LibraryBook.Timeline],limit fit:Int) -> ([LibraryBook.Timeline], [LibraryBook.Timeline]) {
+        guard tabs.count <= fit else {
+            let front = tabs.firstIndex { $0.slot == workspace.active.book.current.slot } ?? 0
             // The last ones show, unless the one in front is further left: then the run ending at it.
             var from = max(0, tabs.count - fit)
             if front < from { from = max(0, front - fit + 1) }
             let shown = Array(tabs[from..<min(tabs.count, from + fit)])
-            return (shown, tabs.filter { t in !shown.contains { $0 === t } })
+            return (shown, tabs.filter { t in !shown.contains { $0.slot == t.slot } })
         }
         return (tabs, [])
     }
@@ -118,15 +127,20 @@ struct TabStrip: View {
 
 /// "6 more tabs ⌄": the tabs that don't fit, to pick from.
 private struct MoreTabsButton: View {
-    let hidden: [EditorModel]
-    let pick: (EditorModel) -> Void
+    let hidden: [LibraryBook.Timeline]
+    let compact:Bool
+    private var label:String {
+        ui("另有 \(hidden.count) 条",hidden.count == 1 ? "1 more tab" : "\(hidden.count) more tabs")
+    }
+    let pick: (LibraryBook.Timeline) -> Void
     @State private var hovering = false
 
     var body: some View {
         Button {
             let menu = NSMenu()
             for model in hidden {
-                let item = NSMenuItem(title: model.title + (model.showsUnsaved ? " •" : ""), action: #selector(MenuAction.run), keyEquivalent: "")
+                let item = NSMenuItem(title: model.title, action: #selector(MenuAction.run), keyEquivalent: "")
+                item.image = NSImage(systemSymbolName: "film", accessibilityDescription: nil)
                 let action = MenuAction { pick(model) }
                 item.target = action
                 item.representedObject = action
@@ -135,20 +149,22 @@ private struct MoreTabsButton: View {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         } label: {
             HStack(spacing: 5) {
-                Text("\(hidden.count) more tab\(hidden.count == 1 ? "" : "s")")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .lineLimit(1)
+                if !compact {
+                    Text(label).font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium))
+                        .lineLimit(1).truncationMode(.tail)
+                }
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
             }
             .foregroundStyle(hovering ? Theme.text : Theme.textDim)
-            .padding(.horizontal, 12)
-            .frame(maxHeight: .infinity)
+            .padding(.horizontal,compact ? 0 : 7)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
             .background(Capsule().fill(Theme.ink.opacity(hovering ? 0.08 : 0.04)))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(label)
+        .help(ui("切换其他时间线","Show other timelines")+" · "+label)
         .onHover { hovering = $0 }
     }
 }
@@ -201,56 +217,80 @@ private struct TabRow: Layout {
     }
 }
 
-private struct TabItem<Reorder: Gesture>: View {
-    @ObservedObject var model: EditorModel
+private struct TabItem: View {
+    let workspace: Workspace
+    let model: LibraryBook.Timeline
     let active: Bool
     let single: Bool
+    let compact:Bool
     let moving: Bool
-    let reorder: Reorder
+    let reorder: (CGFloat, Bool) -> Void
     let select: () -> Void
     let close: () -> Void
     let closeOthers: (() -> Void)?
     @State private var hovering = false
 
-    var body: some View {
+    @State private var editing = false
+
+    @ViewBuilder var body: some View {
+        if editing {
+            ToolbarNameField(name: model.title, label: ui("时间线名称","Timeline name")) { [editor = workspace.active] value in
+                editing = false
+                if let value { editor.renameTimeline(model.slot, to: value) }
+            }
+            .frame(minWidth:compact ? 0 : TabStrip.minTab, idealWidth: 164, maxWidth: .infinity)
+        } else {
+            tab
+        }
+    }
+
+    @ViewBuilder private var tab: some View {
         // The only tab shows × on hover (closing its project), unless it's already empty.
-        let closable = !single || !model.isBlank
+        let closable = !single || !workspace.active.isBlank
         let showsClose = closable && (single ? hovering : active || hovering)
         HStack(spacing: 0) {
             // Start drags on the label, leaving the close button its own mouse tracking.
             HStack(spacing: 6) {
+                Image(systemName: "film")
+                    .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
+                    .foregroundStyle(active ? Theme.text : Theme.textDim)
+                    .accessibilityHidden(true)
                 Text(model.title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(active && !single ? Theme.text : Theme.textDim)
+                    .font(.system(size: WorkspaceTokens.TypeSize.control, weight: .medium))
+                    .foregroundStyle(active ? Theme.text : Theme.textDim)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if model.showsUnsaved {
+                if active && workspace.active.showsUnsaved {
                     Circle().fill(active ? Theme.textDim : Theme.textFaint).frame(width: 5, height: 5)
                 }
             }
-            .padding(.leading, 13)
-            .padding(.trailing, closable ? 6 : 13)
+            .padding(.leading,compact ? 5 : 13)
+            .padding(.trailing,compact ? 3 : (closable ? 6 : 13))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .gesture(reorder)
+            .overlay(TabPointer(select: select, rename: rename, reorder: reorder))
             if closable {
                 // Room for × kept on every tab, so a tab doesn't change width as it's hovered.
                 TabCloseButton(action: close)
                     .opacity(showsClose ? 1 : 0)
                     .allowsHitTesting(showsClose)
-                    .padding(.trailing, 6)
+                    .padding(.trailing,compact ? 3 : 6)
             }
         }
         .background(Capsule().fill(fill))
         .contentShape(Capsule())
-        .onTapGesture(perform: select)
         .onHover { hovering = $0 }
-        .help(model.openPath ?? model.title)
+        .help(ui("\(model.title) · 双击重命名","\(model.title) · Double-click to rename"))
         .contextMenu {
-            Button("Close Tab", action: close)
-            if let closeOthers { Button("Close Other Tabs", action: closeOthers) }
+            Button(ui("重命名时间线…","Rename Timeline…")) { rename() }
+            Button(ui("关闭时间线","Close Timeline"), action: close)
+            if let closeOthers { Button(ui("关闭其他时间线","Close Other Timelines"), action: closeOthers) }
         }
-        .animation(.easeOut(duration: 0.1), value: hovering)
+        .animation(WorkspaceMotion.control(hovering), value: hovering)
+    }
+
+    private func rename() {
+        editing = true
     }
 
     private var fill: Color {
@@ -276,7 +316,7 @@ private struct TabCloseButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Close Tab (\(ShortcutStore.shared.combos(.closeTab).first?.display ?? "⌘W"))")
+        .help(ui("关闭时间线","Close Tab")+" (\(ShortcutStore.shared.combos(.closeTab).first?.display ?? "⌘W"))")
     }
 }
 
@@ -287,7 +327,7 @@ private struct NewTabButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: "plus")
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .medium))
                 .foregroundStyle(hovering ? Theme.text : Theme.textDim)
                 .frame(width: 26, height: 26)
                 .background(Circle().fill(Theme.ink.opacity(hovering ? 0.08 : 0)))
@@ -295,6 +335,52 @@ private struct NewTabButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("New Tab (\(ShortcutStore.shared.combos(.new).first?.display ?? "⌘N"))")
+        .help(ui("在当前项目新建时间线","Add a timeline to this project"))
+    }
+}
+
+/// Use the native click count in the title bar. One recognizer owns both presses
+/// and only starts a reorder once the pointer leaves the click tolerance.
+private struct TabPointer: NSViewRepresentable {
+    let select: () -> Void
+    let rename: () -> Void
+    let reorder: (CGFloat, Bool) -> Void
+    func makeNSView(context: Context) -> Pointer { Pointer() }
+    func updateNSView(_ view: Pointer, context: Context) { view.actions = self }
+
+    final class Pointer: NSView {
+        var actions: TabPointer?
+        private var down: CGFloat?
+        private var moving = false
+        private var twice = false
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            if NSApp.currentEvent?.type == .rightMouseDown { return nil }
+            return super.hitTest(point)
+        }
+        override func mouseDown(with event: NSEvent) {
+            // A custom tab pointer does not resign the title bar field editor by default.
+            if let field = window?.firstResponder as? NSTextView, field.isFieldEditor {
+                window?.makeFirstResponder(nil)
+            }
+            down = event.locationInWindow.x
+            moving = false
+            twice = event.clickCount == 2
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let down else { return }
+            let dx = event.locationInWindow.x - down
+            if abs(dx) > 4 { moving = true }
+            if moving { actions?.reorder(dx, false) }
+        }
+        override func mouseUp(with event: NSEvent) {
+            guard let down else { return }
+            self.down = nil
+            if moving { actions?.reorder(event.locationInWindow.x - down, true) }
+            else if bounds.contains(convert(event.locationInWindow, from: nil)) {
+                if twice { actions?.rename() } else { actions?.select() }
+            }
+        }
     }
 }

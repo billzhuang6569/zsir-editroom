@@ -14,20 +14,42 @@ struct CaptionLayer: Hashable {
     var shown: Int? = nil
     /// The font's PostScript name; nil is the system font.
     var font: String? = nil
+    var trackID: UUID?
+    var pinned = false
 
     /// The caption placed on a frame of this size.
     func image(output: CGSize) -> CIImage? { CaptionRenderer.image(self, output: output) }
 }
 
 enum CaptionRenderer {
+    /// A magnified detail rendered with the same face, effects and highlight as the viewer.
+    static func preview(_ style: CaptionStyle) -> NSImage? {
+        let font = style.fontName.flatMap { postScriptName($0, bold: style.isBold) }
+        let sample = CaptionLayer(start: 0, end: 1, words: ["字幕", "预览"],
+                                  lit: style.highlight ? 1 : nil, style: style, font: font)
+        guard let image = sample.image(output: CGSize(width: 960, height: 540)) else { return nil }
+        let w = max(236, image.extent.width, image.extent.height * 2.5)
+        let rect = CGRect(x: image.extent.midX - w / 2, y: image.extent.midY - w / 5, width: w, height: w / 2.5)
+        let rep = NSCIImageRep(ciImage: image.cropped(to: rect.integral))
+        let result = NSImage(size: rep.size)
+        result.addRepresentation(rep)
+        return result
+    }
+
     /// Each caption, split by word when the word being said lights up or words appear as they're said.
-    static func layers(_ blocks: [CaptionBlock], style: CaptionStyle) -> [CaptionLayer] {
+    static func layers(_ blocks: [CaptionBlock], style: CaptionStyle, pinned:Bool = false) -> [CaptionLayer] {
         var out: [CaptionLayer] = []
         let font = style.fontName.flatMap { $0.isEmpty ? nil : postScriptName($0, bold: style.isBold) }
         for b in blocks {
-            let words = b.words.map(\.text)
+            var words = b.words.map(\.text)
+            if b.usesProseSpacing {
+                for i in words.indices.dropFirst() where CaptionText.proseSpace(words[i-1],words[i]) &&
+                    !CaptionText.needsSpace(between:words[i-1],and:words[i]) {
+                    words[i] = " " + words[i]
+                }
+            }
             func layer(_ start: Double, _ end: Double, lit: Int?, shown: Int?) -> CaptionLayer {
-                CaptionLayer(start: start, end: end, words: words, lit: lit, style: style, shown: shown, font: font)
+                CaptionLayer(start: start, end: end, words: words, lit: lit, style: style, shown: shown, font: font,trackID:b.trackID,pinned:pinned)
             }
             guard style.highlight || style.reveals, words.count > 1 else {
                 out.append(layer(b.start, b.end, lit: style.highlight ? 0 : nil, shown: nil))
@@ -73,7 +95,9 @@ enum CaptionRenderer {
     private static let limit = 48 << 20
 
     /// The caption at the style's place in the frame. Drawn once and kept.
-    static func image(_ layer: CaptionLayer, output: CGSize) -> CIImage? {
+    static func image(_ layer: CaptionLayer, output: CGSize) -> CIImage? { placed(layer,output:output)?.image }
+
+    static func placed(_ layer:CaptionLayer,output:CGSize) -> CaptionPlacement? {
         guard !layer.words.isEmpty, output.width > 0, output.height > 0 else { return nil }
         let style = layer.style
         var look = style
@@ -105,9 +129,16 @@ enum CaptionRenderer {
         let ax = style.across * output.width
         var x = ax - t.width / 2
         if style.alignment == .left { x = ax } else if style.alignment == .right { x = ax - t.width }
-        x = max(0, min(x, output.width - t.width))
-        let y = max(0, min(cy - t.height / 2, output.height - t.height))
-        return drawn.image.transformed(by: CGAffineTransform(translationX: (x - drawn.pad).rounded(), y: (y - drawn.pad).rounded()))
+        // Keep the painted outline and background inside the output, even
+        // when the pointer reaches a frame edge.
+        let safe = min(drawn.pad,max(1,drawn.pad - CGFloat(style.size)*min(output.width,output.height)/1080 * (style.outline ? 0.18 : 0.28)))
+        let dx = max(0,min(safe,(output.width-t.width)/2))
+        let dy = max(0,min(safe,(output.height-t.height)/2))
+        x = max(dx, min(x, output.width - t.width - dx))
+        let y = max(dy, min(cy - t.height / 2, output.height - t.height - dy))
+        let image = drawn.image.transformed(by:CGAffineTransform(translationX:(x-drawn.pad).rounded(),y:(y-drawn.pad).rounded()))
+        let glyph = CGRect(x:x,y:output.height-y-t.height,width:t.width,height:t.height)
+        return CaptionPlacement(layer:layer,image:image,box:glyph.insetBy(dx:-safe,dy:-safe),glyph:glyph)
     }
 
     private static func context(_ w: Int, _ h: Int) -> CGContext? {
@@ -139,7 +170,7 @@ enum CaptionRenderer {
         func text(fill: Bool) -> NSAttributedString {
             let s = NSMutableAttributedString()
             for (i, w) in words.enumerated() {
-                if i > 0 {
+                if i > 0, CaptionText.needsSpace(between: words[i - 1], and: w) {
                     var attrs: [NSAttributedString.Key: Any] = [.font: base]
                     if tracking == nil { attrs[.kern] = gap }
                     s.append(NSAttributedString(string: " ", attributes: attrs))
@@ -185,19 +216,32 @@ enum CaptionRenderer {
             bounds = measure(hi)
         }
         let shadow = style.showsShadow ? style.shadow : nil
-        let reach = shadow.map { CGFloat($0.blur * 1.5 + $0.distance) * k } ?? 0
-        // Room for the outline and the shadow.
-        let pad = ceil(pt * 0.3 + reach)
+        let reach = shadow.map { CGFloat(max(0, $0.blur + $0.spread) * 1.5 + $0.distance + max(0, $0.spread)) * k } ?? 0
+        // Room for the outline, shadow, and optional caption background.
+        let backgroundPad = style.background ? pt * 0.24 : 0
+        let pad = ceil(pt * 0.3 + reach + backgroundPad)
         let tw = ceil(bounds.width) + 1, th = ceil(bounds.height)
         guard let ctx = context(Int(tw + pad * 2), Int(th + pad * 2)) else { return nil }
         ctx.setLineJoin(.round)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
         let r = CGRect(x: pad, y: pad, width: tw, height: th)
+        if style.background {
+            let bg = style.backgroundColor
+            let alpha = CGFloat(max(0, min(1, style.backgroundOpacity * bg.a)))
+            ctx.setFillColor(CGColor(srgbRed: bg.r, green: bg.g, blue: bg.b, alpha: alpha))
+            let rect = r.insetBy(dx: -backgroundPad, dy: -backgroundPad)
+            let radius = min(rect.height / 2, max(0, CGFloat(style.backgroundCornerRadius) * k))
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        }
         if let shadow {
             // One shadow for the letters and their outline together, not one for each.
             let s = shadow.color
-            ctx.setShadow(offset: shadow.offset(scale: k), blur: CGFloat(shadow.blur) * k,
+            // CoreGraphics has no native spread control. Adjusting the blur radius
+            // keeps the edge contraction/expansion stable in the raster renderer.
+            let effectiveBlur = max(0, shadow.blur + shadow.spread)
+            ctx.setShadow(offset: shadow.offset(scale: k), blur: CGFloat(effectiveBlur) * k,
                           color: CGColor(srgbRed: s.r, green: s.g, blue: s.b, alpha: CGFloat(shadow.opacity)))
             ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         }

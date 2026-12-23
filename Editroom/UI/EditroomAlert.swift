@@ -6,6 +6,10 @@ import AppKit
 final class EditroomAlert: NSAlert {
     @discardableResult
     override func runModal() -> NSApplication.ModalResponse {
+        if TestRuntime.background {
+            fputs("Background check interrupted: modal alert requested.\n",stderr)
+            exit(3)
+        }
         // Clicks and keys still waiting from before it opened (made while an import kept the app busy, or the
         // click that brought Editroom to the front) were meant for the window behind it: let go of, rather than
         // turned away with macOS's beep once the alert is up.

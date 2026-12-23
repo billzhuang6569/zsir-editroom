@@ -25,13 +25,22 @@ zsir-editroom 保留 Editroom 已有的原生 macOS 剪辑交互、时间线、�
 
 ## 状态
 
-项目已完成 fork 基线和第一批 P1/P2/P3/P4 代码切片，处于完整 Xcode 与真实 NLE 验收前。产品合同见 [`docs/product-zsir-editroom.md`](docs/product-zsir-editroom.md)，开发清单见 [`docs/plan.md`](docs/plan.md)。
+项目已完成 fork 基线和第一批 P1/P2/P3/P4 代码切片，已具备本地音频安全上传桥接、透明 ProRes 4444 渲染和三种交接格式的稳定 ID 回读报告。Mac Dev `.app` 已在本机通过 LaunchServices 启动，FCPXML fixture 已完成 FCP 和 Resolve 的实机导入检查，Premiere 与完整 Xcode 仍待目标环境验收。产品合同见 [`docs/product-zsir-editroom.md`](docs/product-zsir-editroom.md)，开发清单见 [`docs/plan.md`](docs/plan.md)，验收清单见 [`docs/nle-acceptance.md`](docs/nle-acceptance.md)。
 
 ## 构建
 
 需要 macOS 14 或更高版本和 Apple Silicon。打开 `Editroom.xcodeproj`，运行 `zsir-editroom` scheme。
 
-当前开发机的命令行工具环境没有完整 Xcode，因此尚未在本机完成 `xcodebuild` 验证。真实 Mac 验收以完整 Xcode、签名和三家 NLE 实机导入为准。
+开发模式也可以在没有完整 Xcode 的机器上直接生成标准 `.app` 包：
+
+```bash
+scripts/build-mac-dev.sh
+open build/mac-dev/zsir-editroom.app
+```
+
+这个脚本使用本机 macOS SDK 直接编译 Swift 5 源码，生成 Apple Silicon Dev 包，内置 `Vendor/ffmpeg/ffmpeg`，并进行临时 ad-hoc 签名。Sparkle 更新在 Dev 构建中保持关闭，发布构建可重新接入签名更新 feed。
+
+完整 Xcode 安装后，推荐使用 `xcodebuild` 或 Xcode scheme 构建。真实 Mac 验收仍以完整 Xcode、签名和三家 NLE 实机导入为准。
 
 ## 许可证
 

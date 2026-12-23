@@ -73,7 +73,7 @@ enum ZsirProjectAdapter {
     }
 }
 
-private extension ZsirFrameRate {
+extension ZsirFrameRate {
     static func forEditroomFPS(_ fps: Double) -> ZsirFrameRate {
         let known: [(Double, Int64, Int64)] = [
             (23.976, 24000, 1001), (29.97, 30000, 1001), (59.94, 60000, 1001), (119.88, 120000, 1001),

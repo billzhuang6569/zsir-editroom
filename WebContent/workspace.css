@@ -1,0 +1,34 @@
+/* Generated from DESIGN.md by scripts/design-system.py. */
+:root {
+  --er-title:24px; --er-title-line:30px;
+  --er-heading:15px; --er-heading-line:22px;
+  --er-prose:15px; --er-prose-line:25px;
+  --er-reading:14px; --er-reading-line:21px;
+  --er-control:13px; --er-control-line:18px;
+  --er-support:12px; --er-support-line:17px;
+  --er-time:12px; --er-time-line:18px;
+  --er-micro:11px; --er-micro-line:15px;
+  --er-space-hairline:1px;
+  --er-space-tight:4px;
+  --er-space-pair:6px;
+  --er-space-item:8px;
+  --er-space-inset:12px;
+  --er-space-section:16px;
+  --er-space-page:20px;
+  --er-space-group:24px;
+  --er-space-action:28px;
+  --er-space-row:32px;
+  --er-space-rail:52px;
+  --er-radius-clip:4px;
+  --er-radius-control:6px;
+  --er-radius-field:8px;
+  --er-radius-tile:10px;
+  --er-radius-card:12px;
+  --er-radius-popover:14px;
+  --er-radius-pill:999px;
+  --er-state-change:90ms ease-out;
+  --er-state-exit:70ms ease-out;
+  --er-panel:140ms cubic-bezier(0.23, 1, 0.32, 1);
+  --er-follow:160ms ease-in-out;
+  --er-overlay:160ms ease-out;
+}

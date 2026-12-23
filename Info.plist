@@ -2,6 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>en</string>
+	</array>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>需要读取工程在“下载”中引用的素材，用于播放、剪辑和导出。</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

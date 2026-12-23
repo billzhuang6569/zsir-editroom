@@ -22,6 +22,7 @@ struct ExportSettings: Equatable {
     var reframe = CGPoint(x: 0.5, y: 0.5)
     /// Export just the in/out range, when the timeline has one.
     var rangeOnly = false
+    var acceptsHandoffWarnings = false
 
     /// What gets exported: the whole timeline, or just its in/out range moved to start at zero.
     func output(_ project: Project) -> Project {
@@ -34,10 +35,10 @@ struct ExportSettings: Equatable {
 
         var label: String {
             switch self {
-            case .original: return "Sequence shape"
-            case .vertical: return "Vertical 9:16"
-            case .square: return "Square 1:1"
-            case .portrait: return "Portrait 4:5"
+            case .original: return "原始画幅"
+            case .vertical: return "竖屏 9:16"
+            case .square: return "方形 1:1"
+            case .portrait: return "竖屏 4:5"
             }
         }
 
@@ -116,15 +117,32 @@ final class Exporter: ObservableObject {
         let project = settings.output(whole)
         progress = 0
         reached = nil
+        if settings.format == .mp4 {
+            for track in project.captionTracks where !track.hidden && track.role == .translation {
+                let rows = CaptionLayout.blocks(project,track:track.id) { media.transcript($0.id) }
+                do { try CaptionReadiness(rows).requireSource(track.name) }
+                catch { state = .failed((error as? MCPToolError)?.message ?? error.localizedDescription); return }
+            }
+        }
         if settings.format == .fcpxml {
             state = .running
-            do {
-                let title = url.deletingPathExtension().lastPathComponent
-                try FCPXMLExporter.export(project: project, title: title, to: url)
-                progress = 1
-                state = .done(url)
-            } catch {
-                state = .failed(error.localizedDescription)
+            measuringCancelled = false
+            Task {
+                do {
+                    let title = url.deletingPathExtension().lastPathComponent
+                    try ZsirNLEExporters.check(project,profile:.finalCutPro,acceptWarnings:settings.acceptsHandoffWarnings)
+                    if project.captionTracks.contains(where:{!$0.hidden}) {
+                        let pack = try CaptionDelivery(project,projectID:title) { media.transcript($0.id) }
+                        let folder = CaptionDelivery.unusedFolder(beside:url)
+                        try await pack.write(folder:folder,movie:false)
+                    }
+                    guard !measuringCancelled else { state = .idle;return }
+                    try FCPXMLExporter.export(project:project,title:title,to:url,acceptWarnings:settings.acceptsHandoffWarnings)
+                    progress = 1
+                    state = .done(url)
+                } catch {
+                    state = .failed((error as? MCPToolError)?.message ?? error.localizedDescription)
+                }
             }
             return
         }
@@ -442,8 +460,15 @@ final class ExportJob {
     init(built: BuiltTimeline, settings: ExportSettings, size: CGSize, fps: Double, url: URL, gainDB: Double = 0, limitDB: Double? = nil) throws {
         self.url = url
         endTime = built.endTime
-        try? FileManager.default.removeItem(at: url)
         let wav = settings.format == .wav
+        // AVAssetReaderVideoCompositionOutput raises an Objective-C exception
+        // for an empty track list. Fail before touching an existing destination.
+        let picture = built.composition.tracks(withMediaType:.video)
+        guard wav || !picture.isEmpty else {
+            throw NSError(domain:"Editroom",code:2,userInfo:[NSLocalizedDescriptionKey:
+                ui("无法准备视频底层，请检查安装包后再导出。","Cannot prepare the video background. Check the app installation and retry.")])
+        }
+        try? FileManager.default.removeItem(at: url)
         reader = try AVAssetReader(asset: built.composition)
         writer = try AVAssetWriter(outputURL: url, fileType: wav ? .wav : .mp4)
         writer.shouldOptimizeForNetworkUse = true
@@ -452,7 +477,7 @@ final class ExportJob {
             // An HDR project: 10-bit HEVC in HLG, Rec.2020 (H.264 can't carry HDR), as an iPhone records it.
             hdr = built.videoComposition.colorTransferFunction == AVVideoTransferFunction_ITU_R_2100_HLG
             let output = AVAssetReaderVideoCompositionOutput(
-                videoTracks: built.composition.tracks(withMediaType: .video),
+                videoTracks: picture,
                 videoSettings: [kCVPixelBufferPixelFormatTypeKey as String:
                                     hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA])
             output.videoComposition = built.videoComposition

@@ -139,6 +139,7 @@ enum MagicEdit {
         case .place(let clips, _):
             guard p >= 1 else { return }
             project.clips.append(contentsOf: clips)
+            if project.captions == nil, clips.contains(where: { $0.usesSourceCaptions == true }) { project.captions = CaptionTrack() }
             // Dropped on something: it overwrites it, as on the timeline.
             project.resolveOverlaps(keeping: Set(clips.map(\.id)))
         case .trimHead(let ids, let from, let to):

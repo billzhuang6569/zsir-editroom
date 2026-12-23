@@ -26,6 +26,9 @@ enum MCPBridge {
             req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
             if let session { req.setValue(session, forHTTPHeaderField: "Mcp-Session-Id") }
             if let from { req.setValue(from, forHTTPHeaderField: "X-Editroom-From") }
+            if let identity = ProcessInfo.processInfo.environment["EDITROOM_CONNECTION"], identity.count == 72 {
+                req.setValue("Bearer " + identity, forHTTPHeaderField:"Authorization")
+            }
             let done = DispatchSemaphore(value: 0)
             var body: Data?, status = 0
             URLSession.shared.dataTask(with: req) { data, response, _ in

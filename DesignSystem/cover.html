@@ -1,0 +1,36 @@
+<!-- @dsCard height=288 -->
+<style>
+#cover{width:960px;height:288px;background:var(--bg);position:relative;color:var(--text);font-family:var(--font-sans)}
+#cover svg{position:absolute;inset:0;width:960px;height:288px}
+#cover h1,#cover p{position:absolute;left:32px;margin:0;max-width:440px}
+#cover h1{bottom:68px;font-size:84px;line-height:.94;font-weight:600;letter-spacing:-.05em}
+#cover p{bottom:32px;font-size:14px;line-height:20px;color:var(--text-dim)}
+#cover rect{rx:var(--radius-clip)}#cover .head{fill:var(--accent)}#cover .word{fill:var(--text)}
+#cover .mark{fill:var(--review)}#cover .lane{fill:var(--media-video)}#cover .wave{fill:var(--bg)}
+</style>
+<div id="cover" lang="zh-Hans">
+<!-- 色块取 accent 288 × 104、text 152 × 104、media-video 344 × 88、review 96 × 88。
+     两条错位轨道沿右侧对齐，首尾各露出一个不同的剪辑点。
+     以 bg 在画面轨下方切出波形，回应文档中按原话和画面选段的原则。
+     复用 space-tight 的倍数，space-item 作为片段间隙，圆角取 radius-clip。 -->
+<svg viewBox="0 0 960 288" aria-hidden="true">
+  <rect class="word" x="508" y="40" width="152" height="104"/>
+  <rect class="head" x="668" y="40" width="288" height="104"/>
+  <rect class="mark" x="508" y="152" width="96" height="88"/>
+  <rect class="lane" x="612" y="152" width="344" height="88"/>
+  <g class="wave">
+    <rect x="636" y="188" width="8" height="16"/><rect x="652" y="180" width="8" height="32"/>
+    <rect x="668" y="172" width="8" height="48"/><rect x="684" y="184" width="8" height="24"/>
+    <rect x="700" y="188" width="8" height="16"/><rect x="716" y="168" width="8" height="56"/>
+    <rect x="732" y="176" width="8" height="40"/><rect x="748" y="180" width="8" height="32"/>
+    <rect x="764" y="188" width="8" height="16"/><rect x="780" y="192" width="8" height="8"/>
+    <rect x="796" y="192" width="8" height="8"/><rect x="812" y="184" width="8" height="24"/>
+    <rect x="828" y="176" width="8" height="40"/><rect x="844" y="164" width="8" height="64"/>
+    <rect x="860" y="172" width="8" height="48"/><rect x="876" y="180" width="8" height="32"/>
+    <rect x="892" y="188" width="8" height="16"/><rect x="908" y="184" width="8" height="24"/>
+    <rect x="924" y="188" width="8" height="16"/>
+  </g>
+</svg>
+<h1>Editroom</h1>
+<p>把注意力留给原话和画面。</p>
+</div>

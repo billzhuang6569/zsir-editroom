@@ -1,0 +1,157 @@
+/* Isolated native-scale reference controls. Geometry is in CSS pixels at 1×. */
+.er, .er * {box-sizing:border-box;min-width:0}
+.er {
+  --ui:var(--space-action);
+  display:flex;flex-direction:column;gap:var(--space-inset);
+  width:100%;max-width:464px;min-height:100%;padding:var(--space-section);
+  background:var(--panel);color:var(--text);font:var(--text-control);
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+  text-align:left;isolation:isolate;overflow-wrap:anywhere
+}
+.er [hidden],.er .er-response:empty {display:none!important}
+.er svg,.er-rule,.er button {flex-shrink:0}
+.er b,.er strong {font-weight:600}
+.er button,.er input,.er textarea {font:inherit;color:inherit;border:0;outline-offset:2px;min-height:var(--space-group);margin:0}
+.er :focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+.er button,.er summary,.er input[type=range],.er input[type=color] {cursor:pointer}
+.er button {
+  display:inline-flex;align-items:center;justify-content:center;gap:var(--space-pair);
+  background:transparent;min-height:var(--ui);min-width:var(--space-group);padding:0 var(--space-item);
+  border-radius:var(--radius-control);white-space:nowrap;transition:background-color var(--motion-state-exit) ease-out,color var(--motion-state-exit) ease-out;
+}
+.er button:hover:not(:disabled) {background:var(--button-hover);color:var(--text);transition-duration:var(--motion-state-change)}
+.er button:active:not(:disabled) {background:var(--control)}
+.er button[aria-pressed=true] {background:var(--button);box-shadow:inset 0 0 0 var(--space-hairline) var(--stroke);color:var(--text)}
+.er button:disabled {opacity:.48;cursor:default}
+.er button.er-tool {width:var(--ui);padding:0;color:var(--text-dim)}
+.er button.er-primary,.er button.er-action {color:var(--on-text);background:var(--text);font-weight:600;border-radius:var(--radius-pill)}
+.er button.er-primary:not(.er-tool) {padding:0 var(--space-inset)}
+.er button.er-primary:hover:not(:disabled),.er button.er-action:hover:not(:disabled) {color:var(--on-text);background:var(--chip)}
+.er .er-action {width:38px;height:38px}
+.er .er-muted,.er .er-response {color:var(--text-dim);font:var(--text-support)}
+.er .er-response {display:block;font-variant-numeric:tabular-nums}
+.er .er-mono {color:var(--text-dim);font:var(--text-time);white-space:nowrap;letter-spacing:0}
+.er .er-reading {font:var(--text-reading)}
+.er .er-prose {font:var(--text-prose);user-select:text}
+.er .er-prose>p {margin:var(--space-tight) 0 var(--space-inset)}
+.er .er-prose button {display:inline;font:inherit;padding:0;white-space:normal;text-decoration:underline dashed var(--text-dim);text-underline-offset:4px}
+.er-row {display:flex;gap:var(--space-pair);align-items:center}
+.er .er-center {justify-content:center}
+.er .er-end {justify-content:flex-end}
+.er .er-wrap {flex-wrap:wrap}
+.er-flex {flex:1 1 0}
+.er-rule {display:block;width:var(--space-hairline);height:var(--space-section);margin:0 var(--space-tight);background:var(--outline)}
+.er .er-seg {display:inline-flex;gap:0;background:var(--raised);border-radius:var(--radius-field);padding:3px}
+.er .er-seg button {flex:1 1 auto;min-height:var(--space-group);font:var(--text-support);color:var(--text-dim);padding:0 var(--space-inset)}
+.er .er-seg [aria-pressed=true] {color:var(--text);background:var(--control);box-shadow:none;font-weight:600}
+.er .er-head {min-height:var(--space-action)}
+.er textarea,.er input:not([type=range]) {background:var(--field);border-radius:var(--radius-control);padding:var(--space-pair) var(--space-item)}
+.er textarea {display:block;margin-top:var(--space-item);width:100%;resize:vertical;font:var(--text-reading)}
+.er input::placeholder,.er textarea::placeholder {color:var(--text-dim);opacity:1}
+.er .er-field {background:var(--field);border-radius:var(--radius-field);color:var(--text-dim);padding:0 var(--space-tight) 0 var(--space-inset)}
+.er .er-field input {color:var(--text);padding-left:0;background:transparent;outline:0}
+.er .er-field button {height:var(--space-group);width:var(--space-group)}
+.er .er-field:focus-within,.er .er-composer:focus-within {outline:2px solid var(--focus)}
+.er .er-field input::-webkit-search-cancel-button {display:none}
+.er .er-param {min-height:var(--space-row)}
+.er .er-param-label {width:76px}
+.er input[type=number] {width:58px;text-align:right;font-variant-numeric:tabular-nums;appearance:textfield}
+.er input[type=number]::-webkit-inner-spin-button {appearance:none}
+.er input[type=range] {accent-color:var(--text);min-width:40px}
+.er progress {accent-color:var(--text);height:var(--space-item)}
+.er input[type=color] {width:48px;padding:2px;border-radius:var(--radius-pill)}
+.er details summary {padding:var(--space-item) 0;font-weight:600}
+.er summary svg {vertical-align:middle;color:var(--text-dim)}
+.er .er-choice {justify-content:flex-start;width:100%;gap:var(--space-item);font:var(--text-control);padding:0 var(--space-item);color:var(--text-dim)}
+.er .er-choice[aria-pressed=true] {color:var(--text);background:var(--well);box-shadow:none}
+.er .er-options {display:flex;flex-direction:column;gap:var(--space-tight)}
+.er .er-rename {width:88px}
+.er .er-pool {gap:var(--space-item);align-items:flex-start}
+.er .er-item {flex:1;flex-direction:column;align-items:stretch;min-width:0;padding:var(--space-tight);text-align:left;font:var(--text-support);border-radius:var(--radius-field)}
+.er .er-item b {overflow:hidden;text-overflow:ellipsis;text-align:left}
+.er .er-photo {display:block;position:relative;aspect-ratio:16/9;isolation:isolate;border-radius:var(--radius-control);overflow:hidden;background:var(--media-viewer);width:100%}
+.er [aria-pressed=true]>.er-photo {outline:1.5px solid var(--text);outline-offset:-1.5px}
+.er .er-scene {display:block;width:100%;height:100%;pointer-events:none}
+.er .er-item:hover .er-scene {transform:scale(1.055)}
+.er .er-photo>span,.er .er-screen>span {position:absolute;right:var(--space-tight);bottom:var(--space-tight);font:var(--text-micro);background:var(--media-viewer);color:var(--media-clip-ink);border-radius:var(--radius-clip);padding:2px var(--space-tight)}
+.er .er-dot {position:absolute;right:8px;top:8px;width:var(--space-item);height:var(--space-item);border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px var(--media-viewer)}
+.er .er-screen {position:relative;aspect-ratio:16/9;width:100%;background:var(--media-viewer);overflow:hidden}
+.er .er-screen>span {right:auto;bottom:auto;left:var(--space-item);top:var(--space-item);font:var(--text-time)}
+.er .er-screen b,.er .er-preset b {position:absolute;left:0;bottom:12%;width:100%;font:var(--text-heading);color:var(--media-clip-ink);text-align:center;-webkit-text-stroke:2px var(--media-viewer);paint-order:stroke fill}
+.er .er-preset b {font:var(--text-control);text-align:center;font-weight:600}
+.er .er-item:nth-child(2) .er-preset b {background:var(--media-viewer);-webkit-text-stroke:0}
+.er .er-item:nth-child(3) .er-preset b {color:var(--media-snap)}
+.er .er-transport {justify-content:center;gap:var(--space-inset)}
+.er .er-track {width:100%;background:var(--bg);overflow-x:auto;overflow-y:hidden;cursor:crosshair;touch-action:none;user-select:none;border-radius:var(--radius-clip)}
+.er .er-window {position:relative;padding:0 0 var(--space-tight)}
+.er .er-ruler {display:flex;align-items:center;justify-content:space-between;height:var(--space-group);margin:0 var(--space-tight);border-bottom:1px solid var(--outline)}
+.er .er-ruler .er-mono {font-size:11px}
+.er .er-band {height:4px;display:flex;gap:19%;padding-left:10%}
+.er .er-band>i {height:2px;width:26%;background:var(--accent);opacity:.52}
+.er .er-band>i:hover {opacity:1}
+.er .er-film {display:grid;grid-template-columns:repeat(7,1fr);height:38px;background:var(--video);border-radius:var(--radius-clip);overflow:hidden;margin:2px 0}
+.er .er-film .er-scene {height:38px}
+.er .er-strip {gap:2px}
+.er .er-cue {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:var(--text-clip);border-radius:var(--radius-clip);padding:var(--space-tight) var(--space-pair);font:var(--text-support);border:1px solid var(--clip-stroke)}
+.er .er-strip .er-cue {flex:1}
+.er .er-strip .er-cue:nth-child(2) {flex:1.45}
+.er .er-cue.er-changed {border-color:var(--review)}
+.er .er-audio {height:var(--space-row);padding:0 2px;border-radius:var(--radius-clip);background:var(--audio);color:var(--text-dim)}
+.er .er-wave {max-width:100%;display:block;height:var(--space-row);width:100%}
+.er .er-trackhead .er-wave {flex:1;color:var(--text-dim)}
+.er .er-headline,.er .er-cut,.er .er-bounds {position:absolute;bottom:0;pointer-events:none}
+.er .er-headline {width:1.5px;top:3px;background:var(--accent)}
+.er .er-headline::before {content:"";position:absolute;top:0;left:-4px;width:10px;height:13px;clip-path:polygon(0 0,100% 0,100% 62%,50% 100%,0 62%);background:var(--accent)}
+.er .er-cut {width:2px;top:var(--space-group);background:var(--text)}
+.er .er-bounds {top:var(--space-group);border:2px solid var(--media-snap);border-radius:var(--radius-clip)}
+.er .er-rail {flex-direction:column;gap:var(--space-tight);width:var(--space-rail);height:var(--space-rail);border-radius:var(--radius-tile);color:var(--text-dim);font:var(--text-micro)}
+.er .er-rail[aria-pressed=true] svg {color:var(--accent)}
+.er .er-lines {overflow-y:auto;max-height:216px}
+.er .er-line {min-height:var(--space-rail);border-bottom:1px solid var(--outline);padding-left:var(--space-item);border-left:2px solid transparent}
+.er .er-line.er-current {border-left-color:var(--accent);background:var(--raised)}
+.er .er-line input {font:var(--text-reading);background:transparent}
+.er .er-line input:focus {background:var(--field);outline-offset:-2px}
+.er .er-comparison,.er .er-box,.er .er-bubble {background:var(--raised);border-radius:var(--radius-card);padding:var(--space-inset);border:1px solid var(--stroke)}
+.er .er-comparison {display:flex;flex-direction:column;gap:var(--space-inset)}
+.er mark {font-weight:600;background:transparent;color:var(--review)}
+.er .er-box.er-float {align-self:center;padding:var(--space-tight);gap:0}
+.er .er-pop {background:var(--sheet);border-radius:var(--radius-popover);border-color:var(--control);display:grid;gap:var(--space-pair)}
+.er .er-quote {padding:var(--space-item);cursor:grab}
+.er .er-copy {display:grid;gap:2px}
+.er .er-copy b {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.er .er-pick {min-height:50px;border-top:1px solid var(--stroke);font:var(--text-reading);cursor:grab}
+.er .er-pick:last-child {border-bottom:1px solid var(--stroke)}
+.er [data-op=grab] {cursor:grab;width:var(--space-group)}
+.er .er-stacked {position:relative;isolation:isolate;margin-bottom:var(--space-inset);cursor:pointer}
+.er .er-stacked .er-pick {position:relative;z-index:2;background:var(--raised);padding:var(--space-inset) 0;border:1px solid var(--outline);border-radius:var(--radius-card);min-height:104px}
+.er .er-stacked .er-pick:not(:first-child) {display:none}
+.er .er-stacked::before,.er .er-stacked::after {content:"";position:absolute;inset:6px 8px -6px;background:var(--button);border:1px solid var(--outline);border-radius:var(--radius-card);z-index:1}
+.er .er-stacked::after {inset:12px 16px -12px;z-index:0}
+.er .er-bubble {font:var(--text-reading);background:var(--well);border:0;padding:var(--space-item) var(--space-inset);max-width:88%}
+.er select {background:transparent;border:0;color:var(--text);font:var(--text-support);min-height:var(--ui);border-radius:var(--radius-control);text-overflow:ellipsis}
+.er select:hover {background:var(--button-hover)}
+.er select:focus-visible {outline:2px solid var(--focus)}
+.er .er-model {color:var(--text-dim);max-width:47%}
+.er .er-composer {container-type:inline-size}
+.er .er-composer .er-mono {flex-shrink:0}
+@container (max-width:310px) {
+  .er .er-composer .er-row > svg {display:none}
+  .er .er-composer .er-row {gap:var(--space-tight)}
+}
+.er .er-pick.er-missing {cursor:default}
+.er .er-pick.er-missing button {visibility:hidden}
+.er .er-pick.er-missing button:last-of-type {display:none}
+.er .er-missing .er-muted {display:block;color:var(--text-dim)}
+.er .er-composer {background:var(--button);border-color:var(--control)}
+.er .er-composer textarea {margin:0 0 var(--space-item);padding:0;background:transparent;outline:0;resize:none}
+.er .er-mentions {align-items:stretch;gap:var(--space-section)}
+.er .er-mention-left {width:124px;padding-right:var(--space-inset);border-right:1px solid var(--outline)}
+.er .er-mentions .er-item {flex:none;max-width:204px}
+.er-TimelineCanvas,.er-TabStrip,.er-TimelinePanel {max-width:628px}
+.er-PreviewView {max-width:420px}
+.er-HomeView,.er-LibraryView {max-width:436px}
+.er-AgentRange,.er-SourceFilmstrip,.er-AgentSource {max-width:496px}
+@media(prefers-reduced-motion:reduce) {
+  .er * {transition:none!important;animation:none!important;scroll-behavior:auto!important}
+  .er .er-item:hover .er-scene {transform:none}
+}

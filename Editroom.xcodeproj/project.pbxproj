@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		CA0000000000000000000102 /* ffmpeg in Copy ffmpeg */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000101 /* ffmpeg */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
-		CA0000000000000000000203 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = CA0000000000000000000202 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -43,7 +42,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CA0000000000000000000203 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -87,9 +85,6 @@
 				CA0000000000000000000002 /* Editroom */,
 			);
 			name = zsir-editroom;
-			packageProductDependencies = (
-				CA0000000000000000000202 /* Sparkle */,
-			);
 			productName = zsir-editroom;
 			productReference = CA0000000000000000000001 /* zsir-editroom.app */;
 			productType = "com.apple.product-type.application";
@@ -118,9 +113,6 @@
 			);
 			mainGroup = CA0000000000000000000004;
 			minimizedProjectReferenceProxies = 1;
-			packageReferences = (
-				CA0000000000000000000201 /* XCRemoteSwiftPackageReference "Sparkle" */,
-			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = CA0000000000000000000005 /* Products */;
 			projectDirPath = "";
@@ -289,24 +281,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		CA0000000000000000000201 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/sparkle-project/Sparkle";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 2.6.0;
-			};
-		};
-/* End XCRemoteSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		CA0000000000000000000202 /* Sparkle */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = CA0000000000000000000201 /* XCRemoteSwiftPackageReference "Sparkle" */;
-			productName = Sparkle;
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = CA0000000000000000000009 /* Project object */;
 }

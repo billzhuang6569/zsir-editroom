@@ -2,14 +2,16 @@ import SwiftUI
 import AppKit
 import Combine
 
-/// The projects open in the window, one to a tab. Only the tab in front plays, rebuilds and talks to the
-/// AI apps; the others are paused with their player let go, so a tab behind costs next to nothing.
+/// One editor and media store per library. Only this library's timelines appear as tabs.
 @MainActor
 final class Workspace: ObservableObject {
     static let shared = Workspace()
 
-    @Published private(set) var tabs: [EditorModel]
+    @Published private(set) var projects: [EditorModel]
     @Published private(set) var active: EditorModel
+    /// The project home is a lightweight route in the same window. Keeping it here means the
+    /// existing editor remains the only editing surface and the active tab is never discarded.
+    @Published var showingHome = false
     /// The tab in front's changes are passed on, so the menus (which read it) stay current.
     private var activeWatch: AnyCancellable?
 
@@ -18,6 +20,15 @@ final class Workspace: ObservableObject {
     /// Test launches (`--open`, `--selftest`) open one tab and leave the saved tabs alone.
     private let persists: Bool
 
+    // The Mac self-test mounts the production tab strip on a disposable editor.
+    init(testing editor: EditorModel) {
+        precondition(CommandLine.arguments.contains("--selftest"))
+        persists = false
+        projects = [editor]
+        active = editor
+        watchActive()
+    }
+
     private init() {
         let args = CommandLine.arguments
         persists = !args.contains("--open") && !args.contains("--selftest")
@@ -25,7 +36,7 @@ final class Workspace: ObservableObject {
         if slots.isEmpty { slots = [""] }
         let front = slots.firstIndex(of: UserDefaults.standard.string(forKey: Self.activeKey) ?? "") ?? 0
         let models = slots.enumerated().map { EditorModel(slot: $0.element, background: $0.offset != front, atLaunch: true) }
-        tabs = models
+        projects = models
         active = models[front]
         watchActive()
     }
@@ -39,66 +50,87 @@ final class Workspace: ObservableObject {
 
     private func remember() {
         guard persists else { return }
-        UserDefaults.standard.set(tabs.map(\.slot), forKey: Self.tabsKey)
+        UserDefaults.standard.set(projects.map(\.slot), forKey: Self.tabsKey)
         UserDefaults.standard.set(active.slot, forKey: Self.activeKey)
     }
 
     // MARK: Switching
 
-    func select(_ model: EditorModel) {
-        guard model !== active, tabs.contains(where: { $0 === model }), !locked else { return }
+    func activate(_ model: EditorModel) {
+        guard projects.contains(where: { $0 === model }), !locked else { return }
+        if model === active { showEditor(); return }
         if NSApp.keyWindow?.firstResponder is NSText { NSApp.keyWindow?.makeFirstResponder(nil) }
         active.suspend()
         active = model
         model.resume()
         watchActive()
         AppDelegate.shared?.model = model
+        showingHome = false
         remember()
     }
 
+    var tabs: [LibraryBook.Timeline] { active.book.timelines.filter { !$0.closed } }
+    var canReorderTabs: Bool { tabs.count > 1 && !locked }
+    func select(_ tab: LibraryBook.Timeline) {
+        guard !locked else { return }
+        active.switchTimeline(tab.slot)
+        showingHome = false
+    }
     func selectNext() { step(1) }
     func selectPrevious() { step(-1) }
-
-    var canReorderTabs: Bool { tabs.count > 1 && !locked }
-
-    /// Change the order without suspending or switching the active project.
-    func moveTab(_ model: EditorModel, toSlot target: String) {
-        guard canReorderTabs, let from = tabs.firstIndex(where: { $0 === model }),
-              let to = tabs.firstIndex(where: { $0.slot == target }), from != to else { return }
-        var order = tabs
-        order.remove(at: from)
-        order.insert(model, at: to)
-        tabs = order
-        remember()
-    }
-
     private func step(_ by: Int) {
-        guard tabs.count > 1, let i = tabs.firstIndex(where: { $0 === active }) else { return }
+        guard tabs.count > 1, let i = tabs.firstIndex(where: { $0.slot == active.book.current.slot }) else { return }
         select(tabs[(i + by + tabs.count) % tabs.count])
     }
-
-    // MARK: Opening and closing
-
-    /// A new, empty tab, just after the one in front.
+    func moveTab(_ tab: LibraryBook.Timeline, toSlot target: String) {
+        if canReorderTabs { active.moveTimeline(tab.slot, beforeSlot: target) }
+    }
     func newTab() {
         guard !locked else { return }
-        let model = EditorModel(slot: String(UUID().uuidString.prefix(8)), background: true)
-        let at = (tabs.firstIndex { $0 === active } ?? tabs.count - 1) + 1
-        tabs.insert(model, at: at)
-        select(model)
+        active.addTimeline()
+        showingHome = false
+    }
+    func newProject() {
+        guard !locked, let name = LibraryPrompt.name("新建项目", value: "未命名项目") else { return }
+        if !active.isBlank { makeLibrary() }
+        active.nameLibrary(name)
+        showEditor()
+    }
+    private func makeLibrary() {
+        let model = EditorModel(slot: UUID().uuidString, background: true)
+        projects.append(model)
+        activate(model)
+    }
+
+    /// Shows the project cards without closing or changing the active project.
+    /// The editor stays loaded so returning to it preserves the current playhead and selection.
+    func showHome() {
+        guard !locked else { return }
+        active.pause()
+        active.leaveSource()
+        showingHome = true
+    }
+
+    func showEditor() {
+        showingHome = false
+        active.resume()
     }
 
     /// Opens a project: in front if it's already open, else in the tab in front when that's empty, else in a new tab.
     func open(_ url: URL) {
         let path = url.standardizedFileURL.path
-        if let open = tabs.first(where: { $0.openPath == path }) { select(open); return }
+        if let open = projects.first(where: { $0.openPath == path }) {
+            if open === active { showEditor() } else { activate(open) }
+            return
+        }
         guard FileManager.default.fileExists(atPath: path) else {
             active.importError = "“\(url.lastPathComponent)” can't be found. It may have been moved or deleted."
             return
         }
         guard !locked else { return }
-        if !active.isBlank { newTab() }
+        if !active.isBlank { makeLibrary() }
         active.open(url: url)
+        showingHome = false
     }
 
     /// Files opened from Finder or dropped on the Dock icon. Projects open in tabs; media goes into the tab in
@@ -110,38 +142,18 @@ final class Workspace: ObservableObject {
             for url in urls where EditorModel.isProjectFile(url) { open(url) }
             let media = urls.filter { !EditorModel.isProjectFile($0) }
             if !media.isEmpty {
-                if atLaunch, !active.isBlank { newTab() }
+                if atLaunch, !active.isBlank { makeLibrary() }
                 active.importFiles(media)
             }
-            NSApp.activate()
+            if !TestRuntime.background { NSApp.activate() }
         }
     }
 
-    /// Closes a tab, asking first about unsaved work as closing the project would. The last tab stays, with its
-    /// project closed and an empty Untitled one in its place.
-    func close(_ model: EditorModel) {
-        if tabs.count == 1 {
-            guard !locked else { return }
-            model.closeProject()
-            return
-        }
-        guard let i = tabs.firstIndex(where: { $0 === model }), !(locked && model === active) else { return }
-        // Unsaved work in it is put in front before asking about it.
-        model.restoreIfNeeded()
-        if model.isDirty { select(model) }
-        guard model.confirmDiscard() else { return }
-        let wasActive = model === active
-        model.suspend()
-        model.forgetSlot()
-        tabs.remove(at: i)
-        if wasActive {
-            let next = tabs[min(i, tabs.count - 1)]
-            active = next
-            next.resume()
-            watchActive()
-            AppDelegate.shared?.model = next
-        }
-        remember()
+    /// Closing a tab only hides it. The library menu can always reopen it.
+    func close(_ tab: LibraryBook.Timeline) {
+        guard !locked else { return }
+        if tabs.count == 1 { showHome() }
+        else { active.closeTimeline(tab.slot) }
     }
 
     /// ⌘W: closes the window in front (Settings, About), or with the editor in front, its tab.
@@ -151,29 +163,30 @@ final class Workspace: ObservableObject {
             if window.sheetParent == nil, window.styleMask.contains(.closable) { window.performClose(nil) }
             return
         }
-        close(active)
+        close(active.book.current)
     }
 
     /// Close Tab does something: there's another tab, or a project in this one.
     var canClose: Bool { tabs.count > 1 || !active.isBlank }
 
-    func closeOthers(than model: EditorModel) {
-        for other in tabs where other !== model { close(other) }
+    func closeOthers(than model: LibraryBook.Timeline) {
+        select(model)
+        for other in tabs where other.slot != model.slot { close(other) }
     }
 
     // MARK: Quitting
 
     /// Each tab with unsaved changes that need saving asks, in front, before Editroom quits.
     func confirmQuit() -> Bool {
-        for model in [active] + tabs.filter({ $0 !== active }) {
-            if !EditorModel.autosaves, model.isDirty { select(model) }
+        for model in [active] + projects.filter({ $0 !== active }) {
+            if !EditorModel.autosaves, model.isDirty { activate(model) }
             guard model.confirmDiscard(quitting: true) else { return false }
         }
         return true
     }
 
     func autosaveAll() {
-        for model in tabs { model.autosaveNow() }
+        for model in projects { model.autosaveNow() }
     }
 }
 
@@ -181,6 +194,11 @@ final class Workspace: ObservableObject {
 @MainActor
 final class PanelLayout: ObservableObject {
     static let shared = PanelLayout()
-    @Published var libraryWidth: CGFloat = 252
+    @Published var libraryWidth: CGFloat = UserDefaults.standard.object(forKey:"workspaceLibraryWidth") as? Double ?? 384 {
+        didSet {
+            if !CommandLine.arguments.contains("--selftest") { UserDefaults.standard.set(libraryWidth, forKey:"workspaceLibraryWidth") }
+        }
+    }
     @Published var timelineHeight: CGFloat = 360
+    @Published var inspectorCollapsed = false
 }

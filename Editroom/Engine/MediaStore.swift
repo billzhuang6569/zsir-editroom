@@ -1,8 +1,10 @@
 import AVFoundation
+import Darwin
 import AppKit
 import UniformTypeIdentifiers
 import ImageIO
 import Accelerate
+import Combine
 
 /// Loaded AVFoundation objects for one imported file.
 final class MediaRuntime: @unchecked Sendable {
@@ -107,6 +109,8 @@ final class MediaStore: ObservableObject {
 
     /// Called (coalesced) when thumbnails or waveforms arrive so the timeline can redraw.
     var onVisualUpdate: (() -> Void)?
+    var onSourceStripUpdate: (() -> Void)?
+    let inlineVisualUpdates = PassthroughSubject<Void,Never>()
     private var visualUpdateScheduled = false
 
     private func notifyVisual() {
@@ -116,6 +120,8 @@ final class MediaStore: ObservableObject {
             MainActor.assumeIsolated {
                 self?.visualUpdateScheduled = false
                 self?.onVisualUpdate?()
+                self?.onSourceStripUpdate?()
+                self?.inlineVisualUpdates.send()
             }
         }
     }
@@ -237,20 +243,30 @@ final class MediaStore: ObservableObject {
 
     /// A file as it was when it was opened: its size and when it was last changed.
     struct FileStamp: Equatable {
-        let size: Int
-        let date: Date
-        /// The file's identity on its disk: a file replaced by another of the same name (a rotated copy, say, that
-        /// kept its size and date) is a different file.
-        let number: Int
+        let size: Int64
+        let seconds: Int
+        let nanos: Int
+        let device: dev_t
+        let number: ino_t
+
         init?(_ path: String) {
-            guard let a = try? FileManager.default.attributesOfItem(atPath: path),
-                  let date = a[.modificationDate] as? Date else { return nil }
-            size = (a[.size] as? NSNumber)?.intValue ?? 0
-            self.date = date
-            number = (a[.systemFileNumber] as? NSNumber)?.intValue ?? 0
+            // A Foundation attributes dictionary also requests extended attributes.
+            // That call can block on a Finder-launched app's pending access prompt.
+            // Use just the stat fields that identify the actual file being played.
+            var s = stat()
+            guard !path.utf8.contains(0),
+                  path.withCString({ fstatat(AT_FDCWD, $0, &s, 0) }) == 0 else { return nil }
+            size = s.st_size
+            seconds = s.st_mtimespec.tv_sec
+            nanos = s.st_mtimespec.tv_nsec
+            number = s.st_ino
+            device = s.st_dev
         }
     }
     private var stamps: [UUID: FileStamp] = [:]
+    /// Snapshots of media the player has actually opened. Searching the transcript
+    /// must never initiate filesystem reads for the rest of a shared media pool.
+    private(set) var playbackStamps: [UUID: FileStamp] = [:]
 
     /// Items whose file is different now from when it was opened (saved over, re-exported), with how
     /// it is now. A file that's gone is offline instead, not changed.
@@ -303,12 +319,15 @@ final class MediaStore: ObservableObject {
         pendingThumbs = pendingThumbs.filter { $0.asset != id }
         waveformJobs.remove(id)
         stamps[id] = nil
+        playbackStamps[id] = nil
         scrubCache.forget(id)
     }
 
     private func adopt(_ rt: MediaRuntime, for asset: MediaAsset) {
         runtimes[asset.id] = rt
+        if CommandLine.arguments.contains("--interview-probe") { return }
         stamps[asset.id] = FileStamp(asset.path)
+        playbackStamps[asset.id] = asset.playablePath == nil ? stamps[asset.id] : FileStamp(rt.asset.url.path)
         if rt.videoTrack != nil {
             // Within a quarter second of each tile's time: with no tolerance AVFoundation hands back the
             // nearest keyframe, and in a file with few of them every tile showed the same picture.
@@ -428,6 +447,7 @@ final class MediaStore: ObservableObject {
             }
             await MainActor.run { [weak self] in
                 self?.stills[id] = cg
+                self?.playbackStamps[id] = self?.stamps[id]
                 self?.posters[id] = NSImage(cgImage: cg, size: .zero)
                 self?.onStillLoaded?()
                 self?.opening.remove(id)

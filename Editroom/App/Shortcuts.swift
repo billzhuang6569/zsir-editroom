@@ -104,7 +104,7 @@ struct KeyCombo: Codable, Hashable {
 
 /// Everything that has a keyboard shortcut.
 enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
-    case new, open, save, saveAs, importMedia, export
+    case new, newTimeline, open, save, saveAs, importMedia, importTimeline, export
     case closeTab, previousTab, nextTab
     case undo, redo
     case playPause, stepBack, stepForward, previousEdit, nextEdit, goToStart, goToEnd, loop, fullScreenViewer
@@ -117,66 +117,80 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
 
     var title: String {
         switch self {
-        case .new: "New"
-        case .open: "Open…"
-        case .save: "Save"
-        case .saveAs: "Save As…"
-        case .importMedia: "Import Media…"
-        case .export: "Export…"
-        case .closeTab: "Close"
-        case .previousTab: "Show Previous Tab"
-        case .nextTab: "Show Next Tab"
-        case .undo: "Undo"
-        case .redo: "Redo"
-        case .playPause: "Play / Pause"
-        case .stepBack: "Back One Frame"
-        case .stepForward: "Forward One Frame"
-        case .previousEdit: "Previous Edit"
-        case .nextEdit: "Next Edit"
-        case .goToStart: "Go to Start"
-        case .goToEnd: "Go to End"
-        case .loop: "Loop Playback"
-        case .fullScreenViewer: "Full Screen Viewer"
-        case .selectTool: "Select Tool"
-        case .cutTool: "Cut Tool"
-        case .split: "Split at Playhead"
-        case .addDissolve: "Add Dissolve"
-        case .detachAudio: "Detach Audio"
-        case .duplicate: "Duplicate"
-        case .freezeFrame: "Freeze Frame"
-        case .reverse: "Reverse"
-        case .copyProperties: "Copy Properties"
-        case .pasteProperties: "Paste Properties"
-        case .copyGrade: "Copy Grade"
-        case .pasteGrade: "Paste Grade"
-        case .delete: "Delete"
-        case .rippleDelete: "Ripple Delete"
-        case .rippleTrimStart: "Ripple Trim Start to Playhead"
-        case .rippleTrimEnd: "Ripple Trim End to Playhead"
-        case .revealInMedia: "Reveal in Media"
-        case .addText: "Add Text"
-        case .addMarker: "Add Marker"
-        case .setIn: "Set In"
-        case .setOut: "Set Out"
-        case .clearInOut: "Clear In and Out"
-        case .zoomIn: "Zoom In"
-        case .zoomOut: "Zoom Out"
-        case .zoomToFit: "Zoom to Fit"
-        case .snapping: "Snapping"
-        case .sticky: "Sticky Edges"
-        case .skimming: "Skimming"
-        case .audioScrubbing: "Audio Scrubbing"
+        case .new: ui("新建项目","New Project")
+        case .newTimeline: ui("新建时间线","New Timeline")
+        case .open: ui("打开…","Open…")
+        case .save: ui("保存","Save")
+        case .saveAs: ui("另存为…","Save As…")
+        case .importMedia: ui("导入素材…","Import Media…")
+        case .importTimeline: ui("导入时间线…","Import Timeline…")
+        case .export: ui("导出…","Export…")
+        case .closeTab: ui("关闭","Close")
+        case .previousTab: ui("上一条时间线","Show Previous Tab")
+        case .nextTab: ui("下一条时间线","Show Next Tab")
+        case .undo: ui("撤销","Undo")
+        case .redo: ui("重做","Redo")
+        case .playPause: ui("播放或暂停","Play / Pause")
+        case .stepBack: ui("后退一帧","Back One Frame")
+        case .stepForward: ui("前进一帧","Forward One Frame")
+        case .previousEdit: ui("上一个剪辑点","Previous Edit")
+        case .nextEdit: ui("下一个剪辑点","Next Edit")
+        case .goToStart: ui("回到开头","Go to Start")
+        case .goToEnd: ui("前往结尾","Go to End")
+        case .loop: ui("循环播放","Loop Playback")
+        case .fullScreenViewer: ui("全屏预览","Full Screen Viewer")
+        case .selectTool: ui("选择工具","Select Tool")
+        case .cutTool: ui("切刀工具","Cut Tool")
+        case .split: ui("在播放头分割","Split at Playhead")
+        case .addDissolve: ui("添加叠化","Add Dissolve")
+        case .detachAudio: ui("分离音频","Detach Audio")
+        case .duplicate: ui("制作副本","Duplicate")
+        case .freezeFrame: ui("定格","Freeze Frame")
+        case .reverse: ui("倒放","Reverse")
+        case .copyProperties: ui("复制属性","Copy Properties")
+        case .pasteProperties: ui("粘贴属性","Paste Properties")
+        case .copyGrade: ui("复制调色","Copy Grade")
+        case .pasteGrade: ui("粘贴调色","Paste Grade")
+        case .delete: ui("删除","Delete")
+        case .rippleDelete: ui("波纹删除","Ripple Delete")
+        case .rippleTrimStart: ui("将开头波纹修剪至播放头","Ripple Trim Start to Playhead")
+        case .rippleTrimEnd: ui("将结尾波纹修剪至播放头","Ripple Trim End to Playhead")
+        case .revealInMedia: ui("定位到素材","Reveal in Media")
+        case .addText: ui("添加文字","Add Text")
+        case .addMarker: ui("添加标记","Add Marker")
+        case .setIn: ui("设置入点","Set In")
+        case .setOut: ui("设置出点","Set Out")
+        case .clearInOut: ui("清除入出点","Clear In and Out")
+        case .zoomIn: ui("放大","Zoom In")
+        case .zoomOut: ui("缩小","Zoom Out")
+        case .zoomToFit: ui("缩放至适应","Zoom to Fit")
+        case .snapping: ui("吸附","Snapping")
+        case .sticky: ui("联动修剪","Sticky Edges")
+        case .skimming: ui("掠览","Skimming")
+        case .audioScrubbing: ui("音频搓动","Audio Scrubbing")
         }
     }
 
     enum Group: String, CaseIterable {
         case file = "File", tabs = "Tabs", edit = "Edit", playback = "Playback", tools = "Tools", clip = "Clip", mark = "Mark", view = "View"
+        var title:String {
+            switch self {
+            case .file: ui("文件","File")
+            case .tabs: ui("时间线标签","Tabs")
+            case .edit: ui("编辑","Edit")
+            case .playback: ui("播放","Playback")
+            case .tools: ui("工具","Tools")
+            case .clip: ui("片段","Clip")
+            case .mark: ui("标记","Mark")
+            case .view: ui("显示","View")
+            }
+        }
     }
 
     var group: Group {
         switch self {
-        case .new, .open, .save, .saveAs, .importMedia, .export: .file
-        case .closeTab, .previousTab, .nextTab: .tabs
+        case .new, .open, .save, .saveAs, .importMedia, .importTimeline, .export: .file
+        case .newTimeline, .closeTab, .previousTab, .nextTab: .tabs
         case .undo, .redo: .edit
         case .playPause, .stepBack, .stepForward, .previousEdit, .nextEdit, .goToStart, .goToEnd, .loop, .fullScreenViewer: .playback
         case .selectTool, .cutTool: .tools
@@ -198,11 +212,13 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     var defaults: [KeyCombo] {
         switch self {
         // A new project opens in a tab of its own: ⌘T too, as for a new tab in Safari.
-        case .new: [.cmd("n"), .cmd("t")]
+        case .new: [.cmd("n")]
+        case .newTimeline: [.cmd("t")]
         case .open: [.cmd("o")]
         case .save: [.cmd("s")]
         case .saveAs: [.cmd("s", shift: true)]
         case .importMedia: [.cmd("i")]
+        case .importTimeline: [.cmd("i", shift: true)]
         case .export: [.cmd("e")]
         case .closeTab: [.cmd("w")]
         case .previousTab: [.cmd("[", shift: true)]
@@ -243,7 +259,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .setIn: [KeyCombo("i")]
         case .setOut: [KeyCombo("o")]
         case .clearInOut: [KeyCombo("x", shift: true)]
-        case .zoomIn: [.cmd("="), KeyCombo("="), KeyCombo("+", shift: true)]
+        case .zoomIn: [.cmd("="), .cmd("+", shift:true), .cmd("=", shift:true), .cmd("+"), KeyCombo("="), KeyCombo("+"), KeyCombo("+", shift: true)]
         case .zoomOut: [.cmd("-"), KeyCombo("-")]
         case .zoomToFit: [.cmd("0"), KeyCombo("z", shift: true), KeyCombo("\\")]
         case .snapping: [KeyCombo("s")]

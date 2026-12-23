@@ -211,7 +211,9 @@ enum SourceColor: Equatable {
     static func rollOff(_ c: SIMD3<Double>, knee k: Double) -> SIMD3<Double> {
         let peak = c.max()
         guard peak > k else { return c }
-        return c * ((k + (1 - k) * (1 - exp(-(peak - k) / (1 - k)))) / peak)
+        let eased = k + (1 - k) * (1 - exp(-(peak - k) / (1 - k)))
+        let scale = eased / peak
+        return c * scale
     }
 
     static let knee = 0.9
@@ -250,7 +252,15 @@ enum SourceColor: Equatable {
     }
 
     private static func multiply(_ a: Matrix, _ b: Matrix) -> Matrix {
-        (0..<3).map { r in (0..<3).map { c in (0..<3).reduce(0) { $0 + a[r][$1] * b[$1][c] } } }
+        var result = Matrix(repeating: Array(repeating: 0, count: 3), count: 3)
+        for r in 0..<3 {
+            for c in 0..<3 {
+                var value = 0.0
+                for k in 0..<3 { value += a[r][k] * b[k][c] }
+                result[r][c] = value
+            }
+        }
+        return result
     }
 
     private static func inverse(_ m: Matrix) -> Matrix {

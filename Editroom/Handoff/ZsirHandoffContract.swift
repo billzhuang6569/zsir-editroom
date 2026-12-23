@@ -11,6 +11,8 @@ struct ZsirHandoffClipSnapshot: Codable, Equatable, Hashable {
     let startFrame: Int64
     let endFrame: Int64
     let lossFlags: [String]
+    var sourceStartFrame: Int64? = nil
+    var sourceEndFrame: Int64? = nil
 }
 
 struct ZsirHandoffIssue: Codable, Equatable, Hashable {

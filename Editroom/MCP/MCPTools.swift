@@ -11,6 +11,8 @@ struct MCPToolError: Error {
 @MainActor
 enum MCPTools {
     static let instructions = """
+    For interview cuts read zsir-edit-master. Call get_context and search_segments. For a review list, choose matching IDs and send them in playback order to present_segments with resultSetID. This only displays the clips. For an edited draft use create_cut_draft. Review or preview the plan, then apply_cut_draft only when the user asks to make the cut. That creates an editable new timeline. Reuse operationID and expectedProjectID / expectedTimelineSlot for every retry. Inspect receipt via get_context. Other timeline writes edit directly and return a receipt.
+
     zsir-editroom is a video editor. Times are in seconds. Video tracks are V1, V2, … (V1 is the bottom; \
     higher tracks cover lower ones) and audio tracks are A1, A2, …. A video with sound is placed as a \
     linked pair: moving, trimming or deleting either moves both. Placing, moving or trimming a clip, \
@@ -19,6 +21,8 @@ enum MCPTools {
     look_at_media shows you a clip or photo, get_media_frames returns exact source frames, and get_frame shows you the cut; search_media finds shots by what they \
     show or what's said. After looking at a clip, save what you saw with note_media; list_media gives those notes \
     back next time, so trust a clip's notes and look again only for an exact frame. Each edit is shown to the person with your own cursor and can be undone with history. \
+    Use get_content or search_content to read the Content inspector. select_content shows original words, format_content styles them. \
+    For adding original speech use plan_content_edit then apply_content_edit only after user authorization. \
     plan_highlighted_transcript maps highlighted Feishu text to source ranges, plan_multicam_sync explains camera offsets, find_person_media reports similar faces, \
     plan_breath_cuts suggests natural pause and filler-word cuts, plan_subtitle_overlay prepares SRT/ASS/transparent-overlay handoff data, and plan_handoff preflights \
     FCP, Resolve or Premiere exchange before any export. These planning tools never change the timeline. \
@@ -27,12 +31,13 @@ enum MCPTools {
     """
 
     static func failure(_ message: String) -> [String: Any] {
-        ["content": [["type": "text", "text": message]], "isError": true]
+        ["content": [["type": "text", "text": message]], "isError": true,
+         "structuredContent":["status":"error","error":message,"revision":NSNull(),"warnings":[String]()] as [String:Any]]
     }
 
     // MARK: Definitions
 
-    private static func tool(_ name: String, _ title: String, _ description: String, _ props: [String: Any] = [:],
+    static func tool(_ name: String, _ title: String, _ description: String, _ props: [String: Any] = [:],
                              required: [String] = [], readOnly: Bool = false) -> [String: Any] {
         [
             "name": name,
@@ -52,8 +57,8 @@ enum MCPTools {
         return d
     }
 
-    private static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
-    private static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
+    static func num(_ d: String) -> [String: Any] { ["type": "number", "description": d] }
+    static func str(_ d: String) -> [String: Any] { ["type": "string", "description": d] }
 
     static var definitions: [[String: Any]] {
         [
@@ -94,6 +99,10 @@ enum MCPTools {
                   "timeout_seconds": num("Polling timeout, 30...1800 seconds (default 600)."),
                   "asset_id": str("Optional library asset id. When provided, the returned Doubao words replace the cached transcript used by captions and planning tools.")],
                  required: ["audio_url"]),
+            tool("transcribe_local_doubao", "Transcribe local media with Doubao", "Extracts a temporary 16 kHz mono WAV from a library video or audio file, uploads it through the configured user-owned HTTPS bridge, and runs Doubao's accurate recording-file recognition. The original media is never uploaded directly, changed or copied into the project. The resulting word timing is installed in the asset transcript cache.",
+                 ["asset_id": str("A library video or audio item's id."),
+                  "timeout_seconds": num("Polling timeout, 30...1800 seconds (default 600).")],
+                 required: ["asset_id"]),
             tool("submit_doubao", "Submit Doubao transcription", "Starts a Doubao recording-file speech recognition task and returns its task id without waiting. Use poll_doubao for long recordings.",
                  ["audio_url": str("HTTPS URL to a raw, wav, mp3 or ogg audio file that Doubao can fetch."),
                   "format": str("Optional: raw, wav, mp3 or ogg."),
@@ -121,6 +130,10 @@ enum MCPTools {
                  ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Optional captioned clip ids. Leave empty for every captioned clip."],
                   "format": ["type": "string", "enum": ["srt", "ass", "manifest", "all"], "description": "Which deterministic handoff payload to return. Default all."]],
                  readOnly: true),
+            tool("render_subtitle_overlay", "Render subtitle overlay", "Renders the current caption track as a transparent ProRes 4444 movie. The output is video-only with an alpha channel and never overwrites an existing file.",
+                 ["path": str("Absolute destination path ending in .mov. Existing files are never overwritten."),
+                  "clip_ids": ["type": "array", "items": ["type": "string"], "description": "Optional captioned clip ids. Leave empty for every captioned clip."]],
+                 required: ["path"]),
             tool("find_person_media", "Find person in media", "Uses on-device Vision face-crop similarity to find likely appearances of the same visible person in other library items. Returns a review report with source times and confidence. It never writes a face database and never changes the timeline.",
                  ["reference_asset_id": str("The media item containing the person to find."),
                   "reference_time": num("Optional source time in the reference video. Defaults to the middle."),
@@ -137,7 +150,11 @@ enum MCPTools {
             tool("export_handoff", "Export NLE handoff", "Writes one deterministic exchange file after the current timeline has been reviewed. It never overwrites an existing file. Run plan_handoff first and resolve blocked losses before exporting.",
                  ["profile": ["type": "string", "enum": ZsirNLEProfile.allCases.map(\.rawValue), "description": "final_cut_pro, davinci_resolve or premiere_pro."],
                   "path": str("Absolute destination path. If no extension is provided, .fcpxml, .otio or .xml is added."),
+                  "accept_warnings": ["type": "boolean", "description": "Only after the user explicitly accepts the current plan_handoff warnings. Errors always block."],
                   "title": str("Optional sequence title, default project title.")], required: ["profile", "path"]),
+            tool("verify_handoff", "Verify NLE handoff", "Reads an exchange file after importing it into Final Cut Pro, DaVinci Resolve or Premiere Pro. It matches zsir stable clip IDs and checks frame boundaries, then reports what still needs visual acceptance.",
+                 ["profile": ["type": "string", "enum": ZsirNLEProfile.allCases.map(\.rawValue), "description": "final_cut_pro, davinci_resolve or premiere_pro."],
+                  "path": str("Absolute path to the file exported by zsir-editroom or saved by the target NLE.")], required: ["profile", "path"], readOnly: true),
             tool("note_media", "Note what's in media", "Saves what you saw in a library item after looking at it, for later edits: what happens and where (times in the file), the people, the place, the light, how steady, and its best and weakest moments. Two or three short lines. list_media hands it back as \"notes\", so it needn't be looked at again. Replaces any note it had; kept on this Mac, never in the project.",
                  ["asset_id": str("A library item's id."), "notes": str("What's in it, with times, like \"0-3s girl in a high chair eating noodles; 3-8s close-up, laughing at the camera, best moment 5s; bright kitchen, handheld but steady.\"")],
                  required: ["asset_id", "notes"]),
@@ -177,6 +194,7 @@ enum MCPTools {
                   "shadow_color": str("Hex (default #000000; turns the shadow on)."),
                   "shadow_opacity": num("0...1 (default 0.6; turns the shadow on)."),
                   "shadow_blur": num("Softness, 0...60 in the size's points (default 14; turns the shadow on)."),
+                  "shadow_spread": num("Shadow edge spread, -20...20 points. Negative contracts the edge, positive expands it."),
                   "shadow_distance": num("How far it falls, 0...60 in the size's points (default 5; turns the shadow on)."),
                   "shadow_angle": num("Which way it falls, degrees clockwise from straight up: 90 right, 180 down (default 180; turns the shadow on)."),
                   "align": str("left, center (default) or right."),
@@ -187,6 +205,11 @@ enum MCPTools {
                            "items": ["type": "object", "properties": ["at": ["type": "number", "description": "Timeline seconds inside the caption."],
                                                                      "text": ["type": "string", "description": "What it should say."]],
                                      "required": ["at", "text"]]]]),
+            tool("set_caption_splits", "Set semantic caption breaks", "Applies a complete semantic resegmentation chosen by an Agent. It changes only the breaks between recognized words. Word text, source timing, caption style and the timeline remain untouched. Read get_transcript with words=true first, then submit one boundary after each spoken source word. For Chinese, keep each row within 16 characters and avoid breaking inside a phrase.",
+                 ["clip_ids": ["type": "array", "items": ["type": "string"], "description": "Captioned audio clip ids to resegment. Empty means every captioned clip."],
+                  "splits": ["type": "array", "description": "Boundary objects. Each one has a captioned clip_id and after_source, the source-time start of the word after which the new row starts.",
+                             "items": ["type": "object", "properties": ["clip_id": ["type": "string"], "after_source": ["type": "number"]], "required": ["clip_id", "after_source"]]],
+                  "replace": ["type": "boolean", "description": "Replace existing manual/Agent breaks on the listed clips. Default true."]], required: ["splits"]),
             tool("split_clip", "Split clip", "Cuts a clip (and its linked clip) in two with the blade. Returns the new right-hand pieces.", ["clip_id": str("A clip's id."), "at": num("Timeline time inside the clip.")], required: ["clip_id", "at"]),
             tool("delete_clips", "Delete clips", "Deletes clips and anything linked to them. With ripple, the gap closes on those clips' own tracks only; to take a stretch out of the whole film, on every track at once, use remove_range.", ["clip_ids": ["type": "array", "items": ["type": "string"]], "ripple": ["type": "boolean", "description": "Close the gap left behind on the clips' own tracks (default false)."]], required: ["clip_ids"]),
             tool("remove_range", "Remove a stretch of time", "Takes the time from start to end out of the sequence and closes the gap on every track (or only the tracks given), so everything after it moves up together and stays in sync, as Ripple Trim does. Clips crossing start or end are cut there. Locked tracks are left alone.",
@@ -211,13 +234,19 @@ enum MCPTools {
             tool("history", "Undo or redo", "Undoes or redoes the last change (each tool call is one change).", ["action": ["type": "string", "enum": ["undo", "redo"]]], required: ["action"]),
             tool("auto_edit", "Auto edit", "Builds a whole cut from the library on its own: best moments, cut to the beat of a song if there is one, titled. Replaces what's on the timeline (one undo brings it back)."),
             tool("save_project", "Save project", "Saves the project to its file. A project that's never been saved has to be saved by the person."),
-        ] + moreDefinitions
+        ].map(expandStudioSchema).map(CutRoute.editSchema) + moreDefinitions.map(expandStudioSchema).map(CutRoute.editSchema) + contentDefinitions.map(expandStudioSchema).map(CutRoute.editSchema) + studioDefinitions.map(CutRoute.editSchema) + InterviewTools.definitions(external:true)
     }
 
     // MARK: Calls
 
-    static func call(_ name: String, _ args: [String: Any], model: EditorModel, client: MCPServer.Client?,
-                     draft: MCPDraft? = nil) async throws -> [[String: Any]] {
+    static func dispatchTool(_ name: String, _ args: [String: Any], model: EditorModel, client: MCPServer.Client?,
+                     draft: MCPDraft? = nil, connected: () -> Bool = { true }) async throws -> [[String: Any]] {
+        let target = model.cutStamp
+        func stillCurrent() throws {
+            try Task.checkCancellation()
+            guard connected() else { throw MCPToolError("连接已关闭。") }
+            try model.validateCutStamp(target)
+        }
         let who = client?.name ?? "Agent"
         draft?.called(name)
         /// The project as it is now: the Magic draft's while there is one.
@@ -232,9 +261,35 @@ enum MCPTools {
         }
         let p = now()
 
+        if contentNames.contains(name) {
+            return json(try await contentCall(name, args, model, who, draft))
+        }
+
         switch name {
         case "get_project":
-            return json(projectJSON(p, title: model.title, playhead: draft?.playhead ?? model.playhead))
+            var reply = projectJSON(p,title:model.title,playhead:draft?.playhead ?? model.playhead)
+            reply["timelineSlot"] = target.slot
+            reply["timelineTitle"] = model.timelineTitle
+            reply["revision"] = target.revision
+            reply["poolRevision"] = target.poolRevision
+            reply["events"] = model.book.events.map { ["id":$0.id.uuidString,"name":$0.name,"count":$0.members.count] as [String:Any] }
+            reply["caption_tracks"] = p.captionTracks.enumerated().map { index,t in
+                ["track_id":t.id.uuidString,"order":index,"name":t.name,"role":t.role.rawValue,
+                 "language":t.language ?? "und","hidden":t.hidden,"locked":t.locked,"style":captionStyleJSON(t.style)] as [String:Any]
+            }
+            if args["use_marked_range"] as? Bool == true {
+                let mark = try model.explicitSource()
+                reply["marked_range"] = ["asset_id":mark.id.uuidString,"source_start":mark.from,"source_end_exclusive":mark.until,
+                                         "duration":mark.length(p.fps)] as [String:Any]
+            }
+            return json(reply)
+        case "get_captions":
+            guard let track = try studioTrack(p,args:args) else { throw MCPToolError("no_captions") }
+            return json(studioRows(track,p,model,args:args))
+        case "caption_status":
+            return json(["recognizing":model.captionRecognitionActive,"translating":model.translation.active,
+                         "timelineSlot":target.slot,"revision":target.revision,"recognitionProgress":model.captionRecognitionProgress as Any? ?? NSNull(),
+                         "status":model.translation.active ? model.translation.message : model.captionRecognitionMessage])
 
         case "list_media":
             // Labels most of the library shares ("structure", "people" in a vlog) don't tell clips apart: left out.
@@ -243,7 +298,16 @@ enum MCPTools {
             for t in tagged { for name in Set(t.tags.map(\.name)) { counts[name, default: 0] += 1 } }
             let common = tagged.count >= 4 ? Set(counts.filter { Double($0.value) >= Double(tagged.count) * 0.6 }.keys) : []
             let tree = MediaTree(p)
-            return json(p.assets.map { a in
+            var assets = p.assets
+            if let key = args["event_id"] as? String {
+                if key == "unassigned" {
+                    let assigned = Set(model.book.events.flatMap(\.members))
+                    assets.removeAll { assigned.contains($0.id) }
+                } else if let id = UUID(uuidString:key),let event = model.book.events.first(where:{$0.id == id}) {
+                    assets.removeAll { !event.members.contains($0.id) }
+                } else { throw MCPToolError("unknown_event") }
+            }
+            return json(assets.map { a in
                 var d = assetJSON(a, media: model.media, common: common)
                 // The folder it's in, for media brought in as a folder ("B-roll / Drone").
                 if let at = tree.folder(of: a) { d["folder"] = tree.label(at) }
@@ -276,10 +340,13 @@ enum MCPTools {
             } catch let e as MediaDownload.Failure {
                 throw MCPToolError(e.message)
             }
+            try stillCurrent()
+            let staged = draft == nil ? model : model.agentStaging()
             let assets: [MediaAsset] = await withCheckedContinuation { cont in
-                model.importFiles([file], offerMatch: false) { cont.resume(returning: $0) }
+                staged.importFiles([file], offerMatch: false) { cont.resume(returning: $0) }
             }
             guard let asset = assets.first else { throw MCPToolError("Downloaded it, but couldn't add it to the library.") }
+            if draft != nil { try stillCurrent() }
             draft?.addAsset(asset)
             var out = assetJSON(asset)
             out["saved_to"] = file.path
@@ -384,13 +451,15 @@ enum MCPTools {
             let ranges = plan.matches.map { match in
                 let start = max(0, match.start - padding)
                 let end = max(start, min(max(start, asset.duration), match.end + padding))
-                ["highlight_index": match.highlight.index, "text": match.highlight.text,
+                return ["highlight_index": match.highlight.index, "text": match.highlight.text,
                  "start": round3(start), "end": round3(end),
                  "matched_start": round3(match.start), "matched_end": round3(match.end),
                  "confidence": round3(match.confidence), "candidate_count": match.candidateCount,
                  "context": match.context, "feishu_color": match.highlight.color ?? NSNull(),
                  "feishu_comment": match.highlight.comment ?? NSNull()] as [String: Any]
-            }.sorted { ($0["start"] as? NSDecimalNumber)?.doubleValue ?? 0 < ($1["start"] as? NSDecimalNumber)?.doubleValue ?? 0 }
+            }.sorted { (left: [String: Any], right: [String: Any]) in
+                (left["start"] as? Double ?? 0) < (right["start"] as? Double ?? 0)
+            }
             let status = plan.matches.isEmpty ? "unmatched" : (plan.unmatched.isEmpty ? "matched" : "partial")
             return json(["asset_id": asset.id.uuidString, "name": asset.name, "status": status,
                          "highlights": highlights.count, "matched": plan.matches.count,
@@ -452,7 +521,7 @@ enum MCPTools {
                 }
                 cursor += duration
             }
-            try await perform([.place(clips, asset: asset.id)], model, who, draft)
+            try await perform([.place(model.withSourceCaptions(clips,in:p), asset: asset.id)], model, who, draft)
             return json(["status": "applied", "asset_id": asset.id.uuidString,
                          "matched": plan.matches.count, "unmatched": plan.unmatched.map { ["index": $0.index, "text": $0.text] as [String: Any] },
                          "clip_ids": clips.map(\.id.uuidString), "start": round3(clips.map(\.start).min() ?? 0),
@@ -478,10 +547,11 @@ enum MCPTools {
                    let localURL = model.media.soundURL(assetID) {
                     let native = Transcript(words: transcript.words.map { .init(start: $0.start, end: $0.end, text: $0.text) },
                                              language: transcript.language ?? "zh-CN")
+                    try stillCurrent()
                     Transcripts.shared.install(native, for: localURL)
                 }
                 return json(["status": "ready", "text": transcript.text,
-                             "language": transcript.language ?? NSNull(),
+                             "language": transcript.language.map { $0 as Any } ?? (NSNull() as Any),
                              "utterances": transcript.utterances.map { utterance in
                                  ["start": round3(utterance.start), "end": round3(utterance.end),
                                   "text": utterance.text, "speaker": utterance.speaker ?? NSNull(),
@@ -500,6 +570,47 @@ enum MCPTools {
                 throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
 
+        case "transcribe_local_doubao":
+            let asset = try assetArg(args, p)
+            guard asset.kind != .image, asset.hasAudio else {
+                throw MCPToolError("Choose a video or audio asset with an audio track.")
+            }
+            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            }
+            guard let endpoint = DoubaoUploadSettings.endpoint else {
+                throw MCPToolError(DoubaoUploadError.missingEndpoint.localizedDescription)
+            }
+            let timeoutSeconds = min(1_800, max(30, Int(double(args["timeout_seconds"]) ?? 600)))
+            do {
+                let transcript = try await DoubaoLocalAudioPreparer.withWorkspace { folder in
+                    let prepared = try await DoubaoLocalAudioPreparer.prepare(assetURL:asset.url,in:folder)
+                    try Task.checkCancellation()
+                    try stillCurrent()
+                    let bridge = try DoubaoHTTPSUploadBridge(endpoint:endpoint,
+                                                             token:DoubaoUploadTokenStore.read(),
+                                                             responseURLKeyPath:DoubaoUploadSettings.responseURLKeyPath)
+                    let client = DoubaoASRClient(configuration:DoubaoASRConfiguration(apiKey:apiKey))
+                    return try await client.recognize(localAudioURL:prepared,via:bridge,
+                                                      format:"wav",timeout:.seconds(Int64(timeoutSeconds)))
+                }
+                let native = transcript.nativeTranscript
+                guard !native.words.isEmpty else { throw MCPToolError("No timed speech. Previous transcript unchanged.") }
+                try stillCurrent()
+                Transcripts.shared.install(native, for: model.media.soundURL(asset.id) ?? asset.url)
+                return json(["status": "ready", "asset_id": asset.id.uuidString, "text": transcript.text,
+                             "language": transcript.language.map { $0 as Any } ?? (NSNull() as Any),
+                             "utterances": transcript.utterances.map { utterance in
+                                 ["start": round3(utterance.start), "end": round3(utterance.end),
+                                  "text": utterance.text, "speaker": utterance.speaker.map { $0 as Any } ?? (NSNull() as Any)] as [String: Any]
+                             }, "words": transcript.words.map { word in
+                                 ["start": round3(word.start), "end": round3(word.end), "text": word.text,
+                                  "confidence": word.confidence ?? NSNull(), "speaker": word.speaker ?? NSNull()] as [String: Any]
+                             }, "upload": "user_owned_https_bridge", "original_media_unchanged": true])
+            } catch {
+                throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+
         case "submit_doubao":
             guard let rawURL = args["audio_url"] as? String,
                   let audioURL = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -512,6 +623,7 @@ enum MCPTools {
             do {
                 let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
                 let taskID = try await client.submit(publicAudioURL: audioURL, format: args["format"] as? String)
+                try stillCurrent()
                 if let assetID = args["asset_id"] as? String {
                     guard let id = UUID(uuidString: assetID), p.asset(id) != nil else {
                         throw MCPToolError("asset_id must refer to an asset in this project.")
@@ -540,11 +652,12 @@ enum MCPTools {
                    let localURL = model.media.soundURL(assetID) {
                     let native = Transcript(words: transcript.words.map { .init(start: $0.start, end: $0.end, text: $0.text) },
                                              language: transcript.language ?? "zh-CN")
+                    try stillCurrent()
                     Transcripts.shared.install(native, for: localURL)
                 }
                 UserDefaults.standard.removeObject(forKey: "zsir.doubao.task.asset.\(taskID)")
                 return json(["status": "ready", "task_id": taskID, "text": transcript.text,
-                             "language": transcript.language ?? NSNull(),
+                             "language": transcript.language.map { $0 as Any } ?? (NSNull() as Any),
                              "utterances": transcript.utterances.map { utterance in
                                  ["start": round3(utterance.start), "end": round3(utterance.end), "text": utterance.text,
                                   "speaker": utterance.speaker ?? NSNull()] as [String: Any]
@@ -670,57 +783,42 @@ enum MCPTools {
                          "note": "Camera members were placed on separate linked tracks. The group metadata remains available for a future angle-switching surface."])
 
         case "plan_subtitle_overlay":
-            guard let track = p.captions else {
-                return json(["status": "no_captions", "note": "Add captions in Editroom before planning an overlay."])
-            }
-            let rawClipIDs = args["clip_ids"] as? [String] ?? []
-            let requested = Set(rawClipIDs.compactMap(UUID.init(uuidString:)))
-            guard requested.count == rawClipIDs.count else { throw MCPToolError("clip_ids must be clip ids from get_project.") }
+            guard !p.captionTracks.isEmpty else { return json(["status":"no_captions"]) }
             let format = (args["format"] as? String)?.lowercased() ?? "all"
-            guard ["all", "srt", "ass", "manifest"].contains(format) else {
-                throw MCPToolError("format is all, srt, ass or manifest.")
+            guard ["all","srt","ass","manifest"].contains(format) else { throw MCPToolError("format is all, srt, ass or manifest.") }
+            let pack = try CaptionDelivery.requested(args,project:p,model:model)
+            let first = pack.lanes[0].manifest
+            var result:[String:Any] = ["status":"planned","cue_count":pack.count,"track_count":pack.lanes.count,"losses":pack.package.losses,
+                                       "codec":first.codec,"pixel_format":first.pixelFormat,"transparent":true,"audio":false]
+            if format == "all" || format == "srt" {
+                result["srt_tracks"] = pack.lanes.map { ["track_id":$0.track.id.uuidString,"name":$0.label+".srt","srt":ZsirSubtitleExport.srt($0.manifest.cues)] }
+                if pack.lanes.count == 1 { result["srt"] = ZsirSubtitleExport.srt(first.cues) }
             }
-            let blocks = CaptionLayout.blocks(p) { model.media.transcript($0.id) }
-                .filter { requested.isEmpty || requested.contains($0.clipID) }
-            let cues = blocks.map { block in
-                ZsirSubtitleCue(id: block.id,
-                                startMilliseconds: Int64((block.start * 1_000).rounded()),
-                                endMilliseconds: Int64((block.end * 1_000).rounded()),
-                                text: block.text)
+            if format == "all" || format == "ass" { result["ass"] = pack.ass() }
+            if format == "all" || format == "manifest" {
+                let data = try pack.lanes.count == 1 ? ZsirSubtitleExport.manifestData(first) : pack.json()
+                result["manifest"] = String(decoding:data,as:UTF8.self)
             }
-            var style = ZsirSubtitleStyle()
-            style.fontFamily = track.style.fontName ?? "system"
-            style.fontSize = Int(track.style.size.rounded())
-            style.bold = track.style.isBold
-            style.tracking = track.style.tracking ?? 0
-            style.textColor = hex(track.style.textColor)
-            style.highlightColor = hex(track.style.highlightColor)
-            style.outlineColor = hex(track.style.outlineColor)
-            style.outline = track.style.outline
-            style.outlineWidth = track.style.outline ? 3 : 0
-            style.shadow = track.style.showsShadow
-            style.shadowColor = hex(track.style.shadow?.color ?? RGBA.black)
-            style.shadowOpacity = track.style.shadow?.opacity ?? 0.6
-            style.alignment = track.style.alignment.rawValue
-            style.positionX = track.style.across
-            style.positionY = track.style.y
-            style.reveal = track.style.reveals
-            style.highlight = track.style.highlight
-            style.shadowBlur = track.style.shadow?.blur ?? 14
-            style.shadowDistance = track.style.shadow?.distance ?? 5
-            let sidecarID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
-            let manifest = ZsirSubtitleOverlayManifest(projectID: sidecarID, width: p.width, height: p.height,
-                                                       frameRate: ZsirSubtitleFrameRate.from(p.fps), style: style, cues: cues)
-            var result: [String: Any] = ["status": "planned", "cue_count": cues.count,
-                                         "codec": manifest.codec, "pixel_format": manifest.pixelFormat,
-                                         "transparent": manifest.transparent, "audio": manifest.audio]
-            if format == "all" || format == "srt" { result["srt"] = ZsirSubtitleExport.srt(cues) }
-            if format == "all" || format == "ass" { result["ass"] = ZsirSubtitleExport.ass(manifest) }
-            if format == "all" || format == "manifest", let data = try? ZsirSubtitleExport.manifestData(manifest) {
-                result["manifest"] = String(data: data, encoding: .utf8) ?? "{}"
-            }
-            result["note"] = "This is a reviewable handoff contract. A later render job will use the manifest to produce the transparent movie beside the project without changing the captions."
             return json(result)
+
+        case "render_subtitle_overlay":
+            try notInMagic()
+            guard let path = args["path"] as? String else { throw MCPToolError("path is required.") }
+            let expandedPath = (path as NSString).expandingTildeInPath
+            guard expandedPath.hasPrefix("/") else { throw MCPToolError("path must be an absolute local path.") }
+            let output = URL(fileURLWithPath: expandedPath)
+            guard output.isFileURL else { throw MCPToolError("path must be an absolute local path.") }
+            guard output.pathExtension.lowercased() == "mov" else { throw MCPToolError("Subtitle overlay output must end in .mov.") }
+            guard !p.captionTracks.isEmpty else { return json(["status":"no_captions"]) }
+            let pack = try CaptionDelivery.requested(args,project:p,model:model)
+            let report: ZsirSubtitleRenderReport
+            do {
+                report = try await pack.render(to:output)
+            } catch {
+                throw MCPToolError(error.localizedDescription)
+            }
+            return json(["status": "rendered", "report": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(report))) ?? [:],
+                         "note": "The transparent ProRes 4444 movie is ready for import into Final Cut Pro, DaVinci Resolve or Premiere Pro. It is video-only and has not replaced any source media."])
 
         case "find_person_media":
             let reference = try assetArg(args, p)
@@ -796,42 +894,20 @@ enum MCPTools {
             guard let rawProfile = args["profile"] as? String, let profile = ZsirNLEProfile(rawValue: rawProfile) else {
                 throw MCPToolError("profile is final_cut_pro, davinci_resolve or premiere_pro.")
             }
-            let roomURL = model.fileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("unsaved.zsir.room")
-            let sidecar = ZsirProjectAdapter.makeSidecar(from: p, roomURL: roomURL)
-            let sidecarClips = Dictionary(uniqueKeysWithValues: sidecar.timeline.clips.map { ($0.id, $0) })
-            let snapshots = p.clips.sorted { $0.id.uuidString < $1.id.uuidString }.map { clip in
-                var flags: [String] = []
-                if clip.isReversed { flags.append("reversed") }
-                if clip.isFreeze { flags.append("freeze") }
-                if clip.ramp != nil { flags.append("speed_ramp") }
-                if abs(clip.speed - 1) > 0.0001 { flags.append("constant_speed") }
-                if clip.linkID != nil { flags.append("linked_clip") }
-                if clip.transitionIn != nil { flags.append("transition_in") }
-                if clip.captioned == true { flags.append("captions") }
-                if clip.kind == .text { flags.append("title") }
-                if clip.isTransformable, let transform = clip.transform, !transform.isIdentity { flags.append("transform") }
-                if clip.grade != nil || clip.mask != nil || clip.greenScreen != nil || clip.blend != nil || clip.eq != nil || clip.voiceIsolation != nil { flags.append("effects") }
-                if let assetID = clip.assetID, let asset = p.asset(assetID), !FileManager.default.fileExists(atPath: asset.path) { flags.append("offline_media") }
-                if let sidecarClip = sidecarClips["clip_\(clip.id.uuidString.lowercased())"], let nativeFlags = sidecarClip.lossFlags {
-                    flags.append(contentsOf: nativeFlags)
-                }
-                flags = Array(Set(flags)).sorted()
-                return ZsirHandoffClipSnapshot(id: clip.id.uuidString,
-                                               startFrame: sidecarClips["clip_\(clip.id.uuidString.lowercased())"]?.startFrame ?? 0,
-                                               endFrame: {
-                                                   guard let value = sidecarClips["clip_\(clip.id.uuidString.lowercased())"] else { return 0 }
-                                                   return value.startFrame + value.durationFrames
-                                               }(),
-                                               lossFlags: flags)
-            }
             let projectID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
-            let report = ZsirHandoffPlanner.report(projectID: projectID, profile: profile, clips: snapshots)
+            let report = ZsirNLEExporters.plan(p, profile: profile, projectID: projectID)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             guard let data = try? encoder.encode(report), let object = try? JSONSerialization.jsonObject(with: data) else {
                 throw MCPToolError("Couldn't serialize the handoff report.")
             }
-            return json(object)
+            var preview = object as? [String:Any] ?? [:]
+            if p.captionTracks.contains(where:{!$0.hidden}) {
+                let pack = try CaptionDelivery.requested(args,project:p,model:model)
+                preview["caption_files"] = pack.lanes.map { $0.label+".srt" } + ["captions.ass","captions.json"]
+                preview["caption_losses"] = pack.package.losses
+            }
+            return json(preview)
 
         case "export_handoff":
             try notInMagic()
@@ -854,13 +930,77 @@ enum MCPTools {
             guard FileManager.default.fileExists(atPath: parent.path) else { throw MCPToolError("The destination folder does not exist.") }
             let projectID = model.fileURL.flatMap { try? ZsirSidecarStore.read(from: ZsirSidecarStore.sidecarURL(for: $0)).projectID } ?? "unsaved-project"
             let title = (args["title"] as? String) ?? model.title
+            let pack = p.captionTracks.contains(where:{!$0.hidden}) ? try CaptionDelivery.requested(args,project:p,model:model) : nil
+            let folder = CaptionDelivery.unusedFolder(beside:url)
+            guard !FileManager.default.fileExists(atPath:url.path) else { throw MCPToolError("Destination already exists.") }
             do {
-                try ZsirNLEExporters.write(project: p, title: title, profile: profile, to: url, projectID: projectID)
+                try ZsirNLEExporters.check(p,profile:profile,acceptWarnings:args["accept_warnings"] as? Bool == true)
+                if let pack { try await pack.write(folder:folder,movie:false) }
+                try ZsirNLEExporters.write(project: p, title: title, profile: profile, to: url, projectID: projectID, acceptWarnings: args["accept_warnings"] as? Bool == true)
             } catch {
                 throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
-            return json(["status": "written", "profile": profile.rawValue, "path": url.path,
+            return json(["status": "written", "profile": profile.rawValue, "path": url.path, "caption_folder":pack == nil ? "" : folder.path,
                          "note": "Run plan_handoff and verify the import in the target NLE. Unsupported effects remain in the loss report."])
+
+        case "verify_handoff":
+            guard let rawProfile = args["profile"] as? String, let profile = ZsirNLEProfile(rawValue: rawProfile) else {
+                throw MCPToolError("profile is final_cut_pro, davinci_resolve or premiere_pro.")
+            }
+            guard let rawPath = args["path"] as? String, !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw MCPToolError("Give an absolute path to the imported exchange file.")
+            }
+            let expandedPath = (rawPath as NSString).expandingTildeInPath
+            guard expandedPath.hasPrefix("/") else { throw MCPToolError("path must be absolute.") }
+            let url = URL(fileURLWithPath: expandedPath)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
+                throw MCPToolError("The exchange file does not exist.")
+            }
+            let roomURL = model.fileURL ?? FileManager.default.temporaryDirectory.appendingPathComponent("unsaved.zsir.room")
+            let sidecar = ZsirProjectAdapter.makeSidecar(from: p, roomURL: roomURL)
+            let sidecarClips = Dictionary(uniqueKeysWithValues: sidecar.timeline.clips.map { ($0.id, $0) })
+            // OTIO and FCP7 intentionally omit native title/solid clips because those formats
+            // cannot carry Editroom's title styling. FCPXML keeps them with stable notes.
+            let consumedFCPAudio = profile == .finalCutPro ? ZsirNLEExporters.consumedLinkedAudioIDs(p) : []
+            let expectedClips = p.clips.filter { clip in
+                if consumedFCPAudio.contains(clip.id) { return false }
+                return profile == .finalCutPro ? (clip.assetID != nil || clip.kind == .text || clip.kind == .solid) : clip.assetID != nil
+            }
+            let expected = expectedClips.sorted { $0.id.uuidString < $1.id.uuidString }.map { clip in
+                let id = "clip_\(clip.id.uuidString.lowercased())"
+                let item = sidecarClips[id]
+                let start = item?.startFrame ?? Int64((max(0, clip.start) * Double(sidecar.timeline.frameRate.numerator) / Double(sidecar.timeline.frameRate.denominator)).rounded())
+                let end = start + (item?.durationFrames ?? max(1, Int64(((max(0, clip.end) - max(0, clip.start)) * Double(sidecar.timeline.frameRate.numerator) / Double(sidecar.timeline.frameRate.denominator)).rounded())))
+                var expected = ZsirHandoffClipSnapshot(id: clip.id.uuidString.lowercased(), startFrame: start, endFrame: end, lossFlags: [])
+                if clip.assetID != nil {
+                    if profile == .premierePro {
+                        expected.sourceStartFrame = item?.sourceStartFrame
+                        let r = item?.sourceFrameRate ?? sidecar.timeline.frameRate
+                        expected.sourceEndFrame = (item?.sourceStartFrame ?? 0) + max(1, Int64((clip.sourceLength * Double(r.numerator) / Double(r.denominator)).rounded()))
+                    } else {
+                        let rate = sidecar.timeline.frameRate
+                        let source = clip.isFreeze && profile == .finalCutPro ? 0 : clip.sourceStart
+                        expected.sourceStartFrame = Int64((source * Double(rate.numerator) / Double(rate.denominator)).rounded())
+                        if !clip.isFreeze && !clip.isReversed && clip.ramp == nil && clip.speed == 1 {
+                            expected.sourceEndFrame = (expected.sourceStartFrame ?? 0) + end - start
+                        }
+                    }
+                }
+                return expected
+            }
+            do {
+                let report = try ZsirNLEReadbackVerifier.verify(profile: profile, fileURL: url, expected: expected,
+                                                                 frameRate: sidecar.timeline.frameRate)
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                guard let data = try? encoder.encode(report), let object = try? JSONSerialization.jsonObject(with: data) else {
+                    throw MCPToolError("Couldn't serialize the NLE readback report.")
+                }
+                return json(object)
+            } catch {
+                throw MCPToolError((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
 
         case "note_media":
             let asset = try assetArg(args, p)
@@ -882,6 +1022,14 @@ enum MCPTools {
 
         case "add_clip":
             let asset = try assetArg(args, p)
+            if args["use_marked_range"] as? Bool == true {
+                guard draft?.isTransaction == true,args["source_start"] == nil,args["duration"] == nil,args["track"] == nil,p == model.project else { throw MCPToolError("conflicting_source_range") }
+                let source = try model.explicitSource(asset.id)
+                let (after,clips) = try model.stagingSource(source,at:double(args["start"]) ?? p.duration)
+                try await perform([.change(nil,"Append marked range"){ proj in if proj == p { proj = after } }],model,who,draft)
+                return json(["added":clips.map{["id":$0.id.uuidString,"source_start":$0.sourceStart,"start":$0.start,
+                                                 "end":$0.end,"frames":Int(($0.duration*p.fps).rounded())] as [String:Any]}])
+            }
             let audioOnly = asset.kind == .audio
             let track = try trackArg(args["track"] as? String ?? (audioOnly ? "A1" : "V1"), p, kind: audioOnly ? .audio : .video)
             let start = max(0, (args["start"] as? Double) ?? (p.clips.filter { $0.trackID == track }.map(\.end).max() ?? 0))
@@ -897,7 +1045,7 @@ enum MCPTools {
                 clips[i].duration = p.snapFrame(length)
             }
             guard !clips.isEmpty else { throw MCPToolError("Couldn't make a clip from \(asset.name).") }
-            try await perform([.place(clips, asset: asset.id)], model, who, draft)
+            try await perform([.place(model.withSourceCaptions(clips,in:p), asset: asset.id)], model, who, draft)
             return json(["added": clips.map { ["id": $0.id.uuidString, "track": trackName($0.trackID, now()), "start": round3($0.start), "end": round3($0.end)] }])
 
         case "add_title":
@@ -972,50 +1120,108 @@ enum MCPTools {
             return json(clipsJSON(Array(ids), now()))
 
         case "set_captions":
-            let given = Set((args["clip_ids"] as? [String] ?? []).compactMap(UUID.init(uuidString:)))
-            if !(args["clip_ids"] as? [String] ?? []).isEmpty, given.isEmpty { throw MCPToolError("clip_ids aren't clip ids from get_project.") }
-            if args["remove"] as? Bool == true {
-                let targets = p.captionTargets(given)
-                try await perform([.change(targets.first, given.isEmpty ? "No captions" : "Remove captions") { proj in
-                    if given.isEmpty { proj.removeCaptionTrack() } else { proj.removeCaptions(targets) }
-                }], model, who, draft)
-                return json(["captions": captionsJSON(draft?.project ?? model.project, model)])
-            }
-            guard Transcripts.available else { throw MCPToolError("Captions need speech recognition, which needs macOS 26 on this Mac.") }
-            let targets = p.unlocked(given.isEmpty ? (p.captions == nil ? p.defaultCaptionTargets : []) : p.captionTargets(given))
-            if !given.isEmpty, targets.isEmpty { throw MCPToolError("Those clips have no sound to caption.") }
-            if p.captions == nil, targets.isEmpty { throw MCPToolError("There's no one talking to caption: give clip_ids of clips with speech.") }
-            if args["edit"] != nil, p.captions == nil, targets.isEmpty { throw MCPToolError("There are no captions to edit.") }
-            // What's said in them, heard first, so the captions are there when this returns.
-            for c in p.clips where targets.contains(c.id) {
-                if let id = c.assetID, let url = model.media.soundURL(id) { _ = await Transcripts.shared.ready(url) }
-            }
-            // Captions to fix, found on the captions as they'll be once these clips are captioned and look as asked.
-            let restyle = try captionStyleChange(args)
+            let selected = try studioTrack(p,args:args,creating:true)
+            guard selected?.locked != true else { throw MCPToolError("locked_object") }
+            let requested = args["clip_ids"] as? [String] ?? []
+            let given = Set(requested.compactMap(UUID.init(uuidString:)))
+            guard given.count == requested.count, given.allSatisfy({ p.clip($0) != nil }) else { throw MCPToolError("invalid_clip_ids") }
             var after = p
-            after.addCaptions(targets)
-            if after.captions != nil { restyle(&after.captions!.style) }
-            let shown = CaptionLayout.blocks(after) { model.media.transcript($0.id) }
-            var fixes: [(CaptionBlock, String)] = []
-            for e in args["edit"] as? [[String: Any]] ?? [] {
-                guard let at = double(e["at"]), let text = e["text"] as? String else {
-                    throw MCPToolError("Each edit needs at (timeline seconds) and text.")
-                }
-                let near = shown.first { at >= $0.start && at < $0.end }
-                    ?? shown.min { abs(($0.start + $0.end) / 2 - at) < abs(($1.start + $1.end) / 2 - at) }.flatMap { b in
-                        at >= b.start - 0.5 && at < b.end + 0.5 ? b : nil
+            if args["remove"] as? Bool == true {
+                guard let t = selected else { throw MCPToolError("no_captions") }
+                if given.isEmpty { after.discardTrack(t.id) }
+                else {
+                    let targets = p.captionTargets(given)
+                    guard !targets.isEmpty else { throw MCPToolError("no_captioned_clips") }
+                    for i in after.clips.indices where targets.contains(after.clips[i].id) {
+                        if t.role == .original { after.clips[i].captioned = nil }
+                        else { after.clips[i].captionDubs?[t.id] = nil }
                     }
-                guard let b = near else { throw MCPToolError("No caption at \(String(format: "%.2f", at))s.") }
-                fixes.append((b, text))
+                }
+            } else {
+                if !given.isEmpty && selected?.role != .original && selected != nil { throw MCPToolError("translation_requires_source") }
+                let targets = p.unlocked(given.isEmpty ? (p.captions == nil ? p.defaultCaptionTargets : []) : p.captionTargets(given))
+                if !given.isEmpty, targets.isEmpty { throw MCPToolError("Those clips have no sound to caption.") }
+                if p.captions == nil, targets.isEmpty { throw MCPToolError("No original captions. Use recognize_captions first.") }
+                if !targets.isEmpty {
+                    for c in p.clips where targets.contains(c.id) && c.captionTake == nil {
+                        guard let id = c.assetID,let url = model.media.soundURL(id) else { throw MCPToolError("missing_audio") }
+                        if model.media.transcript(id) == nil {
+                            guard Transcripts.available else { throw MCPToolError("Choose a recognition service with recognize_captions.") }
+                            _ = await Transcripts.shared.ready(url)
+                            try stillCurrent()
+                        }
+                    }
+                    after.addCaptions(targets)
+                }
+                guard let track = selected ?? after.captions else { throw MCPToolError("no_captions") }
+                let restyle = try captionStyleChange(args)
+                after.editTrack(track.id) {
+                    restyle(&$0.style)
+                    if let hidden = args["hidden"] as? Bool { $0.hidden = hidden }
+                    if args["position"] != nil || args["x"] != nil { $0.manuallyPlaced = true }
+                    $0.retired = nil
+                }
+                let edits = args["edit"] as? [[String:Any]] ?? []
+                if !edits.isEmpty {
+                    let shown = CaptionLayout.blocks(after,track:track.id) { model.media.transcript($0.id) }
+                    if track.role == .original { after.materialize(shown) }
+                    var ids = Set<String>()
+                    for edit in edits {
+                        guard let text = edit["text"] as? String,text.count <= 4000 else { throw MCPToolError("invalid_caption_text") }
+                        var match:CaptionBlock?
+                        if let id = edit["cue_id"] as? String {
+                            match = shown.first { $0.id == id }
+                        } else if let time = double(edit["at"]) {
+                            match = shown.first { time >= $0.start && time < $0.end }
+                        }
+                        guard let row = match,ids.insert(row.id).inserted else { throw MCPToolError("missing_or_duplicate_cue") }
+                        if let t = double(edit["at"]),!(t >= row.start && t < row.end) { throw MCPToolError("cue_time_conflict") }
+                        guard after.changeCue(row,{ $0.revise(text,in:row) }) else { throw MCPToolError("stale_caption_cue") }
+                    }
+                    if track.role == .original { model.mirrorOriginalEdits(shown.filter { ids.contains($0.id) },in:&after) }
+                }
             }
-            let hidden = args["hidden"] as? Bool
-            try await perform([.change(targets.first, "Captions") { proj in
-                proj.addCaptions(targets)
-                if proj.captions != nil { restyle(&proj.captions!.style) }
-                if let hidden { proj.captions?.hidden = hidden }
-                for (b, text) in fixes { proj.setCaptionText(b, to: text) }
+            let result = after
+            try await perform([.change(nil,"Captions") { proj in if proj == p { proj = result } }],model,who,draft)
+            return json(["captions":captionsJSON(now(),model,trackID:selected?.id),"track_count":now().captionTracks.count])
+
+        case "set_caption_splits":
+            guard let track = try studioTrack(p,args:args),track.role == .original,!track.locked else { throw MCPToolError("choose_unlocked_original") }
+            let requestedIDs = Set((args["clip_ids"] as? [String] ?? []).compactMap(UUID.init(uuidString:)))
+            let targetIDs = requestedIDs.isEmpty
+                ? Set(p.captionedClips.map(\.id))
+                : requestedIDs.intersection(Set(p.captionedClips.map(\.id)))
+            if !requestedIDs.isEmpty, targetIDs.isEmpty { throw MCPToolError("clip_ids aren't captioned audio clips from get_project.") }
+            let rows = args["splits"] as? [[String: Any]] ?? []
+            var parsed: [CaptionSplit] = []
+            for row in rows {
+                guard let idText = row["clip_id"] as? String, let clipID = UUID(uuidString: idText),
+                      let after = double(row["after_source"]), targetIDs.contains(clipID) else {
+                    throw MCPToolError("Each split needs a captioned clip_id and after_source.")
+                }
+                guard let clip = p.clip(clipID), after >= clip.sourceStart - 0.001,
+                      after < clip.sourceStart + clip.sourceLength - 0.001 else {
+                    throw MCPToolError("A split is outside its clip's source range.")
+                }
+                parsed.append(CaptionSplit(clipID: clipID, afterSource: after))
+            }
+            var unique = Set<String>()
+            parsed = parsed.filter { unique.insert("\($0.clipID.uuidString):\($0.afterSource)").inserted }
+            let replace = args["replace"] as? Bool ?? true
+            var updated = p
+            try updated.applyManualBoundaries(parsed,targets:targetIDs,replace:replace)
+            let result = updated
+            try await perform([.change(targetIDs.first, "Semantic caption breaks") { proj in
+                for i in proj.clips.indices where targetIDs.contains(proj.clips[i].id) {
+                    proj.clips[i].captionSheet = result.clips[i].captionSheet
+                }
+                var all = replace ? (proj.captionSplits ?? []).filter { !targetIDs.contains($0.clipID) } : (proj.captionSplits ?? [])
+                all.append(contentsOf: parsed)
+                all.sort { ($0.clipID.uuidString, $0.afterSource) < ($1.clipID.uuidString, $1.afterSource) }
+                proj.captionSplits = all.isEmpty ? nil : all
             }], model, who, draft)
-            return json(["captions": captionsJSON(draft?.project ?? model.project, model)])
+            return json(["splits": parsed.map { ["clip_id": $0.clipID.uuidString, "after_source": round3($0.afterSource)] },
+                         "captions": captionsJSON(draft?.project ?? model.project, model)])
 
         case "set_speed_ramp":
             let c = try clipArg(args, p)
@@ -1240,7 +1446,7 @@ enum MCPTools {
         case "save_project":
             try notInMagic()
             guard model.fileURL != nil else { throw MCPToolError("This project has never been saved; ask the person to save it (File > Save).") }
-            model.save()
+            try await model.saveForAgent(stamp:target,connected:connected)
             return text("Saved.")
 
         default:
@@ -1253,7 +1459,7 @@ enum MCPTools {
 
     /// Plays edits with the agent's cursor and waits until they're done; during a Magic edit, just
     /// makes them in the draft.
-    private static func perform(_ edits: [MagicEdit], _ model: EditorModel, _ who: String, _ draft: MCPDraft?) async throws {
+    static func perform(_ edits: [MagicEdit], _ model: EditorModel, _ who: String, _ draft: MCPDraft?) async throws {
         if let draft { return draft.apply(edits) }
         reveal(edits, model)
         let color = Self.color(for: who)
@@ -1268,7 +1474,7 @@ enum MCPTools {
     }
 
     /// Scrolls the timeline so what's being edited is in view.
-    private static func reveal(_ edits: [MagicEdit], _ model: EditorModel) {
+    static func reveal(_ edits: [MagicEdit], _ model: EditorModel) {
         var times: [Double] = []
         for e in edits {
             switch e {
@@ -1341,7 +1547,7 @@ enum MCPTools {
     // MARK: JSON
 
     /// Three decimal places, written as such ("5.417", not "5.4169999999999998").
-    private static func round3(_ v: Double) -> NSDecimalNumber { NSDecimalNumber(string: String(format: "%.3f", v)) }
+    static func round3(_ v: Double) -> NSDecimalNumber { NSDecimalNumber(string: String(format: "%.3f", v)) }
 
     static func trackName(_ id: UUID, _ p: Project) -> String {
         if let i = p.trackIndex(id, kind: .video) { return "V\(i + 1)" }
@@ -1429,7 +1635,7 @@ enum MCPTools {
             if let t = c.text.tracking { style["tracking"] = round3(t) }
             if let s = c.text.shadow {
                 style["shadow"] = ["on": s.on, "color": hex(s.color), "opacity": round3(s.opacity), "blur": round3(s.blur),
-                                   "distance": round3(s.distance), "angle": round3(s.angle ?? 180)] as [String: Any]
+                                   "spread": round3(s.spread), "distance": round3(s.distance), "angle": round3(s.angle ?? 180)] as [String: Any]
             }
             d["style"] = style
         }
@@ -1481,7 +1687,7 @@ enum MCPTools {
             d["green_screen"] = ["on": k.on, "screen": k.blue ? "blue" : "green", "threshold": round3(k.threshold), "feather": round3(k.feather)] as [String: Any]
         }
         if let s = c.dropShadow {
-            d["drop_shadow"] = ["on": s.on, "color": hex(s.color), "opacity": round3(s.opacity), "blur": round3(s.blur), "distance": round3(s.distance),
+            d["drop_shadow"] = ["on": s.on, "color": hex(s.color), "opacity": round3(s.opacity), "blur": round3(s.blur), "spread": round3(s.spread), "distance": round3(s.distance),
                                "angle": round3(s.angle ?? 180)] as [String: Any]
         }
         if let g = c.grade {
@@ -1546,9 +1752,9 @@ enum MCPTools {
     }
 
     /// The caption track and its captions, as set_captions returns them.
-    @MainActor private static func captionsJSON(_ p: Project, _ model: EditorModel) -> Any {
-        guard let track = p.captions else { return NSNull() }
-        let blocks = CaptionLayout.blocks(p) { model.media.transcript($0.id) }
+    @MainActor private static func captionsJSON(_ p: Project, _ model: EditorModel,trackID:UUID? = nil) -> Any {
+        guard let track = p.captionTracks.first(where:{$0.id == (trackID ?? p.captions?.id)}) else { return NSNull() }
+        let blocks = CaptionLayout.blocks(p,track:track.id) { model.media.transcript($0.id) }
         var out = captionStyleJSON(track.style)
         out["hidden"] = track.hidden
         out["clip_ids"] = p.captionedClips.map(\.id.uuidString)
@@ -1558,7 +1764,7 @@ enum MCPTools {
     }
 
     /// The look all captions share: what's always given, and the rest when it's set.
-    private static func captionStyleJSON(_ s: CaptionStyle) -> [String: Any] {
+    static func captionStyleJSON(_ s: CaptionStyle) -> [String: Any] {
         var d: [String: Any] = ["size": s.size, "position": s.y, "highlight": s.highlight, "color": hex(s.textColor),
                                 "highlight_color": hex(s.highlightColor), "outline": s.outline, "outline_color": hex(s.outlineColor)]
         if let v = s.fontName, !v.isEmpty { d["font"] = v }
@@ -1566,7 +1772,7 @@ enum MCPTools {
         if let v = s.tracking { d["tracking"] = round3(v) }
         if let sh = s.shadow {
             d["shadow"] = ["on": sh.on, "color": hex(sh.color), "opacity": round3(sh.opacity), "blur": round3(sh.blur),
-                           "distance": round3(sh.distance), "angle": round3(sh.angle ?? 180)] as [String: Any]
+                           "spread": round3(sh.spread), "distance": round3(sh.distance), "angle": round3(sh.angle ?? 180)] as [String: Any]
         }
         if s.alignment != .center { d["align"] = s.alignment.rawValue }
         if let v = s.x { d["x"] = round3(v) }
@@ -1594,14 +1800,16 @@ enum MCPTools {
         if let v = args["outline"] as? Bool { steps.append { $0.outline = v } }
         if let c = try colorArg(args["outline_color"]) { steps.append { $0.outlineColor = c } }
         let color = try colorArg(args["shadow_color"]), opacity = double(args["shadow_opacity"]), blur = double(args["shadow_blur"])
+        let spread = double(args["shadow_spread"])
         let distance = double(args["shadow_distance"]), angle = double(args["shadow_angle"]), on = args["shadow"] as? Bool
-        if on != nil || color != nil || opacity != nil || blur != nil || distance != nil || angle != nil {
+        if on != nil || color != nil || opacity != nil || blur != nil || spread != nil || distance != nil || angle != nil {
             steps.append { s in
                 var sh = s.shadow ?? TextShadow()
                 sh.on = on ?? true
                 if let color { sh.color = color }
                 if let opacity { sh.opacity = opacity.clamped(to: 0...1) }
                 if let blur { sh.blur = blur.clamped(to: 0...60) }
+                if let spread { sh.spread = spread.clamped(to: -20...20) }
                 if let distance { sh.distance = distance.clamped(to: 0...60) }
                 if let angle { sh.angle = angle == 180 ? nil : angle.truncatingRemainder(dividingBy: 360) }
                 s.shadow = sh
@@ -1692,6 +1900,7 @@ extension MCPTools {
                   "shadow_color": str("Hex (default #000000; turns the shadow on)."),
                   "shadow_opacity": num("0...1 (default 0.6; turns the shadow on)."),
                   "shadow_blur": num("Softness in points, for a 1080-pixel-tall frame (0...60; default 14; turns the shadow on)."),
+                  "shadow_spread": num("Shadow edge spread in points, -20...20. Negative contracts the edge, positive expands it."),
                   "shadow_distance": num("How far it falls, in points for a 1080-pixel-tall frame (0...60; default 5; turns the shadow on)."),
                   "shadow_angle": num("Which way it falls, degrees clockwise from straight up: 90 right, 180 down (default 180; turns the shadow on)."),
                   "tracking": num("Space between letters, as a percentage of the size, on top of the font's kerning (-50...100; 0 is the font's own).")]),
@@ -2182,11 +2391,12 @@ extension MCPTools {
             let shadowOn = args["shadow"] as? Bool, shadowColor = try colorArg(args["shadow_color"])
             let shadowOpacity = double(args["shadow_opacity"]).map { $0.clamped(to: 0...1) }
             let shadowBlur = double(args["shadow_blur"]).map { $0.clamped(to: 0...60) }
+            let shadowSpread = double(args["shadow_spread"]).map { $0.clamped(to: -20...20) }
             let shadowDistance = double(args["shadow_distance"]).map { $0.clamped(to: 0...60) }
             let shadowAngle = double(args["shadow_angle"]).map { a -> Double in let r = a.truncatingRemainder(dividingBy: 360); return r < 0 ? r + 360 : r }
             let tracking = double(args["tracking"]).map { $0.clamped(to: -50...100) }
             let outlineSet = outlineOn != nil || outlineColor != nil || outlineWidth != nil
-            let shadowSet = shadowOn != nil || shadowColor != nil || shadowOpacity != nil || shadowBlur != nil || shadowDistance != nil || shadowAngle != nil
+            let shadowSet = shadowOn != nil || shadowColor != nil || shadowOpacity != nil || shadowBlur != nil || shadowSpread != nil || shadowDistance != nil || shadowAngle != nil
             guard font != nil || color != nil || words != nil || size != nil || bold != nil || x != nil || y != nil || tracking != nil || outlineSet || shadowSet else {
                 throw MCPToolError("Give at least one of text, font, size, bold, color, x, y, tracking, outline…, shadow….")
             }
@@ -2212,6 +2422,7 @@ extension MCPTools {
                     if let shadowColor { s.color = shadowColor }
                     if let shadowOpacity { s.opacity = shadowOpacity }
                     if let shadowBlur { s.blur = shadowBlur }
+                    if let shadowSpread { s.spread = shadowSpread }
                     if let shadowDistance { s.distance = shadowDistance }
                     if let shadowAngle { s.angle = shadowAngle == 180 ? nil : shadowAngle }
                     q.clips[i].text.shadow = s

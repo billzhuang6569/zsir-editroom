@@ -12,7 +12,7 @@ struct ExportProgressPill: View {
             Button { open.toggle() } label: { label }
                 .buttonStyle(.plain)
                 .onHover { hovering = $0 }
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(WorkspaceMotion.control(hovering), value: hovering)
                 .popover(isPresented: $open, arrowEdge: .bottom) { ExportList(queue: queue) }
                 .onChange(of: open) { _, isOpen in queue.holdOpen = isOpen }
                 .padding(.trailing, 6)
@@ -32,13 +32,13 @@ struct ExportProgressPill: View {
                     .foregroundStyle(Theme.text)
             } else if queue.items.contains(where: { if case .failed = $0.status { return true }; return false }) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color(hex: 0xFF7A6B))
-                Text("Export failed").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
+                Text(ui("导出失败","Export failed")).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
             } else if queue.items.contains(where: { $0.status == .done }) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(hex: 0x3DDC97))
-                Text("Exported").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
+                Text(ui("已导出","Exported")).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.text)
             } else {
                 Image(systemName: "xmark.circle").foregroundStyle(Theme.textFaint)
-                Text("Cancelled").font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textDim)
+                Text(ui("已取消","Cancelled")).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.textDim)
             }
             if queue.waiting > 0 {
                 Text("+\(queue.waiting)").font(Theme.mono(10)).foregroundStyle(Theme.textDim)
@@ -48,7 +48,7 @@ struct ExportProgressPill: View {
         .frame(height: 28)
         .background(Capsule().fill(hovering ? Theme.hover : Theme.field))
         .contentShape(Capsule())
-        .help("Exports")
+        .help(ui("导出任务","Exports"))
     }
 
     private func status(_ item: ExportQueue.Item) -> String {
@@ -75,9 +75,9 @@ private struct ExportList: View {
                     Spacer(minLength: 8)
                     switch item.status {
                     case .running, .waiting:
-                        IconButton(symbol: "xmark", size: 22, help: "Cancel") { queue.cancel(item.id) }
+                        IconButton(symbol: "xmark", size: 22, help: ui("取消","Cancel")) { queue.cancel(item.id) }
                     case .done:
-                        IconButton(symbol: "magnifyingglass", size: 22, help: "Show in Finder") {
+                        IconButton(symbol: "magnifyingglass", size: 22, help: ui("在访达中显示","Show in Finder")) {
                             NSWorkspace.shared.activateFileViewerSelecting([item.url])
                         }
                     default:
@@ -89,7 +89,7 @@ private struct ExportList: View {
                 Hairline()
             }
             if queue.items.contains(where: { $0.status != .running && $0.status != .waiting }) {
-                Button("Clear Finished") { queue.clearFinished() }
+                Button(ui("清除已完成","Clear Finished")) { queue.clearFinished() }
                     .buttonStyle(.plain)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Theme.textDim)

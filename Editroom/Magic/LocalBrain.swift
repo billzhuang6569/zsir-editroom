@@ -1,5 +1,5 @@
 import Foundation
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && ZSIR_ENABLE_FOUNDATION_MODELS
 import FoundationModels
 #endif
 
@@ -101,7 +101,7 @@ enum LocalBrain {
 
     /// Why prompts can't be used on this Mac, or nil if they can.
     static var unavailableReason: String? {
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && ZSIR_ENABLE_FOUNDATION_MODELS
         if #available(macOS 26, *) {
             switch SystemLanguageModel.default.availability {
             case .available: return nil
@@ -377,7 +377,7 @@ enum LocalBrain {
         let words = Transcript.tokens(request).filter { $0.count >= 3 && !Self.notThings.contains($0) }
         let named = media.filter { a in pointed.contains(a.id) || Self.named(in: request, media: [a]).count == 1 }
             + showing(words, in: media, shows: shows).filter { a in !pointed.contains(a.id) && Self.named(in: request, media: [a]).count != 1 }
-        #if canImport(FoundationModels)
+        #if canImport(FoundationModels) && ZSIR_ENABLE_FOUNDATION_MODELS
         if #available(macOS 26, *), available {
             let session = LanguageModelSession(instructions: """
             You turn a person's request for editing their video into settings. Set a field ONLY if their \
@@ -417,7 +417,7 @@ enum LocalBrain {
     }
 }
 
-#if canImport(FoundationModels)
+#if canImport(FoundationModels) && ZSIR_ENABLE_FOUNDATION_MODELS
 @available(macOS 26, *)
 @Generable(description: "Settings for editing a video, from the person's request")
 struct RecipeOut {

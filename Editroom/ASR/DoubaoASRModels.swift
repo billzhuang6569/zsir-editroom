@@ -1,6 +1,6 @@
 import Foundation
 
-struct DoubaoASRWord: Codable, Equatable {
+struct DoubaoASRWord: Codable, Hashable {
     let start: Double
     let end: Double
     let text: String
@@ -22,6 +22,60 @@ struct DoubaoTranscript: Codable, Equatable {
     let utterances: [DoubaoASRUtterance]
     let words: [DoubaoASRWord]
     let rawStatus: String?
+
+    /// Converts the provider response into the transcript shape used by captions,
+    /// while dropping malformed tokens that could otherwise hold a caption on screen
+    /// for the rest of the clip.
+    var nativeTranscript: Transcript {
+        // Punctuation often exists only in the utterance text. Transfer just
+        // boundary marks after an exact, ordered match. Never import unseen words.
+        var punctuation:[DoubaoASRWord:String] = [:]
+        for utterance in utterances {
+            let script = Array(utterance.text.filter { !$0.isWhitespace })
+            var at = 0, matches = true, found = [DoubaoASRWord:String]()
+            for word in utterance.words {
+                let token = word.text.filter { !$0.isWhitespace }
+                guard at+token.count <= script.count,
+                      String(script[at..<(at+token.count)]).lowercased() == token.lowercased() else { matches = false;break }
+                at += token.count
+                let start = at
+                while at < script.count && "。！？，、；：,.!?;:…".contains(script[at]) { at += 1 }
+                if at > start { found[word] = String(script[start..<at]) }
+            }
+            if matches && at == script.count { punctuation.merge(found,uniquingKeysWith:{ _,next in next }) }
+            else if let last = utterance.words.last,let trailing = Self.trailingPunctuation(in:utterance.text) {
+                punctuation[last] = trailing
+            }
+        }
+        let cleaned = words
+            .sorted { ($0.start, $0.end) < ($1.start, $1.end) }
+            .compactMap { word -> Transcript.Word? in
+                var text = CaptionText.normalize(word.text)
+                if let punctuation = punctuation[word],
+                   !text.hasSuffix(punctuation) {
+                    text += punctuation
+                }
+                guard !text.isEmpty, word.start.isFinite, word.end.isFinite, word.start >= 0, word.end > word.start else { return nil }
+                let start = max(0, word.start)
+                let end = min(max(word.end, start + 0.02), start + 8)
+                guard end > start else { return nil }
+                return Transcript.Word(start:start,end:end,text:text,speaker:word.speaker,confidence:word.confidence)
+            }
+        // A malformed provider response can contain many tokens with the same near-zero time.
+        // Treat it as a failed recognition instead of creating hundreds of captions at 00:00.
+        let hasUsableTimeline = cleaned.count <= 1 || cleaned.contains { $0.end > 0.2 }
+        return Transcript(words: hasUsableTimeline ? cleaned : [], language: language ?? "zh-CN")
+    }
+
+    private static func trailingPunctuation(in value: String) -> String? {
+        let punctuation = CharacterSet(charactersIn: "，。！？；：、,.!?;:…")
+        var result = ""
+        for character in value.reversed() {
+            guard let scalar = character.unicodeScalars.first, punctuation.contains(scalar) else { break }
+            result.insert(character, at: result.startIndex)
+        }
+        return result.isEmpty ? nil : result
+    }
 }
 
 enum DoubaoASRParseError: LocalizedError {
@@ -61,11 +115,13 @@ enum DoubaoASRResponseParser {
                 words.append(contentsOf: parseWords(item["words"] as? [[String: Any]]))
             }
             for utterance in itemUtterances {
-                let utteranceWords = parseWords(utterance["words"] as? [[String: Any]])
+                let utteranceWords = parseWords(utterance["words"] as? [[String: Any]]).map { w in
+                    DoubaoASRWord(start:w.start,end:w.end,text:w.text,confidence:w.confidence,speaker:w.speaker ?? speaker(utterance))
+                }
                 words.append(contentsOf: utteranceWords)
                 let text = utterance["text"] as? String ?? utteranceWords.map(\.text).joined()
-                let start = milliseconds(utterance["start_time"]) ?? utteranceWords.first?.start ?? 0
-                let end = milliseconds(utterance["end_time"]) ?? utteranceWords.last?.end ?? start
+                let start = timeValue(utterance, keys: ["start_time", "startTime", "start"]) ?? utteranceWords.first?.start ?? 0
+                let end = timeValue(utterance, keys: ["end_time", "endTime", "end"]) ?? utteranceWords.last?.end ?? start
                 utterances.append(DoubaoASRUtterance(start: start, end: end, text: text,
                                                      words: utteranceWords, speaker: speaker(utterance)))
             }
@@ -80,8 +136,8 @@ enum DoubaoASRResponseParser {
     private static func parseWords(_ raw: [[String: Any]]?) -> [DoubaoASRWord] {
         (raw ?? []).compactMap { item in
             guard let text = item["text"] as? String,
-                  let start = milliseconds(item["start_time"]),
-                  let end = milliseconds(item["end_time"]) else { return nil }
+                  let start = timeValue(item, keys: ["start_time", "startTime", "start"]),
+                  let end = timeValue(item, keys: ["end_time", "endTime", "end"]) else { return nil }
             return DoubaoASRWord(start: start, end: max(start, end), text: text,
                                  confidence: (item["confidence"] as? NSNumber)?.doubleValue,
                                  speaker: speaker(item))
@@ -89,8 +145,16 @@ enum DoubaoASRResponseParser {
     }
 
     private static func milliseconds(_ value: Any?) -> Double? {
-        guard let n = value as? NSNumber else { return nil }
-        return n.doubleValue / 1000
+        if let n = value as? NSNumber { return n.doubleValue / 1000 }
+        if let s = value as? String, let n = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return n / 1000 }
+        return nil
+    }
+
+    private static func timeValue(_ object: [String: Any], keys: [String]) -> Double? {
+        for key in keys where object[key] != nil {
+            if let value = milliseconds(object[key]) { return value }
+        }
+        return nil
     }
 
     private static func speaker(_ value: [String: Any]) -> String? {

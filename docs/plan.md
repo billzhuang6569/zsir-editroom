@@ -15,7 +15,7 @@
 
 ## P0 叉出和基线
 
-状态：代码基线完成，完整 Xcode 和真实 Mac 验收待做
+状态：代码基线完成，Mac Dev 直接构建已可用，完整 Xcode 和真实 Mac 验收待做
 
 - [x] 创建 `billzhuang6569/zsir-editroom` fork
 - [x] 克隆 fork 并配置 `upstream` 远端
@@ -26,6 +26,7 @@
 - [x] 添加非侵入式 zsir MCP 状态卡
 - [x] 添加 `.room` 旁路 `.zsir.json` sidecar 的版本化模型和自检
 - [x] 为 zsir sidecar 建立稳定 ID、确定性 JSON、帧率校验和保存接入
+- [x] 用 `scripts/build-mac-dev.sh` 生成可启动的 ad-hoc `build/mac-dev/zsir-editroom.app`，完成 Swift 5 全源码类型检查和 selftest
 - [ ] 在完整 Xcode 上运行 Debug 构建和上游自检
 - [ ] 在真实 Mac 上确认窗口、文件关联、MCP、打开保存和恢复
 
@@ -51,8 +52,9 @@
 - [x] 增加只读 `transcribe_doubao` MCP 调用，返回句段和词级时间
 - [x] 增加 `submit_doubao` / `poll_doubao`，长录音不再占用单次 MCP 调用数小时
 - [x] `transcribe_doubao` / `poll_doubao` 传入 `asset_id` 时，将词级结果安装到 Editroom 字幕和搜索共用缓存
-- [ ] 为本地媒体补充安全上传桥接，接入真实 API 实机验收
+- [x] 为本地媒体补充临时 WAV 和用户自有 HTTPS 安全上传桥接，接入真实 API 的实机验收仍待目标 Mac 配置桥接后完成
 - [x] 建立整数毫秒字幕 cue、SRT、ASS 和透明 ProRes 4444 manifest 的确定性导出合同
+- [x] 增加本机 AVAssetWriter ProRes 4444 Alpha 渲染器和原子输出
 - [x] 增加只读 `plan_subtitle_overlay`，从现有字幕轨生成可审的交接载荷
 - Keychain 存储豆包 API Key
 - 长音频分段、重试、缓存和原始响应留存
@@ -74,11 +76,12 @@
 
 - [x] 建立统一 profile 和确定性损失报告合同，增加只读 `plan_handoff` 预检入口
 - [x] 增加 `export_handoff`，生成 FCPXML、基础 OTIO 和 FCP7 XML 文件
-- FCPXML、OTIO、FCP7 XML 导入
+- [x] 增加 FCPXML、OTIO、FCP7 XML 稳定 ID 回读报告
+- [x] 用 `timeline-master` inspect/探测并完成 FCPXML fixture 的 FCP 实机导入、Resolve Studio 21.1 导入和 Resolve FCPXML 回读
 - 规范化时间线到三种 profile 的完整导出和实机回读
 - 稳定 ID、素材指纹、剪辑表、参考预览和损失报告
 - 零帧偏差读回和不支持能力阻断
-- FCP、Resolve、Premiere 实机导入检查单
+- [x] FCP、Resolve、Premiere 实机导入检查单，见 `docs/nle-acceptance.md`
 
 ## P5 无损回套和发布
 
