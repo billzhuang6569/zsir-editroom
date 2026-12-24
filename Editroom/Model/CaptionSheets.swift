@@ -19,6 +19,11 @@ struct SpeechCue: Codable, Hashable, Identifiable {
     var proposal: CaptionProposal?
     /// Source-clock limit set by a human. Never use the display tail as evidence.
     var hold: Double?
+    /// Speech introduced by a composite recognition pass or an ambiguous multi-source rewrite.
+    var mixOnly:Bool?
+    /// Hard joins/splits belong to this edit, not to the shared source text.
+    var breakBefore:Bool?
+    var breakAfter:Bool?
     var canonical: String { CaptionText.join(words.map(\.text),prose:true) }
     var shown: String { suppressPunctuation ? CaptionLanguage.screen(canonical) : canonical }
     var from: Double { words.first?.start ?? 0 }
@@ -79,10 +84,15 @@ struct SpeechCue: Codable, Hashable, Identifiable {
             removed = Set(prior.indices); added = Set(actual.indices)
         }
         var i = 0, fragments = Array(repeating:"",count:words.count)
+        var replacementOwner:Int?
         for j in actual.indices {
             let anchor = i
+            if !added.contains(j) { replacementOwner = nil }
+            else if removed.contains(i), !owners.isEmpty { replacementOwner = owners[i] }
             if !added.contains(j) { while removed.contains(i) { i += 1 } }
-            let index = owners.isEmpty ? 0 : owners[min(i,owners.count-1)]
+            // An expansion belongs to the last word being replaced. Don't
+            // push its trailing characters onto the next unchanged word.
+            let index = replacementOwner ?? (owners.isEmpty ? 0 : owners[min(i,owners.count-1)])
             if prior.isEmpty || !added.contains(j) {
                 if let signs = extras[i], !signs.contains(actual[j]), i < prior.count {
                     fragments[max(0,index-1)].append(contentsOf:signs)
@@ -162,7 +172,7 @@ extension Project {
     /// neighbouring rows, including rows from a second occurrence of the same file.
     mutating func materialize(_ rows:[CaptionBlock], limit:UUID? = nil) {
         guard let track = captions else { return }
-        let grouped = Dictionary(grouping:rows.filter { $0.trackID == track.id && (limit == nil || $0.clipID == limit) },by:\.clipID)
+        let grouped = Dictionary(grouping:rows.flatMap(\.parts).filter { $0.trackID == track.id && (limit == nil || $0.clipID == limit) },by:\.clipID)
         for (clipID,blocks) in grouped {
             guard let i = index(of:clipID), clips[i].captionSheet == nil else { continue }
             let c = clips[i]
@@ -179,6 +189,7 @@ extension Project {
     /// The old key remains on the left. A separate key is allocated only for the
     /// inserted row. Splitting inside a token estimates display time only.
     mutating func splitCue(_ b:CaptionBlock, value:String, caret:Int) throws -> String {
+        if !b.members.isEmpty { return try splitCombined(b,value:value,caret:caret) }
         guard let track = b.trackID, let key = b.cueKey, let i = index(of:b.clipID),
               captionTrack(track)?.locked == false, !isLocked(clips[i].trackID),
               var rows = sheet(i,track:track), let j = rows.firstIndex(where:{$0.id == key}) else {
@@ -263,6 +274,7 @@ extension Project {
         left.words = prefix+left.words
         right.words += suffix
         left.manualBreak = true; right.manualBreak = true
+        left.breakAfter = true; right.breakBefore = true
         rows[j] = left
         rows.insert(right,at:j+1)
         setSheet(rows,index:i,track:track)
@@ -310,7 +322,7 @@ extension Clip {
 extension CaptionLayout {
     /// The default projection is the original caption track. Document and translated
     /// projections are explicit so a hidden/translated track can never replace evidence.
-    static func blocks(_ p:Project, track:UUID? = nil, manuscript:Bool = false,
+    static func blocks(_ p:Project, track:UUID? = nil, manuscript:Bool = false, joined:Bool = true,
                        transcript:(MediaAsset)->Transcript?) -> [CaptionBlock] {
         let id = track ?? p.captions?.id
         guard let id, let lane = p.captionTrack(id), manuscript || lane.retired != true else { return [] }
@@ -327,7 +339,8 @@ extension CaptionLayout {
             }
         }
         let heard = Set(p.audioTracks.filter(p.isAudible).map(\.id))
-        let linked = p.clips.filter { $0.kind == .audio && $0.usesSourceCaptions == true && $0.captioned == true && heard.contains($0.trackID) }
+        let linked = p.clips.filter { $0.kind == .audio && $0.captioned == true && $0.playsSource && !$0.playsBackwards && heard.contains($0.trackID) }
+        let excluded = primary ? overlappingSpeech(linked,fps:p.fps) : [:]
         var splitAtStart = Set<UUID>(), splitAtEnd = Set<UUID>()
         for track in Dictionary(grouping:linked,by:\.trackID).values {
             let sorted = track.sorted { $0.start < $1.start }
@@ -338,7 +351,7 @@ extension CaptionLayout {
             }
         }
         for (index,c) in p.clips.enumerated() where c.kind == .audio && c.playsSource && !c.playsBackwards {
-            if c.usesSourceCaptions == true && !heard.contains(c.trackID) { continue }
+            if !heard.contains(c.trackID) { continue }
             guard let asset = c.assetID, let cues = p.sheet(index,track:id), !cues.isEmpty,
                   !primary || c.captioned == true else { continue }
             let first = c.sourceStart, end = first + c.sourceLength
@@ -349,6 +362,7 @@ extension CaptionLayout {
                 guard cue.until > first && cue.from < end else { continue }
                 var firstWord:Double?, lastWord:Double?
                 for token in cue.words where c.includesCaptionWord(token,sourceEnd:end,fps:p.fps) {
+                    if excluded[c.id]?.contains(token.start) == true { continue }
                     // A blade through a word must never print it on both sides.
                     let middle = token.start+(token.end-token.start)/2
                     if splitAtEnd.contains(c.id) && middle >= end || splitAtStart.contains(c.id) && middle < first { continue }
@@ -381,9 +395,11 @@ extension CaptionLayout {
                         reason = cue.edited == true ? "edited-source" : "changed-source"
                     }
                 }
-                let block = CaptionBlock(trackID:id,cueKey:cue.id,review:reason,handEdited:cue.edited == true,
+                var block = CaptionBlock(trackID:id,cueKey:cue.id,review:reason,handEdited:cue.edited == true,
                     estimated:cue.estimated == true,clipID:c.id,assetID:asset,start:start,end:min(c.end,tail),
                     words:words,correctionID:primary ? c.captionTake?.id : nil)
+                block.stopBefore = cue.breakBefore == true || cue.proposal != nil
+                block.stopAfter = cue.breakAfter == true || cue.proposal != nil || CaptionText.endsSentence(cue.canonical)
                 out.append(block)
             }
         }
@@ -391,7 +407,8 @@ extension CaptionLayout {
         for i in out.indices.dropLast() where out[i].end > out[i+1].start {
             out[i].end = out[i+1].start
         }
-        return out.filter { $0.end > $0.start }
+        let visible = out.filter { $0.end > $0.start }
+        return primary && !manuscript && joined ? joinedBlocks(visible,in:p,style:lane.style) : visible
     }
 }
 

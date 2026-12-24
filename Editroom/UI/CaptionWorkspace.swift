@@ -20,10 +20,10 @@ struct CaptionTrackChooser:View {
                     CaptionTrackActions(model:model,track:track)
                 } label:{
                     Text("C\(n)  \(track.name)").lineLimit(1).truncationMode(.middle)
-                        .font(.system(size: WorkspaceTokens.TypeSize.control,weight:.medium)).foregroundStyle(Theme.text)
+                        .font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium)).foregroundStyle(Theme.text)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden)
-                .fixedSize(horizontal:false,vertical:true).frame(maxWidth:152)
+                .controlSize(.small).fixedSize(horizontal:false,vertical:true).frame(maxWidth:152)
                 .help(ui("切换和管理字幕轨","Select or manage caption tracks"))
                 IconButton(symbol:track.locked ? "lock.fill" : "lock.open",active:track.locked,size:28,
                            help:track.locked ? ui("解锁当前轨","Unlock current track") : ui("锁定当前轨","Lock current track")) {
@@ -71,7 +71,7 @@ struct CaptionInspectorContent:View {
                 }.disabled(t.locked)
             }
         } label:{
-            Image(systemName:"character.bubble").font(.system(size:15,weight:.medium)).frame(width:28,height:30)
+            Image(systemName:"character.bubble").font(.system(size:WorkspaceTokens.TypeSize.control,weight:.medium)).frame(width:28,height:28)
                 .contentShape(Rectangle())
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .help(ui("中英文 · 混说识别与翻译","Chinese & English recognition and translation"))
@@ -90,26 +90,27 @@ struct CaptionInspectorContent:View {
                         .buttonStyle(.plain).help(ui("清空","Clear"))
                 }
             }
-            .font(.system(size: WorkspaceTokens.TypeSize.control)).foregroundStyle(Theme.textDim)
-            .padding(.horizontal,8).frame(height:30)
-            .background(Theme.field,in:RoundedRectangle(cornerRadius:6))
-            .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(finding ? Theme.ink.opacity(0.58) : Theme.stroke))
+            .font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim)
+            .padding(.horizontal,8).frame(height:28)
+            .background(Theme.field,in:RoundedRectangle(cornerRadius:WorkspaceTokens.Radius.field))
+            .overlay(RoundedRectangle(cornerRadius:WorkspaceTokens.Radius.field).strokeBorder(finding ? Color(hex:Theme.p.focus) : Theme.stroke))
             .padding(.trailing,3)
+            if !busy && (sourceID != nil || model.currentCaptionTrack?.role == .original) {
+                CaptionReviewAccess(model:model,source:sourceID)
+            }
             if sourceID == nil { languageMenu }
-            IconButton(symbol:"arrow.left.arrow.right",active:replacing,size:30,help:ui("查找与替换","Find & Replace")) {
+            IconButton(symbol:"arrow.left.arrow.right",active:replacing,size:28,help:ui("查找与替换","Find & Replace")) {
                 withAnimation(WorkspaceMotion.panel) { replacing.toggle() }
                 if replacing { finding = true }
             }
-            if sourceID == nil {
-            IconButton(symbol:"arrow.clockwise",size:30,help:ui("重新识别","Recognize again")) { model.showRecognitionSetup = true }
-                .disabled(busy || model.project.captions?.locked == true)
+            IconButton(symbol:"arrow.clockwise",size:28,help:ui("重新识别","Recognize again")) { model.presentRecognition(sourceID.map(RecognitionScope.source) ?? .timeline) }
+                .disabled(busy || (sourceID == nil && model.project.captions?.locked == true))
                 .contextMenu {
-                    if let p = model.project.previousCaptions {
+                    if sourceID == nil, let p = model.project.previousCaptions {
                         Button(ui("恢复上次识别","Restore previous recognition")) { model.restorePreviousCaptions() }
                             .disabled(busy || !model.project.canRestore(p))
                     }
                 }
-            }
         }
     }
     private var matches:[CaptionBlock] {
@@ -129,9 +130,9 @@ struct CaptionInspectorContent:View {
         return VStack(spacing:6) {
             HStack(spacing:4) {
                 TextField(ui("替换为","Replace with"),text:$replacement).textFieldStyle(.plain)
-                    .padding(.horizontal,8).frame(height:29).background(Theme.field,in:RoundedRectangle(cornerRadius:6))
-                IconButton(symbol:"chevron.up",size:28,help:ui("上一条","Previous")) { go(-1) }
-                IconButton(symbol:"chevron.down",size:28,help:ui("下一条","Next")) { go(1) }
+                    .padding(.horizontal,8).frame(height:28).background(Theme.field,in:RoundedRectangle(cornerRadius:6))
+                IconButton(symbol:"chevron.up",size:24,help:ui("上一条","Previous")) { go(-1) }
+                IconButton(symbol:"chevron.down",size:24,help:ui("下一条","Next")) { go(1) }
             }
             HStack(spacing:9) {
                 Toggle(ui("仅所选","Selected"),isOn:$selectionOnly).toggleStyle(.checkbox)
@@ -145,24 +146,20 @@ struct CaptionInspectorContent:View {
                     model.replaceCaptionText(query,with:replacement,in:Set(targets.map(\.id)),source:sourceID)
                 }.disabled(!enable)
             }.controlSize(.small)
-        }.font(.system(size: WorkspaceTokens.TypeSize.support)).transition(.opacity)
+        }.font(.system(size: WorkspaceTokens.TypeSize.micro)).transition(.opacity)
     }
     var body:some View {
         let matches = matches
         let list = query.isEmpty || reading.editing == nil ? matches : model.inspectorRows(sourceID).filter { $0.text.localizedCaseInsensitiveContains(query) || $0.id == reading.editing }
-        VStack(spacing:8) {
+        VStack(spacing:WorkspaceTokens.Space.tight) {
             search
             if replacing { replaceBar(matches) }
-            if sourceID == nil, model.currentCaptionTrack?.role == .original, !busy {
-                SourceCaptionReviewBar(model:model)
-                CaptionComparisonView(model:model)
-            }
-            if sourceID == nil || (!busy && !model.captionRecognitionMessage.isEmpty) { CaptionStatusView(model:model,job:job) }
+            CaptionStatusView(model:model,job:job)
             Hairline().padding(.horizontal,-12)
             if list.isEmpty {
                 Spacer()
                 Text(query.isEmpty ? ui("这条轨还没有字幕","No captions on this track") : ui("没有匹配的字幕","No matches"))
-                    .foregroundStyle(Theme.textDim).font(.system(size: WorkspaceTokens.TypeSize.control))
+                    .foregroundStyle(Theme.textDim).font(.system(size: WorkspaceTokens.TypeSize.support))
                 Spacer()
             } else {
                 CaptionTable(model:model,rows:list,reading:reading,filtering:!query.isEmpty || finding,sourceID:sourceID)
@@ -182,15 +179,15 @@ struct CaptionInspectorContent:View {
                 } label:{
                     Label(back ? ui("回到当前","Current") : reading.follows ? ui("跟随播放","Following") : ui("开启跟随","Follow"),
                           systemImage:back ? "arrow.uturn.backward" : reading.follows ? "scope" : "pause.circle")
-                        .frame(minHeight:28)
+                        .frame(minHeight:24)
                 }.buttonStyle(.plain)
                     .help(back ? ui("回到正在播放的字幕","Return to playing caption") :
                           reading.follows ? ui("关闭自动跟随","Turn off following") : ui("恢复自动跟随","Resume following"))
-                IconButton(symbol:"text.aligncenter",active:reading.center && reading.follows,size:28,help:ui("居中跟随","Center current caption")) {
+                IconButton(symbol:"text.aligncenter",active:reading.center && reading.follows,size:24,help:ui("居中跟随","Center current caption")) {
                     reading.center = !reading.center || !reading.follows
                     reading.follows = true;reading.resume?()
                 }
-            }.font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium)).foregroundStyle(Theme.textDim).padding(.bottom,4)
+            }.font(.system(size: WorkspaceTokens.TypeSize.micro,weight:.medium)).foregroundStyle(Theme.textDim).padding(.bottom,2)
         }
         .onChange(of:model.currentCaptionTrack?.id) { _,_ in query = ""; cursor = -1;reading.browsing = false }
         .onChange(of:query) { _,new in
@@ -352,9 +349,9 @@ struct CaptionRecognitionSheet:View {
     @FocusState private var focused:Bool
 
     private var cloud:Bool { service != .device }
-    private var editing:Bool { attaching == nil && model.project.captions != nil }
+    private var editing:Bool { attaching == nil && (model.recognitionScope != .timeline || model.project.captions != nil) }
     private var canRestore:Bool {
-        guard let prior = model.project.previousCaptions else { return false }
+        guard model.recognitionScope == .timeline,let prior = model.project.previousCaptions else { return false }
         return model.project.canRestore(prior)
     }
     private var trimmed:String { input.trimmingCharacters(in:.whitespacesAndNewlines) }
@@ -365,6 +362,7 @@ struct CaptionRecognitionSheet:View {
     }
     private var locked:Bool {
         if attaching != nil { return trimmed.isEmpty }
+        if case .source = model.recognitionScope { return model.captionRecognitionActive }
         return model.project.mixTargets.isEmpty || model.captionRecognitionActive || model.project.captions?.locked == true
     }
 
@@ -385,6 +383,9 @@ struct CaptionRecognitionSheet:View {
                         Text(item.label).tag(item)
                     }
                 }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
+                if attaching == nil {
+                    Text(model.recognitionScope.label).font(.system(size: WorkspaceTokens.TypeSize.control,weight:.medium))
+                }
                 Text(service.explanation).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim)
                     .fixedSize(horizontal:false,vertical:true)
             }
@@ -486,7 +487,7 @@ struct CaptionRecognitionSheet:View {
     private var footer:some View {
         HStack(spacing:10) {
             if editing && (!cloud || configured) && !canRestore {
-                Text(ui("识别后可恢复原字幕。","You can restore the previous captions."))
+                Text(ui("已有字幕可逐处核对。","Review changes before replacing captions."))
                     .foregroundStyle(Theme.textDim).font(.system(size: WorkspaceTokens.TypeSize.support))
             }
             Spacer(minLength:4)
@@ -500,7 +501,7 @@ struct CaptionRecognitionSheet:View {
                     ref.allowTerms = cloud && sendTerms && !ref.terms.isEmpty
                     ref.allowReview = useModel
                     if let attaching { attaching(ref) }
-                    else { model.translation.message = "";model.recognizeEntireTimeline(reference:ref) }
+                    else { model.translation.message = "";model.startRecognition(scope:model.recognitionScope,reference:ref) }
                     dismiss()
                 }.keyboardShortcut(.defaultAction).disabled(!ready || locked)
             }
@@ -539,7 +540,7 @@ struct SourceCaptionWorkspace:View {
         HStack(spacing:6) {
             Image(systemName:asset.kind == .audio ? "waveform" : "film").foregroundStyle(Theme.textDim)
             Text(ui("素材 · ","Source · ")+asset.name).lineLimit(1).truncationMode(.middle)
-                .font(.system(size: WorkspaceTokens.TypeSize.control,weight:.semibold))
+                .font(.system(size: WorkspaceTokens.TypeSize.support,weight:.semibold))
                 .help(ui("新剪入的片段沿用校对。时间线里已有的字幕可逐条或全部更新。","New placements use corrected text. Review updates on existing timelines."))
             Spacer(minLength:2)
             if let saved = model.project.sourceCaptions?[asset.id], saved.original != nil {
@@ -556,10 +557,11 @@ struct SourceCaptionWorkspace:View {
             }
             Button { NSApp.keyWindow?.makeFirstResponder(nil); model.showTimelineCaptions() } label:{
                 Label(ui("时间线","Timeline"),systemImage:"rectangle.split.3x1")
-                    .font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium)).frame(minHeight:28)
+                    .font(.system(size: WorkspaceTokens.TypeSize.micro,weight:.medium)).frame(minHeight:24)
             }.buttonStyle(.plain).foregroundStyle(Theme.textDim)
                 .help(ui("返回时间线字幕","Back to timeline captions"))
-        }.frame(minHeight:30)
+        }.frame(minHeight:28)
+        TranscriptReuseReview(model:model,asset:asset)
         if !rows.isEmpty {
             if sheet.partial {
                 HStack {
@@ -576,6 +578,11 @@ struct SourceCaptionWorkspace:View {
             Spacer()
             VStack(spacing:12) {
                 Image(systemName:"captions.bubble").font(.system(size:26))
+                CaptionStatusView(model:model,job:model.translation)
+                if !waiting && !silent && !model.media.looksOffline(asset) {
+                    Button(ui("识别字幕…","Transcribe…")) { model.presentRecognition(.source(asset.id)) }
+                        .disabled(model.captionRecognitionActive || model.translation.active)
+                }
                 if silent { Text(ui("这份素材没有声音","This source has no audio")) }
                 else if !sheet.cues.isEmpty {
                     Text(ui("这份素材的字幕已全部隐藏","All source captions are hidden"))
@@ -586,7 +593,7 @@ struct SourceCaptionWorkspace:View {
                 else if !Transcripts.available || status == .unsupported { Text(ui("当前无法在本机转写","On-device transcription unavailable")) }
                 else {
                     Text(status == .failed ? ui("转写失败，请重试","Transcription failed. Try again.") : ui("这份素材还没有字幕","No captions for this source"))
-                    Button(ui("在本机转写","Transcribe on this Mac")) { transcripts.make(asset.url,soon:true) }
+
                 }
             }.foregroundStyle(Theme.textDim).font(.system(size: WorkspaceTokens.TypeSize.control))
                 .frame(maxWidth:.infinity).multilineTextAlignment(.center)

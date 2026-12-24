@@ -102,17 +102,18 @@ struct ContentDocument {
             // Without captions, use cached source speech without creating a subtitle track.
             var copy = p
             let mix = p.captionedClips.contains { audible.contains($0.trackID) && $0.captionTake != nil }
-            if mix { partialSource = p.clips.contains { $0.kind == .audio && audible.contains($0.trackID) &&
-                $0.playsSource && !$0.playsBackwards && ($0.captioned != true || $0.captionTake == nil) } }
             copy.captions = copy.captions ?? CaptionTrack()
             for i in copy.clips.indices {
                 let c = copy.clips[i]
                 if !audible.contains(c.trackID) || c.isReversed { copy.clips[i].captioned = nil }
-                else if !mix && c.kind == .audio {
+                else if c.kind == .audio && c.captioned != true {
                     // A draft without a caption track can still use the source
                     // manuscript. Never refresh an existing occurrence in place.
-                    if c.captioned != true,let id = c.assetID,let sheet = p.sourceCaptions?[id] {
-                        _ = sheet.bind(to:&copy.clips[i],fps:p.fps)
+                    if let id = c.assetID,let sheet = p.sourceCaptions?[id] {
+                        // The manuscript also includes deliberately hidden source speech.
+                        copy.clips[i].captionSheet = sheet.cues.filter { $0.until > c.sourceStart && $0.from < c.sourceStart+c.sourceLength }
+                    } else if mix, let asset = p.asset(c.assetID), transcript(asset) == nil {
+                        partialSource = true
                     }
                     copy.clips[i].captioned = true
                 }
@@ -125,6 +126,15 @@ struct ContentDocument {
                 let owner = b.clipID.uuidString + "/" + b.assetID.uuidString
                 let oldOwner = b.clipID.uuidString + "/" + (b.correctionID ?? b.assetID).uuidString
                 for w in b.words {
+                    if b.estimated, let identity = w.identityUs, let last = words.indices.last,
+                       words[last].owner == owner, words[last].id == "\(owner):us\(identity)",
+                       abs(words[last].end-w.start) < 0.000001 {
+                        words[last].text += w.text
+                        words[last].end = min(w.end,duration)
+                        words[last].spokenEnd = w.spokenEnd
+                        count += w.text.count
+                        continue
+                    }
                     if let last = words.indices.last, words[last].owner == owner, w.source.isFinite,
                        abs(w.source) < 1e10, words[last].anchor == Int64((w.source * 1_000_000).rounded()) {
                         words[last].text = CaptionText.join([words[last].text,w.text])

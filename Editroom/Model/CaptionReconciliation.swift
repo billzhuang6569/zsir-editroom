@@ -15,7 +15,7 @@ extension SpeechCue {
     /// alone: an interview can contain the same sentence many times.
     static func reconcile(_ next:[SpeechCue], prior:[SpeechCue], raw:[Transcript.Word]) -> [SpeechCue] {
         guard !prior.isEmpty else { return next }
-        var i = 0, j = 0, k = 0
+        var k = 0
         var result = [SpeechCue]()
         func merge(_ a:Range<Int>,_ b:Range<Int>) {
             var old = Array(prior[a])
@@ -45,6 +45,13 @@ extension SpeechCue {
             }
             result += old
         }
+        alignRuns(prior,next,merge)
+        return result
+    }
+
+    /// Reuse the same clock-based alignment for pending reviews and legacy reconciliation.
+    static func alignRuns(_ prior:[SpeechCue],_ next:[SpeechCue],_ merge:(Range<Int>,Range<Int>)->Void) {
+        var i = 0, j = 0
         while i < prior.count && j < next.count {
             let a = i, b = j
             if prior[i].until <= next[j].from { i += 1 }
@@ -64,8 +71,7 @@ extension SpeechCue {
             merge(a..<i,b..<j)
         }
         while i < prior.count { merge(i..<i+1,j..<j); i += 1 }
-        result += next[j...]
-        return result
+        while j < next.count { merge(i..<i,j..<j+1); j += 1 }
     }
 }
 

@@ -134,6 +134,10 @@ final class ContentSession: ObservableObject {
         previewModel = model
         if let id = s.assetID, let asset = model.project.asset(id) {
             guard !model.media.isOffline(asset) else { message = ui("素材离线，请先重新链接","Relink this media to play it."); return }
+            guard model.transcriptReuse.canRead(asset,in:model.project) else {
+                message = ui("尚未确认素材与文稿一致，请稍后重试或重新链接。","Media not verified against this transcript. Retry or relink.")
+                return
+            }
             model.browser.stop()
             let item = AVPlayerItem(url: asset.url)
             item.forwardPlaybackEndTime = CMTime(seconds: s.end, preferredTimescale: 60000)
@@ -243,6 +247,9 @@ extension EditorModel {
 
     func checkContentMedia(_ edit: ContentEdit, in p: Project) throws {
         for id in Set(edit.clips.compactMap(\.assetID)) {
+            if let asset = p.asset(id), !transcriptReuse.canRead(asset,in:p) {
+                throw MCPToolError(ui("尚未确认素材与文稿一致，请稍后重试或重新链接。","Media not verified against this transcript. Retry or relink."))
+            }
             guard let asset = p.asset(id), !media.isOffline(asset),
                   let stamp = media.playbackStamps[id], stamp == MediaStore.FileStamp(asset.url.path) else {
                 throw MCPToolError(ui("选段包含离线素材，请先重新链接。","Relink offline media before inserting this selection."))

@@ -16,9 +16,9 @@ enum CutRoute {
         if edits.contains(name) { return .commit }
         if InterviewTools.special.contains(name) { return .interview }
         switch name {
-        case "recognize_captions","translate_captions": return .captionJob
+        case "recognize_captions","translate_captions","resolve_caption_change": return .captionJob
         case "cancel_caption_job": return .viewer
-        case "get_captions","caption_status","get_project","list_media","analyze_media","get_transcript","look_at_media","get_media_frames",
+        case "get_captions","get_caption_changes","caption_status","get_project","list_media","analyze_media","get_transcript","look_at_media","get_media_frames",
              "plan_highlighted_transcript","plan_multicam_sync","plan_subtitle_overlay","find_person_media",
              "plan_breath_cuts","plan_handoff","verify_handoff","get_frame","list_looks","export_status",
              "search_media","get_content","search_content","get_content_selection","get_content_usage": return .read
@@ -37,7 +37,7 @@ enum CutRoute {
     static func editSchema(_ original: [String:Any]) -> [String:Any] {
         var result = original
         guard let name = result["name"] as? String,
-              edits.contains(name) || ["recognize_captions","translate_captions","history","auto_edit","import_media","download_media"].contains(name),
+              edits.contains(name) || ["recognize_captions","translate_captions","resolve_caption_change","history","auto_edit","import_media","download_media"].contains(name),
               var schema = result["inputSchema"] as? [String:Any],
               var props = schema["properties"] as? [String:Any] else { return result }
         for key in ["operationID","expectedProjectID","expectedTimelineSlot"] {
@@ -271,11 +271,29 @@ extension MCPTools {
         let result: CutReceipt
         switch route {
         case .captionJob:
+            if name == "resolve_caption_change" {
+                let source = try reviewSource(args,project:model.project)
+                guard let id = args["change_id"] as? String,
+                      let item = model.captionReviews(source:source).first(where:{ $0.id == id }),
+                      let action = args["action"] as? String,["accept","ignore"].contains(action) else {
+                    throw MCPToolError("invalid_or_expired_caption_change")
+                }
+                let (p,count) = try model.preparedReview(item,accept:action == "accept",all:args["all"] as? Bool == true)
+                guard count > 0 else { throw MCPToolError("no_applicable_caption_change") }
+                result = try await model.commitAgentEdit(p,stamp:stamp,request:request,connected:connected)
+                output = try InterviewBridge.json(["action":action,"count":count,"batch":item.batch])
+                break
+            }
             result = try await studioJob(name,args,model:model,request:request,connected:connected)
             let current = model.project.captionTracks.map { t in
                 ["id":t.id.uuidString,"name":t.name,"count":model.blocks(on:t.id).count,"hidden":t.hidden] as [String:Any]
             }
-            output = try InterviewBridge.json(["tracks":current,"message":name == "translate_captions" ? model.translation.message : model.captionRecognitionMessage])
+            var payload:[String:Any] = ["tracks":current,"message":name == "translate_captions" ? model.translation.message : model.captionRecognitionMessage]
+            if name == "recognize_captions",let r = model.lastRecognitionResult {
+                payload["recognition"] = ["batch":r.batch.uuidString,"filled":r.filled,"pending":r.pending,
+                    "skipped":r.skipped,"ranges":r.ranges.map { [$0.lowerBound,$0.upperBound] }] as [String:Any]
+            }
+            output = try InterviewBridge.json(payload)
         case .history:
             guard let action = args["action"] as? String, ["undo","redo"].contains(action) else {
                 throw MCPToolError("action is undo or redo.")

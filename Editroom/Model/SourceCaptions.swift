@@ -103,6 +103,8 @@ struct SourceCaptions: Codable, Equatable {
         clip.captionTake = CaptionTake(id:UUID(),words:rows.flatMap(\.words))
         clip.captioned = true
         clip.usesSourceCaptions = true
+        clip.continuousCaptions = true
+        clip.waitingForCaptions = nil
         return true
     }
 
@@ -282,11 +284,14 @@ extension EditorModel {
         proposed.clips += clips
         proposed.materializeTokens()
         proposed.resolveOverlaps(keeping:ids)
-        guard composeSourceCaptions(in:&proposed,ids:ids) > 0 else { return clips }
+        composeSourceCaptions(in:&proposed,ids:ids)
         return clips.map { clip in
-            guard let placed = proposed.clip(clip.id),placed.usesSourceCaptions == true else { return clip }
+            guard let placed = proposed.clip(clip.id) else { return clip }
             var next = clip
+            next.waitingForCaptions = placed.waitingForCaptions
+            guard placed.usesSourceCaptions == true else { return next }
             next.usesSourceCaptions = true;next.captioned = true
+            next.continuousCaptions = placed.continuousCaptions
             next.captionSheet = placed.captionSheet;next.captionTake = placed.captionTake
             return next
         }
@@ -304,7 +309,7 @@ extension EditorModel {
         var sources:[UUID:SourceCaptions] = [:]
         var pending:[(index:Int,clip:Clip)] = []
         let heard = Set(p.audioTracks.filter(p.isAudible).map(\.id))
-        let occupied = p.captionedClips.filter { heard.contains($0.trackID) }.map { $0.start..<$0.end }
+
         for i in p.clips.indices where requested.contains(p.clips[i].id) {
             let c = p.clips[i]
             guard !c.isReversed, c.captioned != true, c.captionSheet == nil, c.captionTake == nil,
@@ -328,26 +333,132 @@ extension EditorModel {
             if sheet.cues.isEmpty, p.sourceCaptions?[asset.id] == nil, let cues = savedCues[c.id] {
                 sheet = SourceCaptions(cues:cues,partial:true)
             }
-            // Never use insertion order to decide which of two simultaneous
-            // voices is speaking. Existing subtitles win, a mix pass can resolve it.
-            guard !occupied.contains(where:{ min($0.upperBound,c.end)-max($0.lowerBound,c.start) > 0.5/p.fps }) else { continue }
             var placed = c
-            if sheet.bind(to:&placed,fps:p.fps) { pending.append((i,placed)) }
-        }
-        // Reject both sides of an ambiguous batch. Otherwise the first
-        // camera in the array would be chosen arbitrarily during backfill.
-        var ambiguous = Set<Int>()
-        var longest:(index:Int,clip:Clip)?
-        for candidate in pending.sorted(by:{ $0.clip.start < $1.clip.start }) {
-            if let prev = longest, min(prev.clip.end,candidate.clip.end)-candidate.clip.start > 0.5/p.fps {
-                ambiguous.insert(prev.index); ambiguous.insert(candidate.index)
+            if sheet.bind(to:&placed,fps:p.fps) {
+                pending.append((i,placed))
+            } else if sheet.cues.isEmpty && p.sourceCaptions?[asset.id] == nil && contentTranscript(asset) == nil {
+                p.clips[i].waitingForCaptions = true
+            } else {
+                p.clips[i].waitingForCaptions = nil
             }
-            if candidate.clip.end > (longest?.clip.end ?? -.infinity) { longest = candidate }
         }
-        for (i,clip) in pending where !ambiguous.contains(i) {
+        guard !pending.isEmpty else { return 0 }
+        let active = p.captionedClips.filter { heard.contains($0.trackID) } + pending.map(\.clip)
+        let excluded = CaptionLayout.overlappingSpeech(active,fps:p.fps)
+        var count = 0
+        for (i,clip) in pending {
+            // If no audible word survives at all, don't create an empty track.
+            // Keep partial overlaps in the snapshot so moving/muting restores them.
+            if let conflicts = excluded[clip.id],
+               !(clip.captionSheet ?? []).contains(where:{ cue in
+                   cue.hidden != true && cue.words.contains { !conflicts.contains($0.start) &&
+                       clip.includesCaptionWord($0,sourceEnd:clip.sourceStart+clip.sourceLength,fps:p.fps) }
+               }) { continue }
             if p.captions == nil { p.captions = CaptionTrack() }
             p.clips[i] = clip
+            count += 1
         }
-        return pending.count-ambiguous.count
+        return count
+    }
+
+    /// Called on a transcript notification. Re-check identity, locks, audibility
+    /// and waiting state now, not when the background recognition was launched.
+    func resolveWaitingCaptions() {
+        guard !cutInFlight,!cutRecoveryPending,!captionRecognitionActive,
+              project.captions?.retired != true,project.captions?.locked != true else { return }
+        let ids = Set(project.clips.compactMap { clip -> UUID? in
+            guard clip.waitingForCaptions == true, clip.captioned != true,
+                  let asset = project.asset(clip.assetID),
+                  project.sourceCaptions?[asset.id] != nil || contentTranscript(asset) != nil else { return nil }
+            return clip.id
+        })
+        guard !ids.isEmpty else { return }
+        mutate { p in composeSourceCaptions(in:&p,ids:ids) }
+    }
+
+    /// Trimming never deletes a snapshot. Extend only the previously unrepresented
+    /// source range; a corrected, hidden or accepted mixed cue owns its entire span.
+    func refreshPlacedCaptions(in p:inout Project,prior:Project) {
+        guard p.captions?.retired != true, p.captions?.locked != true,
+              !edits.subtitleLocks.contains(book.current.slot) else { return }
+        let old = Dictionary(prior.clips.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
+        var unbound = Set<UUID>()
+        for i in p.clips.indices {
+            let c = p.clips[i]
+            guard c.kind == .audio, c.playsSource, !c.isReversed, !p.isLocked(c.trackID),
+                  let before = old[c.id],before.assetID == c.assetID,
+                  c.sourceStart < before.sourceStart-0.000001 ||
+                    c.sourceStart+c.sourceLength > before.sourceStart+before.sourceLength+0.000001,
+                  let asset = p.asset(c.assetID) else { continue }
+            guard var existing = c.captionSheet, c.captioned == true else {
+                if c.captioned != true && c.waitingForCaptions != false { unbound.insert(c.id) }
+                continue
+            }
+            guard c.usesSourceCaptions == true || p.sourceCaptions?[asset.id] != nil else { continue }
+            let sheet = p.sourceCaptions?[asset.id] ?? sourceCaptionCache.resolve(asset,in:p,raw:contentTranscript(asset)).0
+            let stop = c.sourceStart+c.sourceLength, previousStop = before.sourceStart+before.sourceLength
+            let starts = Set(existing.flatMap(\.words).map(\.start))
+            var keys = Set(existing.map(\.id))
+            let spans = existing.map { $0.from..<$0.until }
+            var extra:[SpeechCue] = []
+            for var cue in sheet.cues where cue.until > c.sourceStart && cue.from < stop &&
+                (cue.from < before.sourceStart || cue.until > previousStop) {
+                cue.words = cue.words.filter { w in
+                    (w.start < before.sourceStart || w.end > previousStop) &&
+                    !starts.contains(w.start) && !spans.contains { $0.overlaps(w.start..<w.end) } &&
+                    c.includesCaptionWord(w,sourceEnd:stop,fps:p.fps)
+                }
+                guard !cue.words.isEmpty else { continue }
+                if !keys.insert(cue.id).inserted { cue.id = UUID().uuidString }
+                extra.append(cue)
+            }
+            guard !extra.isEmpty else { continue }
+            existing += extra
+            p.clips[i].captionSheet = existing.sorted { $0.from < $1.from }
+            if let take = c.captionTake {
+                let words = take.words + extra.flatMap(\.words)
+                p.clips[i].captionTake = CaptionTake(id:take.id,words:words.sorted { $0.start < $1.start })
+            }
+        }
+        if !unbound.isEmpty { composeSourceCaptions(in:&p,ids:unbound) }
+    }
+}
+
+extension CaptionLayout {
+    /// Sweep actual speech on overlapping audio lanes. A silent part of a
+    /// recording cannot disqualify an entire second interview.
+    static func overlappingSpeech(_ clips:[Clip],fps:Double) -> [UUID:Set<Double>] {
+        guard Set(clips.map(\.trackID)).count > 1 else { return [:] }
+        struct Token {
+            let clip:UUID
+            let track:UUID
+            let source:Double
+            let start:Double
+            let end:Double
+            let composite:Bool
+        }
+        var words:[Token] = []
+        for c in clips {
+            let stop = c.sourceStart+c.sourceLength
+            for cue in c.captionSheet ?? [] where cue.hidden != true {
+                for w in cue.words where c.includesCaptionWord(w,sourceEnd:stop,fps:fps) {
+                    let lo = max(c.sourceStart,w.start), hi = min(stop,w.end)
+                    let a = c.start+c.timelineSpan(from:c.sourceStart,to:lo)
+                    let b = c.start+c.timelineSpan(from:c.sourceStart,to:hi)
+                    words.append(Token(clip:c.id,track:c.trackID,source:w.start,start:a,end:b,composite:cue.mixOnly == true))
+                }
+            }
+        }
+        var active:[Token] = [], overlaps:[UUID:Set<Double>] = [:]
+        let tolerance = 0.5/fps
+        for w in words.sorted(by:{ $0.start < $1.start }) {
+            active.removeAll { $0.end <= w.start+tolerance }
+            for a in active where w.track != a.track && min(w.end,a.end)-w.start > tolerance {
+                if !a.composite { overlaps[a.clip,default:[]].insert(a.source) }
+                if !w.composite { overlaps[w.clip,default:[]].insert(w.source) }
+            }
+            active.append(w)
+        }
+        return overlaps
     }
 }

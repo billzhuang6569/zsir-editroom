@@ -88,6 +88,7 @@ struct ThumbKey: Hashable {
 
 @MainActor
 final class MediaStore: ObservableObject {
+    var onTranscriptSource: ((MediaAsset, MediaRuntime, Bool) -> Void)?
     private(set) var runtimes: [UUID: MediaRuntime] = [:]
     @Published private(set) var posters: [UUID: NSImage] = [:]
     private(set) var waveforms: [UUID: Waveform] = [:]
@@ -161,7 +162,7 @@ final class MediaStore: ObservableObject {
                                kind: rt.videoTrack != nil ? .video : .audio,
                                duration: info.duration, width: info.width, height: info.height,
                                fps: info.fps, hasAudio: rt.audioTrack != nil)
-        adopt(rt, for: asset)
+        adopt(rt, for: asset, importing:old == nil)
         return asset
     }
 
@@ -323,7 +324,7 @@ final class MediaStore: ObservableObject {
         scrubCache.forget(id)
     }
 
-    private func adopt(_ rt: MediaRuntime, for asset: MediaAsset) {
+    private func adopt(_ rt: MediaRuntime, for asset: MediaAsset, importing: Bool = false) {
         runtimes[asset.id] = rt
         if CommandLine.arguments.contains("--interview-probe") { return }
         stamps[asset.id] = FileStamp(asset.path)
@@ -350,7 +351,11 @@ final class MediaStore: ObservableObject {
             // A song (sound only, 8 seconds or more): its tempo and beats, ready for Magic.
             if rt.videoTrack == nil, asset.duration >= 8 { AnalysisWarmer.shared.warm(asset.url, kind: asset.kind, song: true) }
             // What's said in it, for Magic and Media search: made once, in the background.
-            later { Transcripts.shared.make(rt.asset.url) }
+            if let onTranscriptSource, !TestRuntime.silent {
+                onTranscriptSource(asset,rt,importing)
+            } else {
+                if !CommandLine.arguments.contains("--local-check64") { later { Transcripts.shared.make(rt.asset.url) } }
+            }
         }
     }
 

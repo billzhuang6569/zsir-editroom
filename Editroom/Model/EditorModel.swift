@@ -95,6 +95,7 @@ final class EditorModel: ObservableObject {
         didSet {
             captionCache = nil
             sourceDifferenceCache = nil
+            recognitionLookup = nil
             lastEdit = Date()
             if !installingCut && oldValue != project {
                 if interviewMonitor != nil { stopInterviewPreview() }
@@ -131,6 +132,7 @@ final class EditorModel: ObservableObject {
     @Published var captionSelection: Set<String> = []
     @Published var sourceCaptionSelection: Set<String> = []
     let sourceCaptionCache = SourceCaptionCache()
+    let transcriptReuse = TranscriptReuseSession()
     var sourceDifferenceCache:(stamp:CutStamp,list:[SourceCaptionDifference],lookup:[String:Int])?
     /// The caption track's header was clicked: the inspector shows the caption style.
     @Published var captionsFocused = false
@@ -143,6 +145,9 @@ final class EditorModel: ObservableObject {
     @Published var inspectedCaptionDifference: String?
     @Published var referenceDifferences:[CaptionDifference] = []
     @Published var showRecognitionSetup = false
+    @Published var recognitionScope: RecognitionScope = .timeline
+    @Published var lastRecognitionResult: RecognitionResult?
+    var recognitionLookup: RecognitionLookup?
     let captionLocate = PassthroughSubject<Void,Never>()
     @Published var captionMove: CaptionMovement?
     @Published var editingCaptionPosition = false
@@ -150,9 +155,10 @@ final class EditorModel: ObservableObject {
     let translation = CaptionTranslation()
     var captionOperation:(CutRequest,String,Task<CutReceipt,Error>)?
     private var recognitionTask:Task<CutReceipt?,Error>?
-    private var localRetry:(stamp:CutStamp,targets:Set<UUID>,retry:Bool,reference:CaptionReference,expires:Date)?
+    private var localRetry:(stamp:CutStamp,scope:RecognitionScope,reference:CaptionReference,expires:Date)?
     var recognitionID = UUID()
     private var transcriptWatch: AnyCancellable?
+    private var placementWatch: AnyCancellable?
     /// Caption work is surfaced in the Inspector instead of making the user guess whether a click worked.
     @Published var captionRecognitionActive = false
     @Published var captionRecognitionMessage = ""
@@ -357,6 +363,9 @@ final class EditorModel: ObservableObject {
             }
         }
         // A transcript ready: captions waiting for it appear.
+        placementWatch = Transcripts.shared.$states.dropFirst()
+            .debounce(for:.milliseconds(150),scheduler:DispatchQueue.main)
+            .sink { [weak self] _ in self?.resolveWaitingCaptions() }
         transcriptWatch = Transcripts.shared.$states.dropFirst().sink { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.project.captions != nil else { return }
@@ -365,6 +374,10 @@ final class EditorModel: ObservableObject {
                 self.objectWillChange.send()
                 self.setNeedsRebuild()
             }
+        }
+        media.onTranscriptSource = { [weak self] asset, runtime, importing in
+            guard let self else { return }
+            self.transcriptReuse.open(asset,runtime:runtime,importing:importing,on:self)
         }
         media.onStillLoaded = { [weak self] in self?.setNeedsRebuild() }
         media.onReverseReady = { [weak self] in self?.setNeedsRebuild() }
@@ -874,7 +887,10 @@ final class EditorModel: ObservableObject {
                         self.recoveryFor = nil
                         self.lastRecovered = nil
                         self.lastSession = url.path
-                        if self.document == snapshot { self.isDirty = false }
+                        if self.document == snapshot {
+                            self.isDirty = false
+                            self.transcriptReuse.saved(snapshot.project)
+                        }
                     }
                 }
             }
@@ -1079,6 +1095,7 @@ final class EditorModel: ObservableObject {
         commitLive()
         var p = project
         body(&p)
+        refreshPlacedCaptions(in:&p,prior:project)
         p.sanitize()
         guard p != project, captionWriteAllowed(p) else { return }
         // Repair the old one-lane offset on the next captioned insertion.
@@ -1106,6 +1123,7 @@ final class EditorModel: ObservableObject {
         guard !undoStack.isEmpty else { return mutate(body) }
         var p = project
         body(&p)
+        refreshPlacedCaptions(in:&p,prior:project)
         p.sanitize()
         guard p != project, captionWriteAllowed(p) else { return }
         redoStack.removeAll()
@@ -1119,6 +1137,7 @@ final class EditorModel: ObservableObject {
         guard !cutRecoveryPending else { return }
         var p = project
         body(&p)
+        refreshPlacedCaptions(in:&p,prior:project)
         guard p != project, captionWriteAllowed(p) else { return }
         if liveSnapshot == nil { liveSnapshot = project }
         let gainsChanged = p.audioTracks.count == project.audioTracks.count
@@ -1216,6 +1235,23 @@ final class EditorModel: ObservableObject {
         next.magicHistory = project.magicHistory
         project = next
         didChange()
+    }
+
+    /// Imported media is retained across Undo. Its initial transcript must follow
+    /// it, without creating a late Undo step in the middle of a user's edit.
+    func installTranscriptImport(_ draft: TranscriptEdition, id: UUID, source: TranscriptSource) {
+        guard project.asset(id) != nil, project.sourceCaptions?[id] == nil,
+              !cutInFlight, !cutRecoveryPending else { return }
+        func adopt(_ p: inout Project) {
+            if p.sourceCaptions?[id] == nil { draft.attach(to:&p,owner:id,source:source,reviewing:false) }
+        }
+        adopt(&project)
+        for i in undoStack.indices { adopt(&undoStack[i]) }
+        for i in redoStack.indices { adopt(&redoStack[i]) }
+        if liveSnapshot != nil { adopt(&liveSnapshot!) }
+        isDirty = true
+        if contentSession.document.assetID == id { refreshContent() }
+        resolveWaitingCaptions()
     }
 
     private func didChange() {
@@ -2662,11 +2698,14 @@ final class EditorModel: ObservableObject {
     }
     func retryCaptionRecognition() {
         guard let f = localRetry,canRetryLocalRecognition else { return }
-        startCaptionRecognition(targets:f.targets,retry:f.retry,reference:f.reference)
+        startRecognition(scope:f.scope,reference:f.reference)
     }
     func stopCaptionRecognition() { recognitionTask?.cancel() }
     func dismissRecognitionStatus() { localRetry = nil;captionRecognitionMessage = "" }
     private func resetCaptionWork() {
+        recognitionScope = .timeline
+        lastRecognitionResult = nil
+        recognitionLookup = nil
         captionOperation?.2.cancel()
         recognitionTask?.cancel()
         recognitionTask = nil
@@ -2693,52 +2732,70 @@ final class EditorModel: ObservableObject {
     private var documentGeneration = 0
     func startCaptionRecognition(targets:Set<UUID>,retry:Bool,reference:CaptionReference = CaptionReference()) {
         guard !captionRecognitionActive, !translation.active else { return }
-        _ = beginRecognition(targets:targets,retry:retry,reference:reference,agent:nil,connected:{true})
+        startRecognition(scope:retry && targets == project.mixTargets && !targets.isEmpty ? .timeline : .clips(targets),reference:reference)
+    }
+
+    func startRecognition(scope:RecognitionScope,reference:CaptionReference = CaptionReference()) {
+        guard !captionRecognitionActive, !translation.active else { return }
+        _ = beginRecognition(scope:scope,reference:reference,agent:nil,connected:{true})
     }
 
     @discardableResult func performRecognition(targets:Set<UUID>,retry:Bool,reference:CaptionReference,
                                                agent:CutRequest? = nil,connected:@escaping ()->Bool = {true}) async throws -> CutReceipt? {
+        let scope:RecognitionScope = retry && targets == project.mixTargets && !targets.isEmpty ? .timeline : .clips(targets)
+        return try await performRecognition(scope:scope,reference:reference,agent:agent,connected:connected)
+    }
+
+    @discardableResult func performRecognition(scope:RecognitionScope,reference:CaptionReference,
+                                               agent:CutRequest? = nil,connected:@escaping ()->Bool = {true}) async throws -> CutReceipt? {
         guard !captionRecognitionActive, !translation.active else { throw MCPToolError("job_in_progress") }
         if let agent, let cached = try edits.replay(agent) { return cached }
         try Task.checkCancellation()
-        let work = beginRecognition(targets:targets,retry:retry,reference:reference,agent:agent,connected:connected)
+        let work = beginRecognition(scope:scope,reference:reference,agent:agent,connected:connected)
         return try await withTaskCancellationHandler(operation:{ try await work.value },onCancel:{ work.cancel() })
     }
 
     /// Caption controls and either agent entry point cancel this very same task.
     /// Capture scope before yielding so a tab switch cannot retarget the work.
-    private func beginRecognition(targets:Set<UUID>,retry:Bool,reference:CaptionReference,
+    private func beginRecognition(scope:RecognitionScope,reference:CaptionReference,
                                   agent:CutRequest?,connected:@escaping ()->Bool) -> Task<CutReceipt?,Error> {
         let snapshot = project, stamp = cutStamp
         let generation = documentGeneration, ticket = UUID()
         localRetry = nil
         translation.message = ""
         recognitionID = ticket
+        lastRecognitionResult = nil
         captionRecognitionActive = true
         captionRecognitionProgress = 0
         let worker = Task { @MainActor in
             defer {
                 if ticket == recognitionID { captionRecognitionActive = false; recognitionTask = nil }
             }
-            return try await recognizeMix(snapshot,stamp:stamp,generation:generation,ticket:ticket,targets:targets,
-                                          retry:retry,reference:reference,agent:agent,connected:connected)
+            return try await recognizeMix(snapshot,stamp:stamp,generation:generation,ticket:ticket,scope:scope,
+                                          reference:reference,agent:agent,connected:connected)
         }
         recognitionTask = worker
         return worker
     }
 
-    private func recognizeMix(_ snapshot:Project,stamp:CutStamp,generation:Int,ticket:UUID,targets:Set<UUID>,
-                              retry:Bool,reference:CaptionReference,agent:CutRequest?,connected:@escaping ()->Bool) async throws -> CutReceipt? {
+    private func recognizeMix(_ snapshot:Project,stamp:CutStamp,generation:Int,ticket:UUID,scope:RecognitionScope,
+                              reference:CaptionReference,agent:CutRequest?,connected:@escaping ()->Bool) async throws -> CutReceipt? {
         do {
             try Task.checkCancellation()
-            guard snapshot.captions?.locked != true, !edits.subtitleLocks.contains(book.current.slot) else {
+            let rows:[CaptionBlock]
+            if case .cues = scope { rows = CaptionLayout.blocks(snapshot,transcript:contentTranscript) }
+            else { rows = [] }
+            let plan = try RecognitionPlan.make(scope,in:snapshot,rows:rows)
+            let targets = plan.targets
+            guard plan.source != nil || !edits.subtitleLocks.contains(book.current.slot) else {
                 throw MCPToolError(ui("原声字幕已锁定。","Original captions are locked."))
             }
-            let audible = snapshot.mixTargets.intersection(targets)
-            guard !audible.isEmpty, !snapshot.captionedClips.contains(where:{ snapshot.isLocked($0.trackID) }) else {
-                throw MCPToolError(ui("请检查音轨的静音、独听和锁定状态。","Check audio track mute, solo and locks."))
-            }
-            guard snapshot.clips.filter({ audible.contains($0.id) }).allSatisfy({ $0.assetID.flatMap { media.soundURL($0) } != nil }) else {
+            let baseline = plan.source.flatMap { snapshot.asset($0) }.map { sourceSheet($0).0 }
+            let heard = Set(plan.input.audioTracks.filter(plan.input.isAudible).map(\.id))
+            guard plan.input.clips.filter({ c in
+                c.kind == .audio && heard.contains(c.trackID) &&
+                    plan.ranges.contains(where:{ $0.overlaps(c.start..<c.end) })
+            }).allSatisfy({ $0.assetID.flatMap { media.soundURL($0) } != nil }) else {
                 throw MCPToolError(ui("声音素材尚未就绪，请检查重链接。","Relink unavailable audio before recognizing."))
             }
             let service = reference.service
@@ -2750,38 +2807,44 @@ final class EditorModel: ObservableObject {
             try Task.checkCancellation()
             self.captionRecognitionMessage = ui("正在准备音频…","Preparing audio…")
             let native = try await DoubaoLocalAudioPreparer.withWorkspace { folder -> Transcript in
-                let prepared = try await DoubaoLocalAudioPreparer.prepare(project:snapshot,media:self.media,in:folder)
-                let segments = try DoubaoLocalAudioPreparer.segmentsIfNeeded(prepared,in:folder)
                 let client = apiKey.map { DoubaoASRClient(configuration:DoubaoASRConfiguration(apiKey:$0,language:"",hotwords:reference.hints)) }
-                var words: [Transcript.Word] = []
+                var words:[Transcript.Word] = []
                 var language = ""
-                for (index,segment) in segments.enumerated() {
+                for (n,range) in plan.ranges.enumerated() {
                     try Task.checkCancellation()
                     guard connected(), stamp == self.cutStamp else { throw MCPToolError("scope_mismatch") }
-                    self.captionRecognitionProgress = 0.25 + 0.65 * Double(index) / Double(max(1, segments.count))
-                    self.captionRecognitionMessage = segments.count == 1
-                        ? ui("正在识别字幕…","Transcribing…")
-                        : ui("正在识别第 \(index+1) 段，共 \(segments.count) 段","Transcribing part \(index+1) of \(segments.count)")
-                    let result:Transcript
-                    if let client {
-                        if service == .flash {
-                            result = try await client.recognize(localAudioURL:segment.url,format:"wav").nativeTranscript
+                    let prepared = try await DoubaoLocalAudioPreparer.prepare(project:plan.input,media:self.media,in:folder,range:range)
+                    let segments = try DoubaoLocalAudioPreparer.segmentsIfNeeded(prepared,in:folder)
+                    var local:[Transcript.Word] = []
+                    for (index,segment) in segments.enumerated() {
+                        try Task.checkCancellation()
+                        guard connected(), stamp == self.cutStamp else { throw MCPToolError("scope_mismatch") }
+                        self.captionRecognitionProgress = 0.25 + 0.65 * (Double(n) + Double(index)/Double(max(1,segments.count))) / Double(plan.ranges.count)
+                        self.captionRecognitionMessage = segments.count == 1
+                            ? ui("正在识别字幕…","Transcribing…")
+                            : ui("正在识别第 \(index+1) 段，共 \(segments.count) 段","Transcribing part \(index+1) of \(segments.count)")
+                        let result:Transcript
+                        if let client {
+                            if service == .flash {
+                                result = try await client.recognize(localAudioURL:segment.url,format:"wav").nativeTranscript
+                            } else {
+                                guard let endpoint = DoubaoUploadSettings.endpoint else { throw DoubaoUploadError.missingEndpoint }
+                                let store = try DoubaoHTTPSUploadBridge(endpoint:endpoint,
+                                                                        token:DoubaoUploadTokenStore.read(),
+                                                                        responseURLKeyPath:DoubaoUploadSettings.responseURLKeyPath)
+                                result = try await client.recognize(localAudioURL:segment.url,via:store,
+                                                                    format:"wav",timeout:.seconds(1_800)).nativeTranscript
+                            }
                         } else {
-                            guard let endpoint = DoubaoUploadSettings.endpoint else { throw DoubaoUploadError.missingEndpoint }
-                            let store = try DoubaoHTTPSUploadBridge(endpoint:endpoint,
-                                                                    token:DoubaoUploadTokenStore.read(),
-                                                                    responseURLKeyPath:DoubaoUploadSettings.responseURLKeyPath)
-                            result = try await client.recognize(localAudioURL:segment.url,via:store,
-                                                                format:"wav",timeout:.seconds(1_800)).nativeTranscript
+                            guard case .heard(let heard) = await Transcripts.transcribe(segment.url) else {
+                                throw MCPToolError(ui("本机识别暂不可用，请检查语音语言设置或改用豆包。","On-device transcription is unavailable. Check speech language settings or try Doubao."))
+                            }
+                            result = heard
                         }
-                    } else {
-                        guard case .heard(let heard) = await Transcripts.transcribe(segment.url) else {
-                            throw MCPToolError(ui("本机识别暂不可用，请检查语音语言设置或改用豆包。","On-device transcription is unavailable. Check speech language settings or try Doubao."))
-                        }
-                        result = heard
+                        language = result.language
+                        Self.appendSegment(result.words,offset:segment.offset,to:&local)
                     }
-                    language = result.language
-                    Self.appendSegment(result.words,offset:segment.offset,to:&words)
+                    words += RecognitionPlan.placed(local,in:range)
                 }
                 return Transcript(words:Self.mergeSegmentWords(words),language:language)
             }
@@ -2794,12 +2857,11 @@ final class EditorModel: ObservableObject {
             }
             captionRecognitionProgress = 0.91
             captionRecognitionMessage = ui("正在核对专名和断句…","Checking terms and phrasing…")
-            let prior = snapshot.captionRevision(transcript:media.transcript)
-            let staged = try await Task.detached(priority:.userInitiated) {
-                try Self.stageMix(native.words,targets:targets,retry:retry,reference:reference,base:snapshot,prior:prior)
+            var next = try await Task.detached(priority:.userInitiated) {
+                try plan.draft(native.words,reference:reference)
             }.value
             try Task.checkCancellation()
-            var next = staged.0, note = ""
+            var note = ""
             if reference.allowReview {
                 guard ticket == recognitionID, stamp == cutStamp,connected() else { throw MCPToolError("stale_recognition") }
                 captionRecognitionMessage = ui("Codex 正在检查断句…","Codex is checking line breaks…")
@@ -2814,8 +2876,19 @@ final class EditorModel: ObservableObject {
             }
             try Task.checkCancellation()
             let proposed = next
-            async let candidates = reference.comparisons(in:proposed,targets:targets)
-            let checks = await candidates
+            var base = snapshot
+            if plan.source == nil && snapshot.captionedClips.contains(where:{ targets.contains($0.id) && $0.captionSheet == nil }) {
+                let legacy = CaptionLayout.blocks(snapshot,joined:false,transcript:contentTranscript)
+                base.materialize(legacy.filter { targets.contains($0.clipID) })
+            }
+            let original = base
+            let staged = try await Task.detached(priority:.userInitiated) {
+                try plan.stage(proposed,in:original,baseline:baseline,batch:ticket)
+            }.value
+            next = staged.0
+            let report = staged.1
+            let checks = plan.source == nil && report.filled > 0
+                ? await reference.comparisons(in:next,targets:targets) : []
             try Task.checkCancellation()
             guard ticket == recognitionID, generation == documentGeneration, project == snapshot, stamp == cutStamp, connected() else {
                 throw MCPToolError(ui("工程已变化，原字幕保持不变。","Project changed. Captions unchanged."))
@@ -2829,7 +2902,9 @@ final class EditorModel: ObservableObject {
                 mutate { $0 = next }; receipt = nil
                 guard project.captions == next.captions else { throw MCPToolError("recognition_not_installed") }
             }
-            selectedCaptionTrack = project.captions?.id
+            lastRecognitionResult = report
+            if plan.source == nil { selectedCaptionTrack = project.captions?.id }
+            else if contentSession.document.assetID == plan.source { refreshContent() }
             referenceDifferences = checks; inspectedCaptionDifference = nil
             if !checks.isEmpty { note += ui(" · \(checks.count) 处待核对"," · \(checks.count) to review") }
             captionRecognitionProgress = 1
@@ -2838,12 +2913,17 @@ final class EditorModel: ObservableObject {
             sourceDifferenceCache = nil
             let hints = reference.hints.count
             if hints > 0 { note += ui(" · 已发送 \(hints) 个参考词"," · \(hints) terms sent") }
-            captionRecognitionMessage = ui("已生成 \(captionBlocks.count) 条字幕","\(captionBlocks.count) captions created") + note
+            if report.skipped > 0 { note += ui(" · 跳过 \(report.skipped) 段"," · \(report.skipped) skipped") }
+            let summary = report.pending > 0
+                ? ui("发现 \(report.pending) 处字幕变化，等待确认","\(report.pending) caption changes to review")
+                : report.filled > 0 ? ui("已生成 \(report.filled) 条字幕","\(report.filled) captions created")
+                : ui("字幕没有变化","No changes to captions")
+            captionRecognitionMessage = summary + note
             return receipt
         } catch {
             guard recognitionID == ticket else { throw error }
             if !Task.isCancelled, agent == nil, reference.service == .device, !reference.allowReview, stamp == cutStamp {
-                localRetry = (stamp,targets,retry,reference,Date().addingTimeInterval(3600))
+                localRetry = (stamp,scope,reference,Date().addingTimeInterval(3600))
             }
             if Task.isCancelled && !(error is DoubaoUploadError) { captionRecognitionMessage = ui("已停止，原稿保持不变。","Stopped. Captions unchanged.") }
             else if let failure = error as? MCPToolError { captionRecognitionMessage = failure.message }
@@ -4020,6 +4100,7 @@ final class EditorModel: ObservableObject {
                 savedEdits.subtitleLocks = edits.subtitleLocks
             }
             try PreparedCutFile.save(SavedDocument(project:saved, library:book, edits:savedEdits),to:url)
+            transcriptReuse.saved(saved)
             edits = savedEdits
             // Keep zsir metadata beside the native .room file. The native project remains authoritative for
             // playback, while the sidecar gives agents and interchange tools stable IDs and integer frames.
@@ -4106,6 +4187,7 @@ final class EditorModel: ObservableObject {
         var p = p
         for i in p.assets.indices where p.assets[i].bookmark == nil { p.assets[i].bookmark = Bookmark.make(p.assets[i].path) }
         for i in (p.folders ?? []).indices where p.folders![i].bookmark == nil { p.folders![i].bookmark = Bookmark.make(p.folders![i].path) }
+        transcriptReuse.reset(p)
         project = p
         fileURL = url
         isDirty = false
@@ -4688,6 +4770,7 @@ extension EditorModel {
             throw MCPToolError("pending_recovery：工程回读不一致，请重新打开。")
         }
         if named {
+            transcriptReuse.saved(next.project)
             if recoveryFor != nil { PreparedCutFile.clearRecovery(recoveryURL) }
             recoveryFor = nil; lastRecovered = nil; lastSession = url.path; isDirty = false
         } else {
@@ -4786,12 +4869,15 @@ extension EditorModel {
         prior.assets.append(contentsOf: downloads)
         let old = prior
         var p = next
+        refreshPlacedCaptions(in:&p,prior:old)
         p.sanitize()
         try edits.checkLocks(old,p,slot:slot)
-        guard p.assets == old.assets, p.captionStylePresets == old.captionStylePresets, p.sourceCaptions == old.sourceCaptions, p.sourceBreaks == old.sourceBreaks,
+        let sourceChanged = p.sourceCaptions != old.sourceCaptions
+        let captionTool = ["recognize_captions","resolve_caption_change","set_captions"].contains(request.tool)
+        guard p.assets == old.assets, p.captionStylePresets == old.captionStylePresets, (!sourceChanged || captionTool), p.sourceBreaks == old.sourceBreaks,
               p.folders == old.folders, p.hiddenMedia == old.hiddenMedia else { throw MCPToolError(ui("不能跨时间线覆盖素材池。","The shared media pool cannot be replaced across timelines.")) }
         var state = edits
-        if !downloads.isEmpty { state.poolRevision += 1 }
+        if !downloads.isEmpty || sourceChanged { state.poolRevision += 1 }
         if project != p { state.advance(slot) } else { state.sequence += 1 }
         let changed = Set(old.clips).symmetricDifference(Set(p.clips)).map(\.id)
         let result = receipt(request,in:state,target:slot,project:p,count:Set(changed).count,

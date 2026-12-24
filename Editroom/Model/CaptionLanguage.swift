@@ -123,8 +123,8 @@ enum CaptionService:String,CaseIterable {
     }
     var explanation:String {
         switch self {
-        case .device: return ui("只识别时间线上能听到的声音，音频留在本机。","Only audible tracks are transcribed. Audio stays on this Mac.")
-        case .flash: return ui("时间线音频发给豆包，视频和整篇参考稿留在本机。","Doubao receives the audio. Video and full scripts stay on this Mac.")
+        case .device: return ui("音频留在本机。","Audio stays on this Mac.")
+        case .flash: return ui("音频发给豆包，视频和整篇参考稿留在本机。","Doubao receives the audio. Video and full scripts stay on this Mac.")
         case .bridge: return ui("豆包从你的存储服务读取音频。识别结束后，剪辑室会请求删除并核对结果。","Doubao reads audio from your storage. After transcription, Editroom requests and verifies deletion.")
         }
     }

@@ -28,7 +28,7 @@ extension SelfTest {
 
     static func checkSourceSharing(_ url:URL,dir:URL) async throws {
         try verifyStudio(SourceCaptions.mergedText(base:"我们去上海",source:"大家去上海",edit:"我们去杭州") == "大家去杭州" &&
-                         SourceCaptions.mergedText(base:"豆包",source:"抖音",edit:"飞书") == "飞书" &&
+                         SourceCaptions.mergedText(base:"豆包",source:"抖音",edit:"飞书") == nil &&
                          SourceCaptions.mergedText(base:"甲乙丙丁戊",source:"甲一丁戊",edit:"甲乙二戊") == nil,
                          "separate changes inside one ASR token combine, ambiguous overlap is protected")
         let m = try await interviewFixture(url,transcript:sourceExample)
@@ -100,10 +100,10 @@ extension SelfTest {
         } else { throw MCPToolError("Empty trimmed cue") }
         m.undo()
         let firstBreak = m.splitCaption(occurrences[0],value:occurrences[0].text,caret:4)
-        try verifyStudio(firstBreak != nil && m.inspectorRows(id).prefix(2).map(\.text) == ["这次体验","抖音工作"] &&
-                         m.sourceDifferences.count == 1 && m.sourceDifferences.first?.clip == occurrences[1].clipID &&
+        try verifyStudio(firstBreak != nil && m.captionBlocks.prefix(2).map(\.text) == ["这次体验","抖音工作"] &&
+                         m.sourceDifferences.isEmpty && m.inspectorRows(id).first?.text == occurrences[0].text &&
                          m.captionBlocks.contains { $0.id == occurrences[1].id && $0.text == occurrences[1].text },
-                         "timeline break updates source layout while the second use stays intact")
+                         "timeline break is local to one occurrence")
         m.undo()
         try verifyStudio(m.project == base && m.sourceDifferences.isEmpty,"undo a layout edit in both views")
         m.duplicateCaptionTrack()
@@ -151,7 +151,16 @@ extension SelfTest {
         try verifyStudio(m.splitSourceCaption(id,block:line,value:line.text,caret:caret) != nil &&
                          m.contentDocument(id).words.map(\.paragraph) == mark && m.project.clips == beforeSource.clips &&
                          m.sourceDifferences.count == 2,"source line break leaves paragraphs and existing cuts intact")
+        let spelling = CaptionInlineDiff("我觉得窦包工作","我觉得豆包工作")
+        let split = CaptionInlineDiff("这次体验飞书工作","这次体验\n飞书工作")
+        let joined = CaptionInlineDiff("Hello\nworld","Hello world")
+        try verifyStudio(spelling.runs.filter { $0.kind != .same }.map(\.visible) == ["窦","豆"] &&
+                         split.runs.map(\.visible).joined() == "这次体验↵飞书工作" &&
+                         joined.runs.filter { $0.kind != .same }.map(\.visible) == ["↵","·"],
+                         "compact review marks changed graphemes and line breaks inline")
         let pending = m.project
+        try verifyStudio(m.sourceDifferences.allSatisfy { !$0.conflict },
+                         "an inherited spelling correction is not a divergent local edit")
         m.setCaptionText(occurrences[0],to:edited.replacingOccurrences(of:"工作",with:"助手"))
         try verifyStudio(m.inspectorRows(id).count == pending.sourceCaptions?[id]?.cues.count &&
                          m.inspectorRows(id).map(\.text).joined().contains("飞书助手") && m.sourceDifferences.count == 2,
@@ -192,6 +201,15 @@ extension SelfTest {
             try await Task.sleep(for:.milliseconds(360))
             try verifyStudio(!descendants(host,NSHostingView<SourceCaptionHover>.self).isEmpty &&
                              cell.status.toolTip?.contains("飞书") == true,"hover shows both texts and cell offers update")
+            guard let hint = descendants(host,NSHostingView<SourceCaptionHover>.self).first else { throw MCPToolError("No diff") }
+            log("Caption viewport: cell \(cell.bounds) visible \(cell.visibleRect), action \(cell.status.visibleRect)")
+            try verifyStudio(cell.status.visibleRect.intersection(cell.status.bounds).width >= 24,"the entire review action fits beside a permanent scroller")
+            try verifyStudio(hint.frame.width <= 240 && hint.frame.height <= 80 &&
+                             cell.text.font?.pointSize == WorkspaceTokens.TypeSize.support &&
+                             cell.time.font?.pointSize == WorkspaceTokens.TypeSize.micro &&
+                             cell.frame.height <= 36 && cell.status.frame.height >= 24,
+                             "compact caption row and hover keep full-size hit targets")
+            log("Caption geometry: row \(cell.frame.height) hover \(hint.frame.size)")
             try studioFrame(host,dir.appendingPathComponent("source-hover.jpg"))
             try await tapUpdate("captions.updateOne")
             try verifyStudio(m.sourceDifferences.count == 1 && m.sourceDifferences[0].clip == occurrences[1].clipID,
@@ -206,6 +224,16 @@ extension SelfTest {
             try verifyStudio(m.sourceDifferences.count == 1,"native update icon accepts just one occurrence")
             m.undo()
             try await Task.sleep(for:.milliseconds(180))
+            canvas.mouseMoved(with:move)
+            try await Task.sleep(for:.milliseconds(360))
+            if let second = canvas.captionRect(occurrences[1]),
+               let event = NSEvent.mouseEvent(with:.mouseMoved,location:canvas.convert(CGPoint(x:second.midX,y:second.midY),to:nil),
+                   modifierFlags:[],timestamp:CACurrentMediaTime(),windowNumber:window.windowNumber,
+                   context:nil,eventNumber:2,clickCount:0,pressure:0) {
+                canvas.mouseMoved(with:event)
+                try await Task.sleep(for:.milliseconds(360))
+                try studioFrame(host,dir.appendingPathComponent("source-word-diff.jpg"))
+            }
             try await tapUpdate("captions.updateAll")
             try verifyStudio(m.sourceDifferences.isEmpty && m.project != pending,"pointer on update all applies both changes")
             m.undo()

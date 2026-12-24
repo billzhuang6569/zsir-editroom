@@ -45,9 +45,11 @@ struct CaptionTranslationPlan {
         self.original = original
         self.language = language
         source = CaptionLayout.blocks(p,track:original.id,manuscript:true,transcript:transcript)
-        let input = CaptionLayout.blocks(p,track:original.id,transcript:transcript)
+        let visible = CaptionLayout.blocks(p,track:original.id,transcript:transcript)
+        let input = visible.flatMap(\.parts)
         guard !input.isEmpty else { throw MCPToolError(ui("原轨没有可翻译的字幕。","No captions to translate.")) }
-        let selected = only ?? Set(input.map(\.id))
+        var selected = only ?? Set(input.map(\.id))
+        for block in visible where selected.contains(block.id) { selected.formUnion(block.parts.map(\.id)) }
         guard selected.isSubset(of:input.map(\.id)), !selected.isEmpty else { throw MCPToolError("stale_selection") }
         var target = CaptionTrack(), skip = Set<String>(), retained = 0
         var existing:[String:[String]] = [:]

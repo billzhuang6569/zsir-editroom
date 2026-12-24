@@ -161,7 +161,7 @@ struct InspectorView: View {
     }
 
     @ViewBuilder private var captionWorkspace:some View {
-        VStack(alignment:.leading,spacing:9) {
+        VStack(alignment:.leading,spacing:WorkspaceTokens.Space.pair) {
             if let a = model.project.asset(model.captionInspectorSourceID) {
                 SourceCaptionWorkspace(model:model,asset:a).id(a.id)
             } else if model.project.captionTracks.isEmpty {
@@ -193,19 +193,23 @@ struct InspectorView: View {
                         captionTabButton(ui("文本","Text"),tab:.text)
                         captionTabButton(ui("样式","Style"),tab:.style)
                     }
-                    .padding(3)
-                    .background(Theme.field,in:RoundedRectangle(cornerRadius:7))
+                    .padding(2)
+                    .background(Theme.field,in:RoundedRectangle(cornerRadius:WorkspaceTokens.Radius.field))
                     Spacer(minLength:2)
                     CaptionTrackChooser(model:model)
                 }
                 if captionTab == .style {
-                    ScrollView { captionSection(includeText:false).padding(.vertical,4).disabled(model.captionReadOnly) }
+                    ScrollView {
+                        VStack(spacing:WorkspaceTokens.Space.item) { captionSection(includeText:false) }
+                            .environment(\.captionDensity,true)
+                            .padding(.vertical,4).disabled(model.captionReadOnly)
+                    }
                 } else { CaptionInspectorContent(model:model) }
             }
         }
-        .padding(.horizontal,12).padding(.top,10)
+        .padding(.horizontal,12).padding(.top,WorkspaceTokens.Space.item)
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .sheet(isPresented:$model.showRecognitionSetup) { CaptionRecognitionSheet(model:model) }
+        .sheet(isPresented:$model.showRecognitionSetup,onDismiss:{ model.recognitionScope = .timeline }) { CaptionRecognitionSheet(model:model) }
         .onChange(of:model.captionEditRequest, initial:true) { _, request in if request != nil { captionTab = .text } }
     }
 
@@ -216,10 +220,10 @@ struct InspectorView: View {
             captionTab = tab
         } label: {
             Text(title)
-                .font(.system(size: WorkspaceTokens.TypeSize.support, weight: active ? .semibold : .regular))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: active ? .semibold : .regular))
                 .foregroundStyle(active ? Theme.text : Theme.textDim)
-                .frame(width: 51, height: 24)
-                .background(RoundedRectangle(cornerRadius: 5).fill(active ? Theme.control : .clear))
+                .frame(width: 44, height: WorkspaceTokens.Space.group)
+                .background(RoundedRectangle(cornerRadius: WorkspaceTokens.Radius.control).fill(active ? Theme.control : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -356,13 +360,13 @@ struct InspectorView: View {
 
     @ViewBuilder private func captionStylePresetBar() -> some View {
         let presets = model.project.captionStylePresets ?? []
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
                 Image(systemName: "square.stack.3d.up")
                     .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .semibold))
                     .foregroundStyle(Theme.textDim)
                 Text(ui("样式预设","Presets"))
-                    .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .semibold))
+                    .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 Spacer()
                 Button {
@@ -381,7 +385,7 @@ struct InspectorView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(Theme.textFaint)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 158), spacing: 7)], spacing: 7) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100, maximum: 158), spacing: 6)], spacing: 6) {
                     ForEach(presets) { preset in
                         VStack(spacing: 0) {
                             Button { model.applyCaptionStylePreset(preset) } label: {
@@ -393,10 +397,10 @@ struct InspectorView: View {
                                     .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .medium))
                                     .foregroundStyle(Theme.text)
                                 Spacer(minLength: 0)
-                                IconButton(symbol: "xmark", size: 18, help: ui("删除样式预设","Delete preset")) {
+                                IconButton(symbol: "xmark", size: 24, help: ui("删除样式预设","Delete preset")) {
                                     model.deleteCaptionStylePreset(preset)
                                 }
-                            }.padding(.horizontal, 6).frame(height: 23)
+                            }.padding(.horizontal, 6).frame(height: 24)
                         }
                         .background(Theme.field)
                         .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -406,7 +410,7 @@ struct InspectorView: View {
             }
         }
         .padding(.horizontal, 9)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 8).fill(Theme.raised))
         .popover(isPresented: $showingCaptionPresetPopover, arrowEdge: .trailing) {
             VStack(alignment: .leading, spacing: 10) {
@@ -480,7 +484,7 @@ struct InspectorView: View {
                 .foregroundStyle(on == false ? Theme.textFaint : Theme.textDim)
                 .frame(width: 18)
             Text(label)
-                .font(.system(size: WorkspaceTokens.TypeSize.support))
+                .font(.system(size: WorkspaceTokens.TypeSize.micro))
                 .foregroundStyle(on == false ? Theme.textFaint : Theme.text)
             // Highlight and outline: an eye right after the name, to show or hide them (as Grade's beside its title).
             if let on, let toggle {
@@ -1659,7 +1663,7 @@ struct InspectorView: View {
                 .foregroundStyle(Theme.textDim)
                 .frame(width: 18)
             Text(label)
-                .font(.system(size: WorkspaceTokens.TypeSize.support))
+                .font(.system(size: model.inspectorSection == .captions ? WorkspaceTokens.TypeSize.micro : WorkspaceTokens.TypeSize.support))
                 .foregroundStyle(Theme.text)
             Spacer(minLength: 8)
             control()
@@ -1788,7 +1792,19 @@ enum InspectorSectionState {
     }
 }
 
+private struct CaptionDensityKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    var captionDensity:Bool {
+        get { self[CaptionDensityKey.self] }
+        set { self[CaptionDensityKey.self] = newValue }
+    }
+}
+
 private struct InspectorSection<Content: View>: View {
+    @Environment(\.captionDensity) private var compact
     let title: String
     let action: (String, () -> Void)?
     let menu: SectionMenu?
@@ -1820,7 +1836,7 @@ private struct InspectorSection<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: compact ? WorkspaceTokens.Space.pair : 10) {
             HStack(spacing: 6) {
                 Button { toggle() } label: {
                     HStack(spacing: 6) {
@@ -2033,6 +2049,7 @@ private struct RowIconView: View {
 
 /// One parameter: icon, name, slider, typed value, and an optional trailing control.
 private struct ParamRow: View {
+    @Environment(\.captionDensity) private var compact
     let icon: RowIcon
     let label: String
     let value: Double
@@ -2072,7 +2089,7 @@ private struct ParamRow: View {
                 .foregroundStyle(Theme.textDim)
                 .frame(width: 18)
             Text(label)
-                .font(.system(size: WorkspaceTokens.TypeSize.support))
+                .font(.system(size: compact ? WorkspaceTokens.TypeSize.micro : WorkspaceTokens.TypeSize.support))
                 .foregroundStyle(Theme.text)
                 .frame(width: labelWidth, alignment: .leading)
             ThinSlider(value: normalised, onEditing: onEditing) { onChange(denormalise($0)) }
@@ -2108,7 +2125,7 @@ private struct ParamRow: View {
                     }
                     .onAppear { text = format(value) }
                     .arrowSteps(focused) { up, big in nudge(up: up, big: big) }
-                    .font(Theme.mono(valueSize))
+                    .font(Theme.mono(compact ? WorkspaceTokens.TypeSize.micro : valueSize))
                     .foregroundStyle(Theme.text)
                     .padding(.leading, 6)
                     .padding(.trailing, inside == nil ? 6 : 0)
@@ -2118,12 +2135,12 @@ private struct ParamRow: View {
                     .simultaneousGesture(TapGesture().onEnded { focused = true })
                 if let inside { inside.padding(.trailing, 4) }
             }
-            .frame(width: 68, height: 26)
+            .frame(width: 68, height: compact ? 24 : 26)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.field))
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Theme.text.opacity(focused ? 0.85 : 0)))
             if let trailing { trailing }
         }
-        .frame(height: 28)
+        .frame(height: compact ? 24 : 28)
     }
 
     /// ↑/↓ while typing: the value up or down a step, by what the field shows (1 for whole numbers,
@@ -2724,6 +2741,7 @@ private struct MenuAnchorView: NSViewRepresentable {
 /// Font family chooser: a field showing the current font that opens a searchable list, each name
 /// drawn in its own face. Type to filter; Return picks the first match.
 private struct FontPicker: View {
+    @Environment(\.captionDensity) private var compact
     let selection: String
     let onPick: (String) -> Void
     @State private var open = false
@@ -2733,14 +2751,14 @@ private struct FontPicker: View {
         Button { open = true } label: {
             HStack(spacing: 8) {
                 Text(selection.isEmpty ? ui("系统字体","System font") : selection)
-                    .font(.system(size: WorkspaceTokens.TypeSize.support))
+                    .font(.system(size: compact ? WorkspaceTokens.TypeSize.micro : WorkspaceTokens.TypeSize.support))
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.textDim)
             }
             .padding(.horizontal, 11)
-            .frame(height: 28)
+            .frame(height: compact ? 24 : 28)
             .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? Theme.hover : Theme.field))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.ink.opacity(0.05)))

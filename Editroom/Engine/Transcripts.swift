@@ -65,6 +65,7 @@ struct Transcript: Codable, Equatable {
 
     var words: [Word]
     var language: String
+    var sourceIdentity: TranscriptSource? = nil
 
     var isEmpty: Bool { words.isEmpty }
     var text: String { words.map(\.text).joined(separator: " ") }
@@ -208,6 +209,7 @@ final class Transcripts: ObservableObject {
             await resolveLanguage()
             let known = Set(made.keys).union(states.keys.filter { states[$0] != .working })
             made.removeAll()
+            identities.removeAll()
             for path in known { states[path] = nil }
             for path in known.sorted() { make(URL(fileURLWithPath: path)) }
         }
@@ -216,14 +218,16 @@ final class Transcripts: ObservableObject {
     /// Ready transcripts by file (path), and what's waiting or being made.
     @Published private(set) var states: [String: State] = [:]
     private var made: [String: Transcript] = [:]
+    private var identities: [String: TranscriptSource] = [:]
     private var queue: [URL] = []
     private var working: URL?
-    private var waiters: [String: [CheckedContinuation<Transcript?, Never>]] = [:]
+    private var waiters: [String: [UUID: CheckedContinuation<Transcript?, Never>]] = [:]
     /// Being heard from a file that has since changed: thrown away when done, and heard again.
     private var stale = Set<String>()
 
     /// A file changed on disk: what was heard in it goes (its saved transcript is named for the old file).
     func forget(_ url: URL) {
+        identities[url.path] = nil
         made[url.path] = nil
         states[url.path] = nil
         if working == url { stale.insert(url.path) }
@@ -279,22 +283,57 @@ final class Transcripts: ObservableObject {
         next()
     }
 
-    /// The transcript, made now if it isn't yet (waiting up to `limit` seconds).
-    func ready(_ url: URL, limit: Double = 90) async -> Transcript? {
+    func validate(_ url: URL, source: TranscriptSource) {
+        guard identities[url.path] != source else { return }
+        if let old = identities[url.path], old != source { forget(url) }
+        identities[url.path] = source
+        if let t = made[url.path], !matches(t,url,source) { made[url.path] = nil }
+    }
+
+    private func matches(_ t: Transcript, _ url: URL, _ key: TranscriptSource) -> Bool {
+        guard !t.language.isEmpty, Locale(identifier:t.language).identifier(.bcp47) == key.language else { return false }
+        if let identity = t.sourceIdentity { return key == identity }
+        // A legacy entry is already addressed by path, inode, size and date.
+        // Reject a re-stamped in-place rewrite newer than the recognition file.
+        var media = stat(), cache = stat()
+        guard stat(url.path,&media) == 0, stat(file(for:url).path,&cache) == 0 else { return false }
+        return (media.st_ctimespec.tv_sec, media.st_ctimespec.tv_nsec) <=
+               (cache.st_mtimespec.tv_sec, cache.st_mtimespec.tv_nsec)
+    }
+
+    /// A hit can hydrate search and MCP with the immutable original. Never put
+    /// a project's corrections (or a partial mix) into the raw speech cache.
+    func reuse(_ draft: TranscriptEdition, for url: URL, language: String) {
+        guard let raw = draft.sheet.original, !raw.isEmpty else { return }
+        made[url.path] = Transcript(words:raw,language:language)
+        queue.removeAll { $0 == url }
+        states[url.path] = .ready
+        for (_,c) in waiters.removeValue(forKey:url.path) ?? [:] { c.resume(returning:made[url.path]) }
+    }
+
+    /// Cancellation and deadlines belong to the caller, never the shared job.
+    func ready(_ url: URL, limit: Double = 90, soon: Bool = true) async -> Transcript? {
         if let t = transcript(for: url) { return t }
-        guard Self.available else { return nil }
-        if states[url.path] == .failed { return nil }
-        make(url, soon: true)
-        return await withCheckedContinuation { cont in
-            waiters[url.path, default: []].append(cont)
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: UInt64(limit * 1e9))
-                if let list = self.waiters[url.path], !list.isEmpty {
-                    self.waiters[url.path] = nil
-                    for c in list { c.resume(returning: nil) }
+        guard Self.available, states[url.path] != .failed else { return nil }
+        make(url, soon: soon)
+        if let t = made[url.path] { return t }
+        let ticket = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                waiters[url.path,default:[:]][ticket] = cont
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: UInt64(limit * 1e9))
+                    self.cancelWait(url.path,ticket)
                 }
             }
+        } onCancel: {
+            Task { @MainActor in self.cancelWait(url.path,ticket) }
         }
+    }
+
+    private func cancelWait(_ path: String, _ ticket: UUID) {
+        waiters[path]?.removeValue(forKey:ticket)?.resume(returning:nil)
+        if waiters[path]?.isEmpty == true { waiters[path] = nil }
     }
 
     private func next() {
@@ -316,7 +355,7 @@ final class Transcripts: ObservableObject {
                     // Not a transcript in the wrong language: none, and said why.
                     t.unsupportedLanguage = name
                     t.states[url.path] = .unsupported
-                    for c in t.waiters[url.path] ?? [] { c.resume(returning: nil) }
+                    for (_,c) in t.waiters[url.path] ?? [:] { c.resume(returning: nil) }
                     t.waiters[url.path] = nil
                     t.next()
                     return
@@ -330,6 +369,7 @@ final class Transcripts: ObservableObject {
                         return
                     }
                     t.states[url.path] = nil
+                    result = nil
                 } else if let result {
                     t.made[url.path] = result
                     t.states[url.path] = .ready
@@ -337,7 +377,7 @@ final class Transcripts: ObservableObject {
                 } else {
                     t.states[url.path] = .failed
                 }
-                for c in t.waiters[url.path] ?? [] { c.resume(returning: result) }
+                for (_,c) in t.waiters[url.path] ?? [:] { c.resume(returning: result) }
                 t.waiters[url.path] = nil
                 t.next()
             }
@@ -358,13 +398,16 @@ final class Transcripts: ObservableObject {
     private func load(_ url: URL) -> Transcript? {
         guard let data = try? Data(contentsOf: file(for: url)), let t = try? JSONDecoder().decode(Transcript.self, from: data) else { return nil }
         // Heard in another language than the one now set (or the Mac's): heard again.
+        if let key = identities[url.path], !matches(t,url,key) { return nil }
         if !t.language.isEmpty, let now = currentLanguage, Locale(identifier: t.language).identifier(.bcp47) != Locale(identifier: now).identifier(.bcp47) { return nil }
         made[url.path] = t
         return t
     }
 
     private func save(_ t: Transcript, for url: URL) {
-        if let data = try? JSONEncoder().encode(t) { try? data.write(to: file(for: url), options: .atomic) }
+        var stored = t
+        stored.sourceIdentity = identities[url.path]
+        if let data = try? JSONEncoder().encode(stored) { try? data.write(to: file(for: url), options: .atomic) }
     }
 
     // MARK: Listening

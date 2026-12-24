@@ -107,12 +107,19 @@
 .er .er-rail {flex-direction:column;gap:var(--space-tight);width:var(--space-rail);height:var(--space-rail);border-radius:var(--radius-tile);color:var(--text-dim);font:var(--text-micro)}
 .er .er-rail[aria-pressed=true] svg {color:var(--accent)}
 .er .er-lines {overflow-y:auto;max-height:216px}
-.er .er-line {min-height:var(--space-rail);border-bottom:1px solid var(--outline);padding-left:var(--space-item);border-left:2px solid transparent}
+.er .er-line {min-height:33px;border-bottom:1px solid var(--outline);padding-left:var(--space-item);border-left:2px solid transparent}
 .er .er-line.er-current {border-left-color:var(--accent);background:var(--raised)}
-.er .er-line input {font:var(--text-reading);background:transparent}
+.er .er-line .er-mono {font:var(--text-micro);font-variant-numeric:tabular-nums}
+.er .er-line input {font:var(--text-support);background:transparent}
 .er .er-line input:focus {background:var(--field);outline-offset:-2px}
 .er .er-comparison,.er .er-box,.er .er-bubble {background:var(--raised);border-radius:var(--radius-card);padding:var(--space-inset);border:1px solid var(--stroke)}
 .er .er-comparison {display:flex;flex-direction:column;gap:var(--space-inset)}
+.er .er-caption-diff {width:min(236px,100%);gap:var(--space-pair);padding:var(--space-inset) var(--space-item) var(--space-item);font:var(--text-support);background:var(--sheet);border-radius:var(--radius-popover);box-shadow:0 2px 4px #0002}
+.er .er-caption-diff>div:first-child {padding-inline:var(--space-tight)}
+.er .er-caption-diff s {color:var(--text-dim)}
+.er .er-caption-diff .er-row {gap:var(--space-tight)}
+.er .er-caption-diff button {font:var(--text-micro);min-height:var(--space-group);color:var(--text-dim)}
+.er .er-caption-diff button[data-op=apply] {color:var(--text);background:var(--button);font-weight:600}
 .er mark {font-weight:600;background:transparent;color:var(--review)}
 .er .er-box.er-float {align-self:center;padding:var(--space-tight);gap:0}
 .er .er-pop {background:var(--sheet);border-radius:var(--radius-popover);border-color:var(--control);display:grid;gap:var(--space-pair)}

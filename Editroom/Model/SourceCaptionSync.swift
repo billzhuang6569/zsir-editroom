@@ -30,9 +30,8 @@ extension SourceCaptions {
     }
 
     /// Three versions of one ASR word, which can itself be a whole sentence.
-    /// Preserve newer changes to untouched characters. At exactly the same
-    /// position the most recent explicit correction wins. If the two edits
-    /// overlap only partly, leave the source alone instead of guessing.
+    /// Preserve newer changes to untouched characters. Diverging edits to
+    /// the same span stay local until the editor explicitly resolves them.
     static func mergedText(base:String,source:String,edit:String) -> String? {
         guard base != edit else { return source }
         guard source != base, source != edit else { return edit }
@@ -58,7 +57,10 @@ extension SourceCaptions {
         }
         var combined = changes(source)
         for item in changes(edit) {
-            combined.removeAll { $0.range == item.range }
+            if let same = combined.first(where:{ $0.range == item.range }) {
+                guard same.text == item.text else { return nil }
+                continue
+            }
             let bounds = item.range
             for other in combined {
                 let r = other.range
@@ -172,6 +174,7 @@ struct SourceCaptionDifference:Identifiable {
     let after:String
     let locked:Bool
     var id:String { rows[0].id }
+    let conflict:Bool
     var tip:String {
         let target = after.isEmpty ? ui("隐藏这条字幕","Hide caption") : after
         let lines = [ui("素材字幕已更新","Source caption changed"),
@@ -196,9 +199,26 @@ extension EditorModel {
     /// removing a caption from the film and accepting an update are not corrections.
     func mirrorOriginalEdits(_ rows:[CaptionBlock],in p:inout Project) {
         guard let id = p.captions?.id,p.captions?.locked == false else { return }
-        let originals = rows.filter { $0.trackID == id }
+        let originals = rows.flatMap(\.parts).filter { $0.trackID == id }
         guard !originals.isEmpty else { return }
         var sheets:[UUID:SourceCaptions] = [:]
+        // One MCP batch can edit two uses of a word in opposite directions.
+        // Check all proposed spellings before installing either correction.
+        var disputed = Set<String>()
+        if originals.count > 1 {
+            var writes:[UUID:[Double:[(String,String)]]] = [:]
+            for b in originals {
+                guard let cue = p.clip(b.clipID)?.captionSheet?.first(where:{ $0.id == b.cueKey }),
+                      cue.hidden != true, cue.mixOnly != true else { continue }
+                let old = project.clip(b.clipID)?.captionSheet?.first { $0.id == b.cueKey }
+                for word in cue.words where old?.words.first(where:{ $0.start == word.start })?.text != word.text {
+                    writes[b.assetID,default:[:]][word.start,default:[]].append((word.text,b.id))
+                }
+            }
+            for spans in writes.values {
+                for group in spans.values where Set(group.map(\.0)).count > 1 { disputed.formUnion(group.map(\.1)) }
+            }
+        }
         for b in originals {
             guard let key = b.cueKey,let c = p.clip(b.clipID),let asset = p.asset(c.assetID),!c.isReversed,
                   !p.isLocked(c.trackID),let cues = c.captionSheet,
@@ -206,11 +226,16 @@ extension EditorModel {
                   let span = b.sourceSpan(in:c) else { continue }
             let prior = project.clip(c.id)
             let timelineWords = prior?.captionTake?.words ?? []
-            guard !timelineWords.contains(where:{ $0.uncertainSource == true && span.covers($0) }) else { continue }
             let was = prior?.captionSheet?.first { $0.id == key }
             let right = i+1 < cues.count && cues[i+1].splitFrom == key &&
                 !(prior?.captionSheet?.contains(where:{ $0.id == cues[i+1].id }) ?? false)
             guard was != cues[i] || right else { continue }
+            guard !disputed.contains(b.id),cues[i].mixOnly != true,
+                  !cues[i].words.contains(where:{ $0.uncertainSource == true && span.covers($0) }),
+                  !timelineWords.contains(where:{ $0.uncertainSource == true && span.covers($0) }) else {
+                captionRecognitionMessage = ui("仅改此处","Changed here only")
+                continue
+            }
             var edits = right ? [cues[i],cues[i+1]] : [cues[i]]
             for k in edits.indices { edits[k].words = edits[k].words.filter(span.covers) }
             guard edits.allSatisfy({ !$0.words.isEmpty }) else { continue }
@@ -218,7 +243,10 @@ extension EditorModel {
             let previous = was?.words.filter(span.covers) ?? b.words.map { w in
                 Transcript.Word(start:w.source,end:c.sourceTime(at:w.spokenEnd ?? w.end),text:w.text)
             }
-            guard source.applyOccurrence(edits,previous:previous,within:span) else { continue }
+            guard source.applyOccurrence(edits,previous:previous,within:span) else {
+                captionRecognitionMessage = ui("仅改此处","Changed here only")
+                continue
+            }
             sheets[asset.id] = source
         }
         if !sheets.isEmpty {
@@ -233,7 +261,7 @@ extension EditorModel {
     private func makeSourceDifferences() -> [SourceCaptionDifference] {
         let p = project
         guard let drafts = p.sourceCaptions,let track = p.captions,track.retired != true else { return [] }
-        let originals = blocks(on:track.id)
+        let originals = blocks(on:track.id).flatMap(\.parts)
         var preview = p
         var targets = Set<UUID>()
         for i in p.clips.indices {
@@ -246,7 +274,7 @@ extension EditorModel {
             targets.insert(c.id)
         }
         guard !targets.isEmpty else { return [] }
-        let newer = CaptionLayout.blocks(preview,track:track.id,transcript:contentTranscript)
+        let newer = CaptionLayout.blocks(preview,track:track.id,joined:false,transcript:contentTranscript)
         let currentGroups = Dictionary(grouping:originals.filter{targets.contains($0.clipID)},by:\.clipID)
         let proposedGroups = Dictionary(grouping:newer.filter{targets.contains($0.clipID)},by:\.clipID)
         var result:[SourceCaptionDifference] = []
@@ -255,6 +283,10 @@ extension EditorModel {
                   let old = currentGroups[c.id],!old.isEmpty else { continue }
             let fresh = proposedGroups[c.id] ?? []
             let byKey = Dictionary(sheet.cues.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
+            // An inherited spelling can already be marked edited on the source.
+            // Protect only local departures from the copy placed on this clip.
+            let baseline = Dictionary((c.captionTake?.words ?? []).map { ($0.start,$0.text) },uniquingKeysWith:{ a,_ in a })
+            let placed = Dictionary((c.captionSheet ?? []).map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
             var i = 0,j = 0
             while i < old.count {
                 let origin = i
@@ -277,13 +309,24 @@ extension EditorModel {
                 let prior = Array(old[origin..<i]), future = Array(fresh[from..<j])
                 let before = prior.map(\.text).joined(separator:"\n"),after = future.map(\.text).joined(separator:"\n")
                 guard before != after else { continue }
+                if prior.count > future.count && prior.contains(where:{ $0.stopBefore }) &&
+                    prior.map(\.text).joined() == future.map(\.text).joined() { continue }
                 var incoming = future.compactMap { $0.cueKey.flatMap { byKey[$0] } }
                 if incoming.isEmpty {
                     incoming = sheet.cues.filter { $0.hidden == true && $0.from < area.end && $0.until > area.start }
                 }
                 guard !incoming.isEmpty else { continue }
                 let locked = track.locked || p.isLocked(c.trackID) || edits.subtitleLocks.contains(book.current.slot)
-                result.append(.init(clip:c.id,asset:id,rows:prior,incoming:incoming,before:before,after:after,locked:locked))
+                let conflict = before.filter { !$0.isWhitespace } != after.filter { !$0.isWhitespace } &&
+                    prior.contains { row in
+                        guard row.handEdited else { return false }
+                        guard let key = row.cueKey, let cue = placed[key] else { return true }
+                        return cue.words.contains { word in
+                            area.covers(word) && baseline[word.start] != word.text &&
+                                !incoming.contains { $0.words.contains { $0.start == word.start && $0.text == word.text } }
+                        }
+                    }
+                result.append(.init(clip:c.id,asset:id,rows:prior,incoming:incoming,before:before,after:after,locked:locked,conflict:conflict))
             }
         }
         return result.sorted { $0.rows[0].start < $1.rows[0].start }
@@ -304,41 +347,49 @@ extension EditorModel {
         return list[i]
     }
 
-    @discardableResult func applySourceUpdates(_ only:SourceCaptionDifference? = nil) -> Int {
-        guard let track = project.captions,!track.locked,!cutRecoveryPending,!cutInFlight,
+    @discardableResult func applySourceUpdates(_ only:SourceCaptionDifference? = nil,
+                                               asset:UUID? = nil,ignored:Set<String> = []) -> Int {
+        var p = project
+        let count = prepareSourceUpdates(only,in:&p,asset:asset,ignored:ignored)
+        guard count > 0 else { return 0 }
+        mutate { $0 = p }
+        return project == p ? count : 0
+    }
+
+    func prepareSourceUpdates(_ only:SourceCaptionDifference? = nil,in p:inout Project,
+                              asset:UUID? = nil,ignored:Set<String> = []) -> Int {
+        guard p == project,let track = p.captions,!track.locked,!cutRecoveryPending,!cutInFlight,
               !captionRecognitionActive,!edits.subtitleLocks.contains(book.current.slot) else { return 0 }
         let changes = sourceDifferences.filter { change in
-            guard !change.locked else { return false }
-            guard let only else { return true }
+            guard !change.locked, asset == nil || change.asset == asset, !ignored.contains(change.id) else { return false }
+            guard let only else { return !change.conflict }
             return change.id == only.id && change.rows == only.rows && change.incoming == only.incoming
         }
         guard !changes.isEmpty else { return 0 }
-        let rows = blocks(on:track.id),before = project
+        let rows = blocks(on:track.id)
         var count = 0
-        mutate { p in
-            for (id,items) in Dictionary(grouping:changes,by:\.clip) {
-                guard let i = p.index(of:id), !p.isLocked(p.clips[i].trackID) else { continue }
-                p.materialize(rows,limit:id)
-                guard var cues = p.clips[i].captionSheet else { continue }
-                for item in items {
-                    let keys = Set(item.rows.compactMap(\.cueKey))
-                    guard let first = item.rows.first?.cueKey,
-                          keys.isSubset(of:Set(cues.map(\.id))) else { continue }
-                    cues.removeAll { keys.contains($0.id) }
-                    var incoming = item.incoming
-                    for j in incoming.indices {
-                        if j == 0 { incoming[j].id = first;incoming[j].splitFrom = nil }
-                        else {
-                            incoming[j].splitFrom = first
-                            if cues.contains(where:{ $0.id == incoming[j].id }) || incoming[j].id == first { incoming[j].id = UUID().uuidString }
-                        }
+        for (id,items) in Dictionary(grouping:changes,by:\.clip) {
+            guard let i = p.index(of:id), !p.isLocked(p.clips[i].trackID) else { continue }
+            p.materialize(rows,limit:id)
+            guard var cues = p.clips[i].captionSheet else { continue }
+            for item in items {
+                let keys = Set(item.rows.compactMap(\.cueKey))
+                guard let first = item.rows.first?.cueKey,
+                      keys.isSubset(of:Set(cues.map(\.id))) else { continue }
+                cues.removeAll { keys.contains($0.id) }
+                var incoming = item.incoming
+                for j in incoming.indices {
+                    if j == 0 { incoming[j].id = first;incoming[j].splitFrom = nil }
+                    else {
+                        incoming[j].splitFrom = first
+                        if cues.contains(where:{ $0.id == incoming[j].id }) || incoming[j].id == first { incoming[j].id = UUID().uuidString }
                     }
-                    cues.append(contentsOf:incoming)
-                    count += 1
                 }
-                p.clips[i].captionSheet = cues.sorted { $0.from < $1.from }
+                cues.append(contentsOf:incoming)
+                count += 1
             }
+            p.clips[i].captionSheet = cues.sorted { $0.from < $1.from }
         }
-        return project != before ? count : 0
+        return count
     }
 }

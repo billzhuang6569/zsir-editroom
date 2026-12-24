@@ -80,9 +80,9 @@
     return `<div class="er-picks">${sample.slice(0,3).map((s,i)=>
        row(tool("grab","按住拖动，方向键排序","drag")+mono("0"+(i+1))+`<div class="er-flex er-copy">${html(s)}${agent?muted("采访原片　"+times[i]+"　→　00:0"+i*3):""}</div>`+tool("play","试听","play")+tool("add","添加这一段","add"),"er-pick").replace('<div class="er-row','<div draggable="true" class="er-row')).join("")}</div>`
   }
-  const review=(all=false)=>`<div class="er-comparison">${row(ico("cc")+`<b>${all?"素材字幕已更新":"采访原片"}</b>`+space+mono("06:38"))}
+  const review=()=>`<div class="er-comparison">${row(ico("cc")+`<b>采访原片</b>`+space+mono("06:38"))}
     <div class="er-prose"><div class="er-muted"><s>以前要把路音从头再听一遍</s></div><div>以前要把<mark>录音</mark>从头再听一遍</div></div>
-    ${row(muted(all?"仅更新当前时间线":"仅改这一处原话")+space+btn("apply",all?"更新此处":"采用修改",all?"refresh":"ok","er-primary"))}</div>`;
+    ${row(muted("仅改这一处原话")+space+btn("apply","采用修改","ok","er-primary"))}</div>`;
   const events=()=>`<div class="er-options">${choice("全部素材",0,12,"stack",true)+choice("未分类",1,2,"folder")+choice("采访",2,6)+choice("空镜",3,4)}</div>`;
   const submit=()=>row(btn("dismiss","取消")+btn("start","开始识别","","er-primary"),"er-end");
   // Local specimen data only. The native client discovers its own CLI choices.
@@ -112,7 +112,9 @@
     TextInspector:()=>title("文字",seg(["常规","粗体"],1))+row('<input class="er-flex" aria-label="标题" value="让好故事自然发生">')+param("字号",64,144,"点")+row("文字颜色"+space+'<input type="color" aria-label="文字颜色" value="#ffffff">'),
     CaptionTable:()=>sourceLabel()+`<div class="er-lines">${sample.map((s,i)=>row(mono(times[i])+`<input aria-label="字幕 ${i+1}" value="${s}" class="er-flex">`,"er-line "+(i===1?"er-current":""))).join("")}</div>`,
     CaptionTrackChooser:()=>title("字幕轨",tool("new","新建字幕轨","add"))+choice("原声 · 中文",0,137,"cc",true)+choice("译文 · 英文",1,137,"cc"),
-    CaptionReview:()=>row('<span class="er-cue er-changed">以前要把路音从头再听一遍</span>'+space+btn("all","全部更新"))+review(true),
+    CaptionReview:()=>row('<span class="er-cue er-changed">以前要把路音从头再听一遍</span>')+
+      `<div class="er-comparison er-caption-diff"><div>以前要把<s>路</s><mark>录</mark>音从头再听一遍</div>
+        ${row(btn("ignore","忽略")+space+btn("all","全部更新")+btn("apply","更新"))}</div>`,
     CaptionStyle:()=>title("样式预设",tool("new","保存为预设","add"))+row(["白字描边","半透明底","关键词"].map((v,i)=>btn("select",v,"","er-item",`<span class="er-photo er-preset">${scene(i)}<b>一起剪辑</b></span>${v}`,`aria-pressed="${i===0}"`)).join(""),"er-pool"),
     Recognition:()=>title("重新识别",seg(["本机","豆包"]))+muted("只识别时间线上能听到的声音，音频留在本机。")+'<label>参考文本（选填）<textarea rows="3" placeholder="人名、品牌或整篇稿件"></textarea></label>'+submit(),
     ContentWorkspace:()=>sourceLabel()+row(btn("select","正文")+toggle("toggle","加粗","",false,true).replace(">加粗<","><b>B</b><")+toggle("toggle","斜体","",false,true).replace(">斜体<","><em>I</em><")+space+tool("undo","撤销","undo"))+`<article class="er-prose">${mono("06:34")}<p><button data-op="seek">我每天都要整理采访记录。</button>以前要把录音从头再听一遍，现在只要找到这句话就能剪。</p>${mono("06:47")}<p>半小时就能交出第一版。</p></article>`,
@@ -362,6 +364,11 @@
       if(op==="search"){const pop=one(".er-pop");pop.hidden=!pop.hidden;if(!pop.hidden)one("input").focus();return}
       if(op==="mention"){const t=one("textarea");t.value+="@采访原片 ";t.focus();return}
       if(op==="send"&&one("textarea")){const t=one("textarea");if(!t.value.trim()){t.focus();return}report(op,"示例消息 · "+t.value.trim());t.value="";return}
+      if(op==="ignore"&&name==="CaptionReview"){
+        one(".er-changed")?.classList.remove("er-changed");
+        one(".er-comparison").innerHTML=row("保留原文"+space+btn("reset-demo","撤销","undo"));
+        options.onAction?.(op,label);return
+      }
       if((op==="apply"||op==="all")&&one(".er-comparison")){
         const changed=one(".er-changed");if(changed){changed.classList.remove("er-changed");changed.textContent="以前要把录音从头再听一遍"}
         one(".er-comparison").innerHTML=row(ico("ok")+"已更新示例字幕"+space+btn("reset-demo","撤销","undo"));

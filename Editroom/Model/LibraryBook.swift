@@ -42,6 +42,7 @@ extension Project {
         hiddenMedia = pool.hiddenMedia
         captionStylePresets = pool.captionStylePresets
         sourceCaptions = pool.sourceCaptions
+        transcriptSources = pool.transcriptSources
         sourceBreaks = pool.sourceBreaks
     }
 }

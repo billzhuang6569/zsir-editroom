@@ -2,6 +2,31 @@ import AppKit
 import SwiftUI
 import Combine
 
+/// Use the same font, wrapping and content width for measurement and editing.
+private enum CaptionMetrics {
+    static let font = NSFont.systemFont(ofSize:WorkspaceTokens.TypeSize.support)
+    static let line = WorkspaceTokens.TypeSize.supportLine
+    static let inset = WorkspaceTokens.Space.item
+    static let target = WorkspaceTokens.Space.group
+    static let paragraph:NSParagraphStyle = {
+        let p = NSMutableParagraphStyle()
+        p.minimumLineHeight = line
+        p.maximumLineHeight = line
+        p.lineBreakMode = .byWordWrapping
+        p.lineBreakStrategy = [.pushOut,.standard]
+        return p
+    }()
+    static func clock(_ long:Bool) -> CGFloat { long ? 58 : 36 }
+    static func textWidth(_ width:CGFloat,clock:CGFloat) -> CGFloat {
+        max(44,width-inset-clock-WorkspaceTokens.Space.pair-target)
+    }
+    static func height(_ string:String,width:CGFloat) -> CGFloat {
+        let size = (string as NSString).boundingRect(with:CGSize(width:width,height:10000),
+            options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:font,.paragraphStyle:paragraph])
+        return max(line,ceil(size.height))+2*inset
+    }
+}
+
 enum CaptionTime {
     static func label(_ time:Double,duration:Double) -> String {
         let n = max(0,Int(time.rounded(.down)))
@@ -93,7 +118,7 @@ final class CaptionNativeCell:NSView {
     var hovered = false
     var hasSourceUpdate = false
     var rowID = ""
-    var timeWidth:CGFloat = 48
+    var timeWidth = CaptionMetrics.clock(false)
     var tracker:NSTrackingArea?
     override var isFlipped:Bool { true }
     override init(frame:NSRect) {
@@ -105,7 +130,7 @@ final class CaptionNativeCell:NSView {
         text.isAutomaticTextReplacementEnabled = false
         text.isAutomaticSpellingCorrectionEnabled = false
         text.isContinuousSpellCheckingEnabled = false
-        text.font = NSFont.systemFont(ofSize:WorkspaceTokens.TypeSize.reading)
+        text.font = CaptionMetrics.font
         text.drawsBackground = false
         text.textContainerInset = .zero
         text.textContainer?.lineFragmentPadding = 0
@@ -113,13 +138,9 @@ final class CaptionNativeCell:NSView {
         text.isHorizontallyResizable = false
         text.isVerticallyResizable = true
         text.maxSize = CGSize(width:1e6,height:1e6)
-        let para = NSMutableParagraphStyle()
-        para.minimumLineHeight = 21; para.maximumLineHeight = 21
-        para.lineBreakMode = .byWordWrapping
-        para.lineBreakStrategy = [.pushOut,.standard]
-        text.defaultParagraphStyle = para
+        text.defaultParagraphStyle = CaptionMetrics.paragraph
         time.isBordered = false; time.alignment = .left
-        time.font = NSFont.monospacedDigitSystemFont(ofSize:12,weight:.regular)
+        time.font = NSFont.monospacedDigitSystemFont(ofSize:WorkspaceTokens.TypeSize.micro,weight:.regular)
         time.target = self; time.action = #selector(jump)
         status.isBordered = false; status.imagePosition = .imageOnly; status.title = ""
         status.target = self; status.action = #selector(compare)
@@ -138,9 +159,16 @@ final class CaptionNativeCell:NSView {
     override func mouseExited(with event:NSEvent) { hovered = false;needsDisplay = true }
     override func layout() {
         super.layout()
-        time.frame = NSRect(x:10,y:10,width:timeWidth,height:24)
-        text.frame = NSRect(x:timeWidth+16,y:12,width:max(48,bounds.width-timeWidth-41),height:max(21,bounds.height-23))
-        status.frame = NSRect(x:bounds.width-25,y:9,width:24,height:24)
+        let inset = CaptionMetrics.inset, target = CaptionMetrics.target
+        // During a live resize AppKit may lay out the cell before it shrinks
+        // the column. Keep the right-hand action within the actual viewport.
+        let width = visibleRect.isEmpty ? bounds.width : min(bounds.width,visibleRect.maxX)
+        let top = floor(inset+(CaptionMetrics.line-target)/2)
+        time.frame = NSRect(x:inset,y:top,width:timeWidth,height:target)
+        text.frame = NSRect(x:inset+timeWidth+WorkspaceTokens.Space.pair,y:inset,
+                            width:CaptionMetrics.textWidth(width,clock:timeWidth),
+                            height:max(CaptionMetrics.line,bounds.height-2*inset))
+        status.frame = NSRect(x:width-target,y:top,width:target,height:target)
     }
     override func draw(_ dirtyRect:NSRect) {
         let inside = bounds.insetBy(dx:0.5,dy:1.5)
@@ -150,10 +178,6 @@ final class CaptionNativeCell:NSView {
             path.fill()
         } else {
             Theme.NS.stroke.setFill();NSRect(x:5,y:bounds.height-1,width:max(1,bounds.width-10),height:0.5).fill()
-        }
-        if hasSourceUpdate {
-            Theme.NS.review.setStroke()
-            path.lineWidth = 1.25; path.stroke()
         }
         if selected || focused {
             Theme.NS.ink.withAlphaComponent(focused ? 0.9 : 0.55).setStroke()
@@ -229,7 +253,7 @@ struct CaptionTable:NSViewRepresentable {
         private var poolRevision:Int?
         private var manualObserved:NSObjectProtocol?
         private var temporary:(String,CaptionBlock,Bool)?
-        private var bodyWidth:CGFloat { max(44,table.bounds.width - (long ? 65 : 44) - 42) }
+        private var bodyWidth:CGFloat { CaptionMetrics.textWidth(table.bounds.width,clock:CaptionMetrics.clock(long)) }
         let sourceID:UUID?
         private var duration:Double { model.project.asset(sourceID)?.duration ?? model.project.duration }
         private var locked:Bool { sourceID == nil && model.captionReadOnly }
@@ -244,8 +268,9 @@ struct CaptionTable:NSViewRepresentable {
             let v = Scroll()
             v.hasVerticalScroller = true; v.hasHorizontalScroller = false
             v.drawsBackground = false; v.borderType = .noBorder
-            table.headerView = nil;table.intercellSpacing = .zero
-            table.style = .plain
+            table.headerView = nil;table.style = .plain
+            table.intercellSpacing = .zero
+            table.autoresizingMask = [.width]
             table.backgroundColor = .clear
             table.selectionHighlightStyle = .none
             table.usesAlternatingRowBackgroundColors = false
@@ -254,7 +279,7 @@ struct CaptionTable:NSViewRepresentable {
             table.allowsEmptySelection = true
             table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
             let col = NSTableColumn(identifier:.init("caption"))
-            col.width = 290;col.minWidth = 100;col.resizingMask = .autoresizingMask
+            col.minWidth = 100;col.width = col.minWidth;col.resizingMask = .autoresizingMask
             table.addTableColumn(col)
             table.dataSource = self;table.delegate = self
             table.setAccessibilityLabel(ui("字幕列表","Caption list"))
@@ -325,7 +350,7 @@ struct CaptionTable:NSViewRepresentable {
                 rows.insert(draft,at:position+(temp.2 ? 0 : 1))
             }
             let isLong = duration >= 3600
-            let theme = "\(Theme.current)-\(UIStrings.english)"
+            let theme = "\(Theme.current)-\(UIStrings.english)-\(model.cutStamp.revision)-\(model.captionRecognitionActive)"
             let update = rows != records || readOnly != locked || isLong != long || theme != styleKey || poolRevision != model.cutStamp.poolRevision
             poolRevision = model.cutStamp.poolRevision
             long = isLong; styleKey = theme; readOnly = locked
@@ -382,13 +407,11 @@ struct CaptionTable:NSViewRepresentable {
         }
         func numberOfRows(in tableView:NSTableView) -> Int { records.count }
         func tableView(_ tableView:NSTableView,heightOfRow row:Int) -> CGFloat {
-            guard records.indices.contains(row) else { return 46 }
+            guard records.indices.contains(row) else { return WorkspaceTokens.Space.row }
             let b = records[row]
             if let h = heights[b.id] { return h }
             let string = (b.id == focusBlock?.id ? editor?.string : nil) ?? b.text
-            let lines = (string as NSString).boundingRect(with:CGSize(width:bodyWidth,height:10000),options:[.usesLineFragmentOrigin,.usesFontLeading],
-                attributes:[.font:NSFont.systemFont(ofSize:WorkspaceTokens.TypeSize.reading)]).height
-            let h = max(46,ceil(lines/NSFont.systemFont(ofSize:WorkspaceTokens.TypeSize.reading).boundingRectForFont.height)*WorkspaceTokens.TypeSize.readingLine+24,ceil(lines)+25)
+            let h = CaptionMetrics.height(string,width:bodyWidth)
             heights[b.id] = h
             return h
         }
@@ -402,7 +425,7 @@ struct CaptionTable:NSViewRepresentable {
             let v = table.makeView(withIdentifier:key,owner:self) as? CaptionNativeCell ?? CaptionNativeCell(frame:.zero)
             v.identifier = key
             let b = records[row]
-            v.rowID = b.id;v.timeWidth = long ? 65 : 44
+            v.rowID = b.id;v.timeWidth = CaptionMetrics.clock(long)
             v.time.title = CaptionTime.label(b.start,duration:duration)
             v.time.toolTip = String(format:"%.3f – %.3f  ·  %.2f s",b.start,b.end,b.end-b.start)
             v.time.contentTintColor = Theme.NS.textDim
@@ -431,21 +454,26 @@ struct CaptionTable:NSViewRepresentable {
             }
             v.hasSourceUpdate = false
             v.toolTip = nil;v.text.toolTip = nil
-            if sourceID == nil, let item = model.sourceDifference(b.id) {
+            v.status.menu = nil
+            if let item = model.captionReview(b,source:sourceID) {
                 v.hasSourceUpdate = true
                 v.toolTip = item.tip; v.text.toolTip = item.tip
                 v.status.isEnabled = !item.locked && !model.captionRecognitionActive
                 v.status.isHidden = false
-                v.status.image = NSImage(systemSymbolName:item.locked ? "lock" : "arrow.triangle.2.circlepath",
-                                        accessibilityDescription:ui("更新为素材字幕","Update from source"))
+                v.status.image = NSImage(systemSymbolName:item.locked ? "lock" : "smallcircle.filled.circle.fill",
+                                        accessibilityDescription:item.tip)
                 v.status.contentTintColor = Theme.NS.review
                 v.status.toolTip = item.tip
                 v.reviewAction = { [weak self] in
                     guard let self else { return }
                     self.table.window?.makeFirstResponder(self.table)
-                    self.model.applySourceUpdates(item)
+                    self.model.finishReview(item)
                 }
+                let menu = NSMenu()
+                menu.addItem(ActionItem(ui("忽略此更改","Ignore This Change")) { [weak self] in self?.model.finishReview(item,accept:false) })
+                v.status.menu = menu
             }
+            v.status.image = v.status.image?.withSymbolConfiguration(.init(pointSize:WorkspaceTokens.TypeSize.micro,weight:.medium))
             decorate(v)
             return v
         }
