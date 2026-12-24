@@ -200,7 +200,8 @@ enum DoubaoLocalAudioPreparer {
     /// caption recognition. It deliberately uses the same composition and audio mix as playback and
     /// export, so camera tracks, edits, fades, mute/solo and track gain are heard exactly once by ASR.
     @MainActor
-    static func prepare(project: Project, media: MediaStore, in directory:URL = FileManager.default.temporaryDirectory) async throws -> URL {
+    static func prepare(project: Project, media: MediaStore, in directory:URL = FileManager.default.temporaryDirectory,
+                        range:Range<Double>? = nil) async throws -> URL {
         guard let built = CompositionBuilder.build(project: project, media: media,
                                                    renderSize: CGSize(width: 2, height: 2),
                                                    includeVideo: false, includeAudio: true) else {
@@ -218,6 +219,12 @@ enum DoubaoLocalAudioPreparer {
                                        AVLinearPCMIsFloatKey: false,
                                        AVLinearPCMIsBigEndianKey: false,
                                        AVLinearPCMIsNonInterleaved: false]
+        // Slice the finished mix, retaining fades, speed ramps and ducking at both edges.
+        // Reader timestamps stay on the composition clock. Rebase each WAV to local zero.
+        if let range {
+            reader.timeRange = CMTimeRange(start:CMTime(seconds:range.lowerBound,preferredTimescale:CMTimeScale(sampleRate)),
+                                           end:CMTime(seconds:range.upperBound,preferredTimescale:CMTimeScale(sampleRate)))
+        }
         let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
         output.audioMix = built.audioMix
         output.alwaysCopiesSampleData = false
@@ -237,7 +244,7 @@ enum DoubaoLocalAudioPreparer {
                 let length = CMBlockBufferGetDataLength(block)
                 guard length > 0 else { continue }
                 let pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-                let targetFrame = Int64(max(0, (pts * Double(sampleRate)).rounded()))
+                let targetFrame = Int64(max(0, ((pts - (range?.lowerBound ?? 0)) * Double(sampleRate)).rounded()))
                 if targetFrame > writtenFrames {
                     let silenceFrames = targetFrame - writtenFrames
                     try writeZeros(frames: silenceFrames, to: file)

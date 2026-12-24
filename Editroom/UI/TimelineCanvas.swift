@@ -194,9 +194,13 @@ final class TimelineCanvas: NSView {
         model.tickHandlers.append { [weak self] in self?.tick() }
 
         // The track headers sit beside this view; scrolling over them should scroll the timeline too.
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self] event in
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify, .keyDown]) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, let window = self.window, event.window === window else { return event }
+                if event.type == .keyDown {
+                    if event.keyCode == 53, self.captionHint != nil { self.hideCaptionHint(); return nil }
+                    return event
+                }
                 let frame = self.convert(self.bounds, to: nil)
                 let headers = CGRect(x: frame.minX - TimelineLayout.headerWidth(self.model) - 1, y: frame.minY,
                                      width: TimelineLayout.headerWidth(self.model) + 1, height: frame.height)
@@ -1218,8 +1222,16 @@ final class TimelineCanvas: NSView {
             }
             if let b = captionHit(at: p) {
                 if !model.captionSelection.contains(b.id) { model.selectCaptions([b.id]) }
-                if let update = model.sourceDifference(b.id) {
-                    menu.addItem(ActionItem(ui("更新为素材字幕","Update from Source"),enabled:!update.locked) { model.applySourceUpdates(update) })
+                if let item = model.captionReview(b) {
+                    menu.addItem(ActionItem(ui("更新","Update"),enabled:!item.locked) { model.finishReview(item) })
+                    menu.addItem(ActionItem(ui("全部更新","Update All"),enabled:model.availableReviews(item)>0) { model.finishReview(item,all:true) })
+                    menu.addItem(ActionItem(ui("忽略此更改","Ignore This Change")) { model.finishReview(item,accept:false) })
+                }
+                if model.currentCaptionTrack?.role == .original {
+                    let ids = model.captionSelection
+                    menu.addItem(ActionItem(ui("重新识别字幕…","Transcribe Selected Captions…"),enabled:!model.captionReadOnly && !model.captionRecognitionActive) {
+                        model.presentRecognition(.cues(ids))
+                    })
                 }
                 menu.addItem(ActionItem(ui("编辑字幕","Edit Caption")) {
                     model.seek(to: (b.start + b.end) / 2)
@@ -1289,6 +1301,10 @@ final class TimelineCanvas: NSView {
             }
             // Captions from what's said in the clip's sound.
             if !model.project.captionTargets(model.selection).isEmpty {
+                let chosen = model.selection
+                menu.addItem(ActionItem(ui("重新识别字幕…","Transcribe Selected Clips…"),enabled:!model.captionRecognitionActive) {
+                    model.presentRecognition(.clips(chosen))
+                })
                 let title = model.captionsMenuTitle
                 menu.addItem(ActionItem(title, enabled: model.canCaption) { model.captionsFromMenu() })
             }
@@ -1864,11 +1880,10 @@ final class TimelineCanvas: NSView {
                 text.draw(at: CGPoint(x: max(r.minX, 0) + 6, y: r.midY - text.size().height / 2))
             }
             ctx.restoreGState()
-            if overrides.isEmpty, model.sourceDifference(b.id) != nil {
-                ctx.addPath(path)
-                ctx.setStrokeColor(Theme.NS.review.cgColor)
-                ctx.setLineWidth(1.5)
-                ctx.strokePath()
+            if overrides.isEmpty, model.captionReview(b) != nil {
+                let d = min(6,max(2,r.width-2))
+                ctx.setFillColor(Theme.NS.review.cgColor)
+                ctx.fillEllipse(in:CGRect(x:max(r.minX,r.maxX-d-3),y:r.minY+2,width:d,height:d))
             }
             if selected {
                 ctx.addPath(path)
@@ -2698,21 +2713,21 @@ extension TimelineCanvas {
     /// Keep the comparison inside the canvas, including while the pointer
     /// crosses from a very narrow caption to the update icon. No panel/window.
     private func updateCaptionHint(at p:CGPoint) {
-        guard model.project.sourceCaptions != nil else { return }
         if let hint = captionHint, hint.frame.insetBy(dx:-2,dy:-3).contains(p) { return }
-        guard let row = captionHit(at:p),let change = model.sourceDifference(row.id),
+        guard let row = captionHit(at:p),let change = model.captionReview(row),
               let box = captionRect(row) else { hideCaptionHint();return }
         if captionHoverID == row.id { return }
         hideCaptionHint()
         captionHoverID = row.id
         let task = DispatchWorkItem { [weak self] in
             guard let self, window != nil, captionHoverID == row.id, bounds.width >= 140,
-                  model.sourceDifference(row.id)?.incoming == change.incoming else { return }
-            let w = min(316,bounds.width-12)
-            let content = SourceCaptionHover(change:change,width:w) { [weak self] in
+                  model.captionReview(row)?.id == change.id else { return }
+            let w = min(SourceCaptionHover.preferredWidth,bounds.width-12)
+            let content = SourceCaptionHover(change:change,width:w,available:model.availableReviews(change),
+                close:{ [weak self] in self?.hideCaptionHint() }) { [weak self] accept,all in
                 guard let self else { return }
                 self.hideCaptionHint()
-                self.model.applySourceUpdates(change)
+                self.model.finishReview(change,accept:accept,all:all)
             }
             let hint = NSHostingView(rootView:content)
             let h = min(bounds.height-4,hint.fittingSize.height)

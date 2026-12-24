@@ -2,7 +2,7 @@
 # Run against a packaged Dev build. Only synthetic local media is used.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT_DIR/build/mac-dev-v46b9-63/zsir-editroom.app}"
+APP="${1:-$ROOT_DIR/build/mac-dev-v46c-65/zsir-editroom.app}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 ffmpeg -v error -nostdin -f lavfi -i 'testsrc2=s=320x180:r=25' -f lavfi \

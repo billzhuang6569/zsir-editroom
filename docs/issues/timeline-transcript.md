@@ -1,6 +1,6 @@
 # 让字幕跟着剪辑走：跨素材组句、校对回写、重新识别审阅与跨项目复用
 
-[Issue #2](https://github.com/billzhuang6569/zsir-editroom/issues/2)　｜　**状态**　待开发　｜　**基线**　main · 174212e · Mac Dev Build 63
+[Issue #2](https://github.com/billzhuang6569/zsir-editroom/issues/2)　｜　**状态**　[Build 65 界面验收](../v46c-65-compact.md) · [字幕功能验收与待测项](../v46c-64-acceptance.md)　｜　**基线**　main · 174212e · Mac Dev Build 63
 
 [开发设计、实现顺序及 T01–T18 验收矩阵](../timeline-transcript-design.md)
 

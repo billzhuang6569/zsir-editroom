@@ -1,6 +1,7 @@
 import AVFoundation
 import CryptoKit
 import Speech
+import Security
 
 extension SelfTest {
     /// Verify single-take comparison projects from an unpacked build without
@@ -90,6 +91,10 @@ enum SpeechComparison {
                 return 2
             }
             try fm.createDirectory(at:output,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+            // A background comparison may use an existing grant only. This CLI process exits after the test.
+            guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
+                throw DoubaoASRError.keyAccess
+            }
             guard DoubaoAPIKeyStore.configured() else { throw DoubaoASRError.missingAPIKey }
             SelfTest.log("Waiting for access to the Editroom Doubao Speech key.")
             guard let key = DoubaoAPIKeyStore.read()?.trimmingCharacters(in:.whitespacesAndNewlines),
@@ -141,5 +146,39 @@ enum SpeechComparison {
             SelfTest.log("FAIL \(type(of:error)) \((error as NSError).code)")
         }
         return 1
+    }
+}
+
+extension SelfTest {
+    /// Real, local-only acceptance on an explicitly supplied file. Exercise the
+    /// production scope/render path, never log the interview or publish its text.
+    static func checkLocalSpeech(_ movie:URL) async throws {
+        guard TestRuntime.background,#available(macOS 26,*),let locale = await Transcripts.resolve().locale,
+              await SpeechTranscriber.installedLocales.contains(where:{$0.identifier == locale.identifier})
+        else { throw MCPToolError("Install the speech language before local acceptance.") }
+        let m = EditorModel(slot:UUID().uuidString,background:true)
+        defer { m.forgetSlot() }
+        guard let asset = await m.media.importFile(movie),asset.hasAudio else { throw MCPToolError("Missing test audio") }
+        var p = Project()
+        p.assets = [asset]
+        p.clips = [Clip(trackID:p.audioTracks[0].id,kind:.audio,assetID:asset.id,start:0,duration:asset.duration)]
+        m.mutate { $0 = p }
+        let ref = CaptionReference("这次讨论「豆包工作」和「飞书」。示例校验词甲乙丙丁不会出现在口播中。")
+        guard ref.service == .device && !ref.allowReview && !ref.allowTerms else { throw MCPToolError("Local only") }
+        try await m.performRecognition(scope:.timeline,reference:ref)
+        let rows = m.captionBlocks
+        let doc = m.contentDocument(nil)
+        let delivery = try CaptionDelivery(m.project,model:m)
+        try verifyStudio(!rows.isEmpty && !doc.words.isEmpty && delivery.count == rows.count &&
+            zip(rows,rows.dropFirst()).allSatisfy { $0.end <= $1.start+0.0001 } &&
+            !doc.text(doc.whole).contains("示例校验词甲乙丙丁"),"T13 local reference, rows, content and export")
+        log("T13 local \(rows.count) captions, \(Set(doc.words.map(\.paragraph)).count) paragraphs, \(doc.words.count) tokens")
+        guard let middle = rows.dropFirst(rows.count/2).first else { throw MCPToolError("No usable row") }
+        let base = m.project
+        try await m.performRecognition(scope:.cues([middle.id]),reference:ref)
+        try verifyStudio(m.project.clips == base.clips && m.project.sourceCaptions == base.sourceCaptions &&
+            m.lastRecognitionResult?.ranges.count == 1 && (m.lastRecognitionResult?.ranges.first?.upperBound ?? asset.duration) < asset.duration,
+            "T12 re-recognize one real cue, no overwrite")
+        log("LOCAL SPEECH PASS")
     }
 }

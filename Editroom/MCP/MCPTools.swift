@@ -286,6 +286,15 @@ enum MCPTools {
         case "get_captions":
             guard let track = try studioTrack(p,args:args) else { throw MCPToolError("no_captions") }
             return json(studioRows(track,p,model,args:args))
+        case "get_caption_changes":
+            let source = try reviewSource(args,project:p)
+            let all = model.captionReviews(source:source)
+            let offset = max(0,args["offset"] as? Int ?? 0),limit = min(200,max(1,args["limit"] as? Int ?? 60))
+            let page = all.dropFirst(offset).prefix(limit).map { item in
+                ["change_id":item.id,"batch":item.batch,"time":item.time,"before":item.before,"after":item.after,
+                 "locked":item.locked,"conflict":item.conflict] as [String:Any]
+            }
+            return json(["count":all.count,"groups":page,"revision":target.revision,"pool_revision":target.poolRevision])
         case "caption_status":
             return json(["recognizing":model.captionRecognitionActive,"translating":model.translation.active,
                          "timelineSlot":target.slot,"revision":target.revision,"recognitionProgress":model.captionRecognitionProgress as Any? ?? NSNull(),
@@ -1176,7 +1185,8 @@ enum MCPTools {
                         }
                         guard let row = match,ids.insert(row.id).inserted else { throw MCPToolError("missing_or_duplicate_cue") }
                         if let t = double(edit["at"]),!(t >= row.start && t < row.end) { throw MCPToolError("cue_time_conflict") }
-                        guard after.changeCue(row,{ $0.revise(text,in:row) }) else { throw MCPToolError("stale_caption_cue") }
+                        if !row.members.isEmpty { after.setCaptionText(row,to:text) }
+                        else if !after.changeCue(row,{ $0.revise(text,in:row) }) { throw MCPToolError("stale_caption_cue") }
                     }
                     if track.role == .original { model.mirrorOriginalEdits(shown.filter { ids.contains($0.id) },in:&after) }
                 }

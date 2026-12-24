@@ -120,8 +120,11 @@ extension EditorModel {
         var p = project
         p.materialize(rows,limit:b.clipID)
         do {
+            if value != b.text {
+                p.setCaptionText(b,to:value)
+                mirrorOriginalEdits([b],in:&p)
+            }
             let id = try p.splitCue(b,value:value,caret:caret)
-            mirrorOriginalEdits([b],in:&p)
             mutate { $0 = p }
             guard captionBlocks.contains(where:{$0.id == id}) else { return nil }
             return id

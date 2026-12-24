@@ -4,7 +4,7 @@
 # three synthetic messages to that service and can use its credits.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46b9-63/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-65/zsir-editroom.app}"
 MODE="${2:-offline}"
 case "$MODE" in
   offline|--pickers|--codex|--claude) ;;

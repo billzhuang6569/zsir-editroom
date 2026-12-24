@@ -15,6 +15,7 @@ struct CaptionRevision: Codable, Equatable {
     var splits: [CaptionSplit]?
     var sheets: [UUID:[SpeechCue]]?
     var fromSource: Set<UUID>?
+    var continuous: Set<UUID>?
     var track: CaptionTrack?
 }
 
@@ -170,6 +171,11 @@ struct CaptionBlock: Hashable, Identifiable {
     var end: Double
     var words: [Word]
     var correctionID: UUID?
+    /// Flat occurrence rows behind a display caption; never serialized.
+    var members:[CaptionBlock] = []
+    var parts:[CaptionBlock] { members.isEmpty ? [self] : members }
+    var stopBefore = false
+    var stopAfter = false
 
     var usesProseSpacing:Bool { cueKey != nil && cueKey?.hasPrefix("legacy-") != true }
     var text: String { CaptionText.join(words.map(\.text),prose:usesProseSpacing) }
@@ -275,6 +281,8 @@ extension Project {
         result.track = captions
         let linked = Set(captionedClips.filter { $0.usesSourceCaptions == true }.map(\.id))
         if !linked.isEmpty { result.fromSource = linked }
+        let flow = Set(captionedClips.filter { $0.continuousCaptions == true }.map(\.id))
+        if !flow.isEmpty { result.continuous = flow }
         for c in captionedClips {
             if let sheet = c.captionSheet {
                 if result.sheets == nil { result.sheets = [:] }
@@ -298,6 +306,7 @@ extension Project {
         for i in clips.indices where clips[i].kind == .audio {
             let take = revision.clips[clips[i].id]
             clips[i].usesSourceCaptions = revision.fromSource?.contains(clips[i].id) == true ? true : nil
+            clips[i].continuousCaptions = revision.continuous?.contains(clips[i].id) == true ? true : nil
             clips[i].captionSheet = revision.sheets?[clips[i].id]
             clips[i].captionTake = take
             clips[i].captioned = take == nil ? nil : true
@@ -341,6 +350,7 @@ extension Project {
         for i in clips.indices where changed.contains(clips[i].id) {
             let id = clips[i].id
             clips[i].captionSheet = nil
+            clips[i].waitingForCaptions = nil
             clips[i].usesSourceCaptions = nil
             clips[i].captioned = eligible.contains(id) ? true : nil
             let oldWords = clips[i].captionTake?.words ?? prior?.clips[id]?.words ?? []
@@ -391,13 +401,18 @@ extension Project {
     /// Turns captions on for these sound clips, making the caption track if there isn't one.
     mutating func addCaptions(_ ids: Set<UUID>) {
         if captions == nil { captions = CaptionTrack() }
-        for i in clips.indices where ids.contains(clips[i].id) { clips[i].captioned = true }
+        for i in clips.indices where ids.contains(clips[i].id) { clips[i].captioned = true; clips[i].waitingForCaptions = nil }
     }
 
     /// Turns captions off for these clips; the track goes when nothing's captioned any more. Words fixed or
     /// left out in a file no captioned clip uses any more go too, so captioning it again starts afresh.
     mutating func removeCaptions(_ ids: Set<UUID>) {
-        for i in clips.indices where ids.contains(clips[i].id) { clips[i].captioned = nil; clips[i].captionTake = nil; clips[i].captionSheet = nil; clips[i].usesSourceCaptions = nil }
+        for i in clips.indices where ids.contains(clips[i].id) {
+            clips[i].waitingForCaptions = false
+            clips[i].continuousCaptions = nil
+            clips[i].captioned = nil; clips[i].captionTake = nil
+            clips[i].captionSheet = nil; clips[i].usesSourceCaptions = nil
+        }
         if !clips.contains(where: { $0.captioned == true }) { return removeCaptionTrack() }
         pruneCaptionFixes()
         let active = Set(clips.filter { $0.captioned == true }.map(\.id))
@@ -414,7 +429,12 @@ extension Project {
         previousCaptions = nil
         captionFixes = nil
         captionSplits = nil
-        for i in clips.indices { clips[i].captioned = nil; clips[i].captionTake = nil; clips[i].captionSheet = nil; clips[i].usesSourceCaptions = nil }
+        for i in clips.indices {
+            clips[i].waitingForCaptions = false
+            clips[i].continuousCaptions = nil
+            clips[i].captioned = nil; clips[i].captionTake = nil
+            clips[i].captionSheet = nil; clips[i].usesSourceCaptions = nil
+        }
     }
 
     /// Sets what a caption says. As many words as were said replace them one for one; otherwise the first
@@ -422,6 +442,7 @@ extension Project {
     /// it out. Empty text leaves them all out.
     mutating func setCaptionText(_ block: CaptionBlock, to text: String) {
         if let id = block.trackID, captionTrack(id)?.locked == true { return }
+        if !block.members.isEmpty { reviseCombined(block,to:text); return }
         if changeCue(block, { $0.revise(text,in:block) }) { return }
         let new = text.split(whereSeparator: \.isWhitespace).map(String.init)
         let said = block.covered
@@ -461,7 +482,7 @@ enum CaptionLayout {
         // Legacy v39 projects may contain the same mix in several source caches. Collapse
         // overlapping copies before line breaking, retaining corrections and muted-only coverage.
         let audible = Set(project.audioTracks.filter(project.isAudible).map(\.id))
-        let clips = project.captionedClips.filter { $0.captionSheet == nil }
+        let clips = project.captionedClips.filter { $0.captionSheet == nil && audible.contains($0.trackID) }
         func priority(_ c: Clip) -> Int {
             if let take = c.captionTake, take.id != c.assetID { return 0 }
             if let id = c.assetID, project.captionFixes?[id] != nil { return 1 }

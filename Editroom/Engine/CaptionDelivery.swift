@@ -41,7 +41,7 @@ struct CaptionDelivery {
             guard let track = p.captionTracks.first(where:{$0.id == id}),!track.hidden else {
                 throw MCPToolError(ui("所选轨已隐藏或不存在，请刷新后再导出。","A requested track is hidden or missing. Refresh the selection."))
             }
-            let blocks = CaptionLayout.blocks(p,track:id,transcript:transcript)
+            let blocks = CaptionLayout.blocks(p,track:id,joined:clips.isEmpty,transcript:transcript)
                 .filter { clips.isEmpty || clips.contains($0.clipID) }
             if blocks.isEmpty {
                 if tracks != nil { throw MCPToolError(ui("「\(track.name)」没有可导出的字幕。","No captions to export for \(track.name).")) }

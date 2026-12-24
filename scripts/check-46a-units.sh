@@ -18,6 +18,9 @@ run_editroom_case() {
 # copies in the source tree or stubs with different time/word behaviour.
 {
     echo 'import Foundation'
+    # Only the persisted identity fields are needed, not the media hashing runtime.
+    sed -n '/^struct TranscriptSource: /,/^    static func identify/{ /^    static func identify/!p; }' Editroom/Engine/TranscriptArchive.swift
+    echo '}'
     sed -n '/^struct Transcript: /,/^}/p' Editroom/Engine/Transcripts.swift
     sed -n '/^enum CaptionText {/,/^}/p' Editroom/Model/Captions.swift
 } > "$out/Words.swift"

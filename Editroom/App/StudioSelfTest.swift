@@ -64,6 +64,20 @@ extension SelfTest {
         defer { try? files.removeItem(at:work) }
         let url = work.appendingPathComponent("采访样片.mp4")
         try files.copyItem(at:movie,to:url)
+        if CommandLine.arguments.contains("--local-check64") {
+            try await checkLocalSpeech(url)
+            return
+        }
+        if CommandLine.arguments.contains("--transcript64") {
+            try checkHourTranscript()
+            try checkTimelineTranscript()
+            try checkRecognitionScopes()
+            try await checkRecognitionAudio(url)
+            try await checkTranscriptReuse(dir:dir)
+            try await checkReviewAccess()
+            log("TRANSCRIPT 64 PASS")
+            return
+        }
         if CommandLine.arguments.contains("--picker62") {
             try await checkAgentPicker(url,dir:dir)
             return

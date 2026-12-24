@@ -2,7 +2,7 @@
 # All inputs are synthetic. Only --codex allows the local Codex service to see the synthetic prompts.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46b9-63/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-65/zsir-editroom.app}"
 if [[ $# -gt 0 ]]; then shift; fi
 if [[ $# -eq 1 && "$1" == --codex ]]; then set -- --live-views61
 elif [[ $# -gt 0 ]]; then echo "Usage: check-inline-workspace.sh [app [--codex]]" >&2;exit 2;fi

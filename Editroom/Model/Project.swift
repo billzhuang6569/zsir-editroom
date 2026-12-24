@@ -232,6 +232,10 @@ struct Clip: Identifiable, Codable, Hashable {
     var captionSheet: [SpeechCue]?
     /// Set only when the editor composed this occurrence from a library transcript.
     var usesSourceCaptions: Bool?
+    /// Only placements made while an asset transcript was unavailable can auto-fill later.
+    var waitingForCaptions: Bool?
+    /// Legacy placements retain their accepted layout until explicitly updated.
+    var continuousCaptions: Bool?
     var captionDubs: [UUID:[SpeechCue]]?
     /// Effects added to a video, photo or solid (Add effect in the Inspector); nil until added.
     var mask: ClipMask?
@@ -671,11 +675,17 @@ struct Project: Codable, Equatable {
     var captionStylePresets: [CaptionStylePreset]?
     /// Library-wide source corrections. Absent for unedited and legacy media.
     var sourceCaptions: [UUID:SourceCaptions]?
+    /// Only the identity is shared. The complete revision lives in sourceCaptions.
+    var transcriptSources: [UUID:TranscriptSource]?
+    /// Timeline-only dismissal keyed to a specific pair of source and accepted versions.
+    var ignoredSourceReviews: [String:String]?
     /// Words fixed or left out on captions, by file.
     var captionFixes: [UUID: [CaptionFix]]?
     /// Manual caption row breaks, kept by clip and source-word boundary.
     var captionSplits: [CaptionSplit]?
     var previousCaptions: CaptionRevision?
+    /// Pending recognition never enters the caption renderer until explicitly accepted.
+    var recognitionReviews: [RecognitionChange]?
     /// Word-keyed rich text marks, kept separate from subtitle corrections and timed speech.
     var contentStyles: [String: [String]]?
     /// Layout only. Source notes travel with the pool, timeline notes with the edit.
@@ -1390,6 +1400,13 @@ extension Project {
             if !live.isSuperset(of:notes.keys) {
                 let kept = notes.filter { live.contains($0.key) }
                 sourceBreaks = kept.isEmpty ? nil : kept
+            }
+        }
+        if let sources = transcriptSources {
+            let live = Set(assets.map(\.id))
+            if !live.isSuperset(of:sources.keys) {
+                let kept = sources.filter { live.contains($0.key) }
+                transcriptSources = kept.isEmpty ? nil : kept
             }
         }
         if let drafts = sourceCaptions {
