@@ -159,7 +159,7 @@ export interface SpecimenOptions {
 '''
     put('components/index.d.ts',types+''.join(f"export {{ {k} }} from './{k}/{k}';\n" for k in registry))
     ref = command('git','branch','--show-current')+'@'+command('git','rev-parse','--short=7','HEAD')
-    meta = dict(source='github',repo='billzhuang6569/zsir-editroom',ref=ref+' + local Build 62',package='DesignSystem',
+    meta = dict(source='github',repo='billzhuang6569/tancut',ref=ref+' + local Build 62',package='DesignSystem',
                 paths=dict(tokens=['DESIGN.md','Editroom/UI/WorkspaceTokens.swift','WebContent/workspace.css'],
                            fonts=[], assets=['Editroom/Assets.xcassets','Editroom/UI/Theme.swift'],docs=['DesignSystem/README.md']),
                 components=registry,synced=now)
@@ -180,7 +180,7 @@ export interface SpecimenOptions {
             title='Editroom 剪辑室 · 设计系统',namespace='Editroom',libraries=[],sections={},groups=groups,
             assetGroups={g:dict(name=g,tile='l' if g=='Logos' else 'm',order=[],files={}) for g in groups},
             blobs={},docs=dict(readme='project/README.md',sections=[]),
-            lastChange=dict(by='Codex',at=now,via='GitHub · billzhuang6569/zsir-editroom@'+ref,
+            lastChange=dict(by='Codex',at=now,via='GitHub · billzhuang6569/tancut@'+ref,
                             note='Build 62 本地工作区 · 四种主题，素材校对、时间线与 Agent 对话组件。'))))
     print(f'Editroom · {len(THEMES)} themes · {len(shapes)} source icons · {len(registry)} specimens · {"checked" if check else "created"}')
 

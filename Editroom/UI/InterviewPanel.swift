@@ -44,20 +44,6 @@ struct InterviewPanel: View {
     @State private var checking = false
     @State private var localStatus = ""
     private var hasText: Bool { !session.input.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
-    private var active: Bool { model.interviewMonitor != nil }
-    private var scope: String {
-        if let first = session.references.first {
-            return session.references.count == 1 ? first.name : ui("引用 \(session.references.count) 个片段","\(session.references.count) references")
-        }
-        switch try? session.scope(on:model) {
-        case .timeline: return ui("时间线","Timeline")+" · "+model.timelineTitle
-        case .range(let lo,let hi): return "\(InterviewEvidence.clock(lo)) – \(InterviewEvidence.clock(hi))"
-        case .asset(let id): return ui("素材","Source")+" · "+(model.project.asset(id)?.name ?? "")
-        case .words(let s): return ui("选中文字","Selected text")+" · "+seconds(s.length)
-        case .excerpts(let picks): return ui("文稿手选 · \(picks.count) 处","\(picks.count) excerpts")
-        case nil: return ui("请缩小选区","Reduce the selection")
-        }
-    }
     private var outdated: Bool {
         guard session.lastAction == nil, let e = session.board?.evidence else { return false }
         return model.cutStamp != e.stamp
@@ -78,7 +64,7 @@ struct InterviewPanel: View {
 
     private var thread:[InterviewSession.Message] {
         let current = session.currentMessage
-        let recent = current.request.isEmpty && current.reply.isEmpty && current.delivery == nil && !session.busy ? [] : [current]
+        let recent = current.request.isEmpty && current.reply.isEmpty && current.delivery == nil && current.trace == nil && !session.busy ? [] : [current]
         return ((showingHistory ? session.history : Array(session.history.suffix(6))) + recent).map { item in
             var message = item
             // The inline heading already contains the clip count.
@@ -98,20 +84,42 @@ struct InterviewPanel: View {
                 if modelsOpen { AgentModelPicker(session:session) { modelsOpen = false } }
                 else { AgentMentionOverlay(controller:mentions,model:model,session:session) }
             }
+            if session.busy {
+                AssistantProgress(model:model,session:session,translation:model.translation).id(session.messageID)
+            } else if !hasCLI {
+                Button(ui("连接 \(session.agent.title)","Connect \(session.agent.title)")) { model.showAgents = true }
+                    .buttonStyle(.plain).font(.system(size:WorkspaceTokens.TypeSize.support,weight:.medium))
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,15).padding(.top,6)
+            }
             composer
         }
         .font(.system(size: WorkspaceTokens.TypeSize.control))
         .foregroundStyle(Theme.text)
         .background(Theme.panel)
-        .onAppear { hasCLI = session.agent.cli != nil }
+        .onAppear { refreshRuntime() }
         .onDisappear { mentions.close(); modelsOpen = false }
-        .onChange(of:session.agent) { _,agent in modelsOpen = false; hasCLI = agent.cli != nil }
+        .onChange(of:session.agent) { _,_ in modelsOpen = false; refreshRuntime() }
         .onChange(of:session.busy) { _,busy in if busy { modelsOpen = false } }
         .onChange(of:session.viewIdentity) { _,_ in modelsOpen = false }
         .onChange(of:ObjectIdentifier(session)) { _,_ in
-            mentions.close(); showingHistory = false; modelsOpen = false; hasCLI = session.agent.cli != nil
+            mentions.close(); showingHistory = false; modelsOpen = false; refreshRuntime()
         }
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in hasCLI = session.agent.cli != nil }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+            if hasCLI != (session.agent.cli != nil) { refreshRuntime() }
+        }
+    }
+
+    private func refreshRuntime() {
+        let cli = session.agent.cli
+        hasCLI = cli != nil
+        guard !TestRuntime.background, session.agent == .codex, !session.busy, let cli else { return }
+        let view = session.viewIdentity
+        Task { [weak session,weak model] in
+            guard let session, model?.interview === session, session.viewIdentity == view,
+                  session.agent == .codex, !session.busy,
+                  let skill = try? InterviewSkill.load() else { return }
+            session.dialog.prewarm(cli:cli,skill:skill)
+        }
     }
 
     private var messageArea:some View {
@@ -172,7 +180,7 @@ struct InterviewPanel: View {
             var views = (message.parts ?? []).compactMap { part in
                 part.component.map { Attachment(id:$0.id,message:message,component:$0) }
             }
-            if message.delivery != nil || (message.id == session.messageID && session.referenceInsert != nil) {
+            if message.delivery != nil || message.trace != nil || (message.id == session.messageID && session.referenceInsert != nil) {
                 views.append(Attachment(id:message.id,message:message))
             }
             return views
@@ -191,14 +199,13 @@ struct InterviewPanel: View {
                 } else if !message.reply.isEmpty { Text(message.reply).foregroundStyle(Theme.textDim) }
                 attachment(message)
             }.textSelection(.enabled)
-            if session.busy { AssistantProgress(model:model,session:session,translation:model.translation) }
         } else {
             // Reserve an in-flow space in each owning article. Keep a single web
             // surface, and retain the native drag targets, audition and undo paths.
             let sizes = Dictionary(uniqueKeysWithValues:attached.map {
                 ($0.id.uuidString, deliveryHeights[$0.id.uuidString] ?? 1)
             })
-            AgentThread(messages:messages,phase:session.busy ? phase : "",height:$webHeight,failed:$webFailed,
+            AgentThread(messages:messages,phase:"",height:$webHeight,failed:$webFailed,
                         deliveries:sizes,onLayout:{ id,y,tops in
                             deliveryTops = tops
                             latestTop = y
@@ -230,7 +237,14 @@ struct InterviewPanel: View {
         }
     }
 
-    @ViewBuilder private func attachment(_ message:InterviewSession.Message) -> some View {
+    private func attachment(_ message:InterviewSession.Message) -> some View {
+        VStack(alignment:.leading,spacing:8) {
+            delivery(message)
+            if let trace = message.trace { AgentTurnDetails(trace:trace) }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+
+    @ViewBuilder private func delivery(_ message:InterviewSession.Message) -> some View {
         if message.id == session.messageID, let plan = session.referenceInsert {
             referencePlacement(plan)
         } else if message.id == session.boardMessageID, let list = session.board {
@@ -248,19 +262,15 @@ struct InterviewPanel: View {
         }
     }
 
-    private var phase:String {
-        if model.captionRecognitionActive { return model.captionRecognitionMessage }
-        if model.translation.active && !model.translation.message.isEmpty { return model.translation.message }
-        return session.step.isEmpty ? ui("正在加入时间线","Adding clips") : session.step
-    }
-
     private func failure(_ error:String) -> some View {
         VStack(alignment:.leading,spacing:9) {
             Label(UIStrings.notice(error),systemImage:"exclamationmark.circle")
                 .font(.system(size: WorkspaceTokens.TypeSize.control)).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
             if ["识别","原话","静音","transcri","speech","muted"].contains(where:{ error.localizedCaseInsensitiveContains($0) }) { prepare }
-            if !session.request.isEmpty && !session.busy {
-                Button(ui("修改后重试","Edit and retry")) { insert(session.promptText) }.buttonStyle(.plain)
+            if !session.busy, !session.promptText.isEmpty,
+               session.input.isEmpty || session.input == session.promptText {
+                Button(ui("重试","Retry")) { session.sendMessage(session.promptText,on:model) }
+                    .buttonStyle(.plain)
             }
         }.foregroundStyle(Theme.textDim)
     }
@@ -295,13 +305,6 @@ struct InterviewPanel: View {
 
     private var draftOptions: some View {
         HStack(spacing:10) {
-            Button {
-                if active { model.stopInterviewPreview() }
-                else { perform { try session.preview(on:model) } }
-            } label: {
-                Label(active ? ui("停止试听","Stop") : ui("连续试听","Play all"),
-                      systemImage:active ? "stop.fill" : "play.fill")
-            }
             Spacer(minLength:0)
             if session.canApply {
                 Button(ui("另建时间线","New timeline")) { session.send(ui("应用到新时间线","Apply to new timeline"),on:model) }
@@ -317,17 +320,21 @@ struct InterviewPanel: View {
     }
 
     private func referencePlacement(_ plan:AgentReferenceInsert) -> some View {
-        HStack {
-            Button(ui("取消","Cancel")) { session.cancelReferenceInsert() }
-                .buttonStyle(.plain).foregroundStyle(Theme.textDim)
-            Spacer(minLength:0)
+        HStack(spacing:10) {
             if plan.context.stamp == model.cutStamp {
+                pendingPlacement
+                Spacer(minLength:0)
+                Button(ui("取消","Cancel")) { session.cancelReferenceInsert() }
+                    .buttonStyle(.plain).foregroundStyle(Theme.textDim)
                 positionButton(title:plan.title,move:false,detail:plan.detail,key:"agent.insertReference") {
                     session.confirmReferenceInsert(on:model)
                 }
             } else {
                 Text(ui("时间线已变化，请重新指定落点。","Timeline changed. Select a new position."))
                     .foregroundStyle(Theme.textDim)
+                Spacer(minLength:0)
+                Button(ui("取消","Cancel")) { session.cancelReferenceInsert() }
+                    .buttonStyle(.plain).foregroundStyle(Theme.textDim)
             }
         }.font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium))
             .frame(height:compact ? 43:50)
@@ -345,46 +352,35 @@ struct InterviewPanel: View {
             .background(MagicAnchor(key:key)).help(detail)
     }
 
+    private var pendingPlacement:some View {
+        Label(ui("待确认","Awaiting confirmation"),systemImage:"square.stack")
+            .font(.system(size:WorkspaceTokens.TypeSize.support)).lineLimit(1)
+            .foregroundStyle(Theme.textDim)
+    }
+
     @ViewBuilder private func placement(_ list:AgentBoard) -> some View {
         HStack(spacing:8) {
             if let staged = session.arrangement, staged.stamp == model.cutStamp {
+                pendingPlacement
+                Spacer(minLength:0)
                 Button(ui("取消","Cancel")) { session.cancelArrangement() }
                     .buttonStyle(.plain).foregroundStyle(Theme.textDim)
-                Spacer(minLength:0)
                 positionButton(title:staged.title,move:staged.moving,detail:staged.detail,key:"agent.confirmPosition") {
                     session.confirmArrangement(on:model)
                 }
             } else {
                 if session.canUndoPlacement(on:model) {
                     undo
-                } else {
-                    ViewThatFits(in:.horizontal) {
-                        HStack(spacing:5) {
-                            Image(systemName:"arrow.right.to.line")
-                            Text(ui("末尾","End"))
-                            Text(shortTime(model.project.duration)).monospacedDigit()
-                        }.fixedSize()
-                        Text(shortTime(model.project.duration)).monospacedDigit().fixedSize()
-                    }
-                    .foregroundStyle(Theme.textDim)
-                    .help(ui("追加到「\(model.timelineTitle)」末尾","Append to the end of “\(model.timelineTitle)”"))
                 }
                 Spacer(minLength:0)
-                Button {
+                let at = shortTime(model.project.duration)
+                let repeatAdd = session.placed != nil || session.canUndoCopy(session.boardMessageID,on:model)
+                positionButton(title:repeatAdd ? ui("再次加入 \(at)","Add again at \(at)") : ui("追加到 \(at)","Append at \(at)"),
+                               move:false,
+                               detail:ui("按列表顺序加入当前时间线末尾，可一次撤销。","Append in list order to the active timeline. Undo in one step."),
+                               key:"agent.addAll") {
                     session.insert(list.order,on:model,at:model.project.duration)
-                } label: {
-                    HStack(spacing:5) {
-                        Image(systemName:"plus").font(.system(size:12,weight:.semibold))
-                        Text(session.placed != nil || session.canUndoCopy(session.boardMessageID,on:model)
-                                ? (list.count == 1 ? ui("再次加入","Add again") : ui("再次全部加入","Add all again"))
-                                : (list.count == 1 ? ui("加入时间线","Add to timeline") : ui("全部加入时间线","Add all to timeline")))
-                    }.font(.system(size: WorkspaceTokens.TypeSize.control,weight:.semibold)).lineLimit(1).fixedSize()
-                        .foregroundStyle(Theme.onText).padding(.horizontal,14).frame(height:32)
-                        .background(Theme.text,in:Capsule()).contentShape(Capsule())
-                }.buttonStyle(.plain).layoutPriority(2)
-                    .accessibilityIdentifier("agent.addAll")
-                    .background(MagicAnchor(key:"agent.addAll"))
-                    .help(ui("按列表顺序加入当前时间线末尾，可一次撤销。","Append in list order to the active timeline. Undo in one step."))
+                }.layoutPriority(2)
             }
         }.font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium))
             .frame(height:compact ? 43 : 50)
@@ -404,14 +400,6 @@ struct InterviewPanel: View {
         t < 3600 ? String(InterviewEvidence.clock(t).suffix(5)) : InterviewEvidence.clock(t)
     }
 
-    private var contextName:String {
-        guard narrow,session.references.isEmpty else { return scope }
-        switch try? session.scope(on:model) {
-        case .timeline: return model.timelineTitle
-        case .asset(let id): return model.project.asset(id)?.name ?? scope
-        default: return scope
-        }
-    }
     private var selectedModelName:String {
         guard let model = session.selectedModel else {
             return narrow ? ui("默认模型","Default") : ui("默认模型","Default model")
@@ -420,37 +408,44 @@ struct InterviewPanel: View {
         return model.title
     }
 
+    var contextClue:String? {
+        let mentions = (try? AgentTurnContext.bound(session.input,in:session.boundReferences)) ?? []
+        if let first = mentions.first {
+            if mentions.count == 1 { return "@ " + first.name }
+            return ui("@ 引用 \(mentions.count) 项","@ \(mentions.count) mentions")
+        }
+        let clue:String
+        switch try? InterviewScope.current(model) {
+        case .asset(let id): clue = model.project.asset(id)?.name ?? ui("所选素材","Selected media")
+        case .range(let lo,let hi): clue = "\(shortTime(lo))–\(shortTime(hi))"
+        case .words, .excerpts: clue = ui("所选原话","Selected quotes")
+        case nil:
+            clue = model.mediaSelection.count > 1
+                ? ui("所选素材 \(model.mediaSelection.count) 项","\(model.mediaSelection.count) media items selected")
+                : ui("所选片段 \(model.selection.count) 项","\(model.selection.count) clips selected")
+        case .timeline:
+            guard let first = session.references.first else { return nil }
+            let label = session.references.count == 1 ? first.name : ui("\(session.references.count) 项","\(session.references.count) items")
+            return ui("上轮引用 · \(label)","Previous mention · \(label)")
+        }
+        return ui("线索 · \(clue)","Clue · \(clue)")
+    }
+
     private var context: some View {
-        HStack(spacing:7) {
-            Menu {
-                Button { session.clearReferences();session.wholeTimeline = false } label: {
-                    if session.wholeTimeline { Text(ui("跟随当前选择","Follow selection")) }
-                    else { Label(ui("跟随当前选择","Follow selection"),systemImage:"checkmark") }
-                }
-                Button { session.clearReferences();session.wholeTimeline = true } label: {
-                    if session.wholeTimeline { Label(ui("整条时间线","Entire timeline"),systemImage:"checkmark") }
-                    else { Text(ui("整条时间线","Entire timeline")) }
-                }
-            } label: {
-                HStack(spacing:6) {
-                    Image(systemName:session.references.isEmpty ? (session.wholeTimeline ? "film" : "scope") : "at").font(.system(size:12))
-                    Text(contextName).lineLimit(1).truncationMode(.middle)
-                    Image(systemName:"chevron.down").font(.system(size:10))
-                }.frame(minHeight:26)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .disabled(session.busy)
-            .accessibilityLabel(ui("选材范围","Selection scope"))
-            .help(ui("选材范围。字幕识别使用当前时间线混音。","Scope for finding selects. Captions use the timeline mix."))
-            if session.references.isEmpty, !session.wholeTimeline, let range = marked, !compact {
-                Text(String(format:ui("I/O  %.2f 秒","I/O  %.2f s"),range.length(model.project.fps))).monospacedDigit().fixedSize()
-            } else if !hasCLI {
-                Button(ui("连接 \(session.agent.title)","Connect \(session.agent.title)")) { model.showAgents = true }
-                    .buttonStyle(.plain).foregroundStyle(Theme.text)
+        let clue = contextClue
+        return VStack(alignment:.leading,spacing:1) {
+            Text(model.title)
+                .font(.system(size:WorkspaceTokens.TypeSize.support,weight:.medium))
+                .foregroundStyle(Theme.textDim)
+            if let clue {
+                Text(verbatim:clue).font(.system(size:WorkspaceTokens.TypeSize.micro))
+                    .foregroundStyle(Theme.textFaint)
             }
         }
-        .font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium)).foregroundStyle(Theme.textDim)
-        .lineLimit(1).help(scope)
+        .lineLimit(1).truncationMode(.middle)
+        .accessibilityElement(children:.combine)
+        .accessibilityIdentifier("agent.context")
+        .help(([model.title] + (clue.map { [$0] } ?? [])).joined(separator:"\n"))
     }
 
     private var welcome: some View {
@@ -469,7 +464,7 @@ struct InterviewPanel: View {
                 VStack(spacing:1) {
                     prompt("text.magnifyingglass",ui("找出三句关键原话","Find three key quotes"),
                            ui("只查不改，找三句最能概括受访者观点的原话，按出现顺序列出来。","Just find three key quotes in source order. Do not edit."))
-                    if !session.wholeTimeline, marked != nil {
+                    if marked != nil {
                         prompt("crop",ui("将选段追加到末尾","Append the marked range"),
                                ui("只用我刚标记的 I/O，追加到时间线末尾。","Append only my marked I/O to the end of the timeline."))
                     } else if model.project.captions == nil && !model.project.mixTargets.isEmpty {
@@ -479,7 +474,7 @@ struct InterviewPanel: View {
                         prompt("scissors",ui("剪一版 45 秒短片","Draft a 45-second cut"),
                                ui("剪成 45 秒内的采访短版。保留完整观点、前提和数字，跳过提问与录制确认。","Make a 45s rough cut, keeping full answers, conditions and numbers. Skip recording checks."))
                     }
-                    if model.project.captions != nil, case .timeline = try? session.scope(on:model) {
+                    if model.project.captions != nil {
                         prompt("character.bubble",ui("添加独立英文字幕轨","Add English captions"),
                                ui("中文不动，译成英文放下面，小一号。","Translate into English below the original in smaller text."))
                     }
@@ -574,7 +569,7 @@ struct InterviewPanel: View {
             if session.referenceInsert == nil && !session.references.isEmpty && !session.input.contains("@【") {
                 HStack(spacing:5) {
                     Image(systemName:"at").font(.system(size:11,weight:.medium))
-                    Text(contextName).lineLimit(1).truncationMode(.middle)
+                    Text(session.references.map(\.name).joined(separator:", ")).lineLimit(1).truncationMode(.middle)
                     Button { session.clearReferences() } label: {
                         Image(systemName:"xmark").font(.system(size:10,weight:.medium)).frame(width:22,height:22)
                     }.buttonStyle(.plain).help(ui("取消引用","Clear references")).disabled(session.busy)
@@ -591,17 +586,13 @@ struct InterviewPanel: View {
                         .buttonStyle(.plain).accessibilityLabel(ui("移除附件","Remove reference")).disabled(session.busy)
                 }.font(.system(size: WorkspaceTokens.TypeSize.support,weight:.medium)).foregroundStyle(Theme.textDim)
             }
-            ZStack(alignment:.topLeading) {
-                if session.input.isEmpty {
-                    Text(session.board == nil ? ui("描述剪辑需求，@ 引用素材","Describe an edit or @ media") :
-                            ui("继续筛选、调整顺序或指定落点…","Refine, reorder or specify a time…"))
-                        .font(.system(size: WorkspaceTokens.TypeSize.reading,weight:.regular)).foregroundStyle(Theme.textDim).padding(.top,1).lineLimit(1)
-                        .allowsHitTesting(false)
-                }
-                AssistantComposer(value:$session.input,focused:$composing,height:$composerHeight,limit:compact ? 48:102,send:send,attach:attach,
-                                  mentions:mentions,editor:model,session:session)
-                    .frame(height:max(compact ? 24:34,min(compact ? 48:102,composerHeight)))
-            }
+            AssistantComposer(value:$session.input,focused:$composing,height:$composerHeight,
+                              limit:compact ? 48:102,send:send,attach:attach,
+                              placeholder:ui("描述剪辑需求，@ 引用素材","Describe an edit or @ media"),
+                              suggestion:session.nextPrompt.map { .init(messageID:session.messageID,text:$0) },
+                              suggestsNextPrompt:!session.busy && !checking && !modelsOpen,
+                              mentions:mentions,editor:model,session:session)
+                .frame(height:max(compact ? 24:34,min(compact ? 48:102,composerHeight)))
             HStack(spacing:5) {
                 IconButton(symbol:"at",size:26,help:ui("引用时间线片段或素材","Mention clips or media")) { modelsOpen = false; mentions.open() }
                     .background(MagicAnchor(key:"agent.mention"))
@@ -626,8 +617,8 @@ struct InterviewPanel: View {
                 .background(MagicAnchor(key:"agent.model"))
                 .accessibilityLabel(ui("选择模型","Choose model"))
                 .accessibilityValue(session.selectedModel?.title ?? ui("默认模型","Default model"))
-                .help((session.selectedModel.map { $0.title + "\n" } ?? "") + ui("选择模型。指令和所选文字会发送至 \(session.agent.title)，参考稿默认留在本机。",
-                         "Choose model. Prompts and scoped text go to \(session.agent.title). Attached scripts stay local by default."))
+                .help((session.selectedModel.map { $0.title + "\n" } ?? "") + ui("选择模型。指令和相关文稿会发送至 \(session.agent.title)，参考稿默认留在本机。",
+                         "Choose model. Prompts and relevant transcript text go to \(session.agent.title). Attached scripts stay local by default."))
                 Spacer(minLength:0)
                 AgentPlayhead(clock:model.clock,fps:model.project.fps,narrow:narrow).padding(.trailing,4)
                 if session.busy {
@@ -647,7 +638,7 @@ struct InterviewPanel: View {
         .padding(.horizontal,11).padding(.top,11).padding(.bottom,8)
         .background(Theme.well,in:RoundedRectangle(cornerRadius:15,style:.continuous))
         .overlay(RoundedRectangle(cornerRadius:15,style:.continuous).strokeBorder(Theme.ink.opacity(composing ? 0.36 : 0.13)))
-        .animation(WorkspaceMotion.control(composing),value:composing)
+        .animation(reduce ? nil : WorkspaceMotion.control(composing),value:composing)
         .padding(.horizontal,11).padding(.top,8).padding(.bottom,compact ? 8 : 11)
         .sheet(isPresented:$showAttachment) {
             CaptionRecognitionSheet(model:model,draftText:initialScript) { ref in
@@ -664,7 +655,6 @@ struct InterviewPanel: View {
         session.problem = nil
         do { try action() } catch { session.problem = InterviewSession.message(error) }
     }
-    private func seconds(_ d: Double) -> String { String(format:ui("%.1f 秒","%.1fs"),d) }
     private func insert(_ text: String) { session.input = text; mentions.focusInput() }
     private func send() {
         guard !session.busy, hasText, !checking,
@@ -674,7 +664,7 @@ struct InterviewPanel: View {
             return
         }
         if session.input.utf8.count > 16000 { attach(session.input);return }
-        session.send(session.input,on:model)
+        session.sendMessage(session.input,on:model)
         if session.input.isEmpty { mentions.returnToEditor() }
     }
 }
@@ -711,9 +701,13 @@ private struct EarlierDelivery:View {
                     Image(systemName:"circle.grid.2x2.fill").font(.system(size:10)).foregroundStyle(Theme.textDim)
                     Text(InterviewEvidence.clock(delivery.time.seconds(row.frames.first?.lowerBound ?? 0)))
                         .font(Theme.mono(10)).foregroundStyle(Theme.textDim)
-                    Text(verbatim:row.text).font(.system(size: WorkspaceTokens.TypeSize.control)).lineSpacing(3)
-                        .lineLimit(expanded ? nil : 2)
-                        .frame(maxWidth:.infinity,alignment:.leading)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(verbatim:row.text).font(.system(size: WorkspaceTokens.TypeSize.control)).lineSpacing(3)
+                            .lineLimit(expanded ? nil : 2)
+                        if let reason = row.reason {
+                            AgentSelectionReason(reason:reason,lineLimit:expanded ? nil : 1)
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
                 }
                 .padding(.vertical,4)
                 .overlay { ContentDragHandle(model:model,origin:.delivery(owner,row.id)) }
@@ -744,12 +738,31 @@ private struct EarlierDelivery:View {
     }
 }
 
-private struct AssistantProgress:View {
+struct AssistantProgress:View {
     @ObservedObject var model:EditorModel
     @ObservedObject var session:InterviewSession
     @ObservedObject var translation:CaptionTranslation
+    @State private var started = ProcessInfo.processInfo.systemUptime
+    var phase:String {
+        if model.captionRecognitionActive && !model.captionRecognitionMessage.isEmpty { return model.captionRecognitionMessage }
+        if translation.active && !translation.message.isEmpty { return translation.message }
+        return session.step.isEmpty ? ui("正在加入时间线","Adding clips") : session.step
+    }
     var body:some View {
-        Text(model.captionRecognitionActive ? model.captionRecognitionMessage : translation.active && !translation.message.isEmpty ? translation.message : session.step)
-            .font(.system(size: WorkspaceTokens.TypeSize.control)).lineSpacing(3).accessibilityLabel(ui("当前任务","Current task"))
+        TimelineView(.periodic(from:.now,by:1)) { _ in
+            let seconds = Int(ProcessInfo.processInfo.systemUptime - started)
+            HStack(spacing:8) {
+                Text(verbatim:phase).lineLimit(1).truncationMode(.middle)
+                if seconds >= 6 {
+                    Text(Duration.seconds(seconds).formatted(.units(allowed:[.minutes,.seconds],width:.abbreviated)))
+                        .monospacedDigit().fixedSize()
+                }
+            }
+            .help(phase)
+            .accessibilityElement(children:.combine)
+            .accessibilityIdentifier("agent.progress")
+        }
+        .font(.system(size:WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim)
+        .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,15).padding(.top,6)
     }
 }

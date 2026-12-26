@@ -1,6 +1,6 @@
-# zsir-edit-master · 采访剪辑 Skill 设计与验收
+# tancut-edit-master · 采访剪辑 Skill 设计与验收
 
-**决策**：v46 把采访剪辑方法写进一个可版本化的 Skill。先在 Editroom 上跑通一次真实采访取段、试听、追改和交付。共享的是剪辑判断与决策数据。Editroom 和 Resolve 分别负责执行与验证。本文是开发合同草案，包、动作和测试都是待实现项。
+**决策**：v46 把采访剪辑方法写进一个可版本化的 Skill。先在 Tan Cut 上跑通一次真实采访取段、试听、追改和交付。共享的是剪辑判断与决策数据。Tan Cut 和 Resolve 分别负责执行与验证。本文是开发合同草案，包、动作和测试都是待实现项。
 
 ## 1. 剪辑师看到什么
 
@@ -15,21 +15,21 @@
 开发时拟建一个受版本控制的源目录，App 构建时把选定版本复制到只读资源。v46 不要求用户先安装全局 Skill、SkillHub、Python 或 Resolve。拟定目录如下。
 
 ~~~text
-zsir-edit-master/
+tancut-edit-master/
   SKILL.md                       入口、任务分类、交付边界
   references/
     evidence.md                  查原话、辨别实际主声、证据等级
     interview.md                 问答、取舍、改口、保护词、顺序
     pacing.md                    接缝判断、试听与风险
     revision-review.md           局部追改、查错、中断恢复
-    editroom.md                  限域 MCP 动作与字段映射
+    tancut.md                  限域 MCP 动作与字段映射
 ~~~
 
 入口元数据草案：
 
 ~~~yaml
 ---
-name: zsir-edit-master
+name: tancut-edit-master
 description: 在已连接的剪辑工程检索采访原话、按文稿编排口播、处理改口和气口、追改局部短版或核查剪点。只问建议时止于建议，只有明确要求做片才准备草稿。
 ---
 ~~~
@@ -106,7 +106,7 @@ description: 在已连接的剪辑工程检索采访原话、按文稿编排口�
 
 ## 7. 对接和复用边界
 
-| davinci-edit-master 参考 | Editroom 的落点 | 用于回归的反例 |
+| davinci-edit-master 参考 | Tan Cut 的落点 | 用于回归的反例 |
 |---|---|---|
 | transcript_ledger、SQLite 检索与核词 | ContentDocument / ContentTools 的证据引用与分页。v46 优先已有检索，大库再接 02 索引 | 同句出现两次、纠错改写、模糊匹配 |
 | source_map、plan_dialogue_cut v3 | 对照主声映射和选择表，Swift 复用 ContentEdit、MCPDraft 与 02 有理时间映射 | 相机换卡、主声不在 A1、保护词共帧 |

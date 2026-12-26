@@ -5,7 +5,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var shared: AppDelegate?
     private var pending: [URL] = []
-    /// Files dropped on the icon or opened from Finder while Editroom was quit: it starts on a new
+    /// Files dropped on the icon or opened from Finder while Tan Cut：探咔 was quit: it starts on a new
     /// project with them, instead of reopening the last one.
     private(set) var openedAtLaunch = false
     private(set) var launching = true
@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppDelegate.shared = self
     }
 
-    /// The very first time Editroom opens, its window fills the screen (less the menu bar and Dock).
+    /// The very first time Tan Cut：探咔 opens, its window fills the screen (less the menu bar and Dock).
     /// After that macOS remembers whatever size the person leaves it at.
     private func fillScreenOnFirstLaunch() {
         let key = "filledScreenOnFirstLaunch"
@@ -56,14 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Files dropped on the Dock icon or opened from Finder once Editroom is running come here directly. Left to
+        // Files dropped on the Dock icon or opened from Finder once Tan Cut：探咔 is running come here directly. Left to
         // SwiftUI, each one presented the window again, fading it out and back in. (Set after SwiftUI's own handler,
         // which replaces one set any earlier; files that open the app still arrive through it, as the window opens.)
         DispatchQueue.main.async {
             NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(self.openDocuments(_:withReply:)),
                                                          forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments))
         }
-        // Files that open the app arrive just before this; any after it are dropped on a running Editroom.
+        // Files that open the app arrive just before this; any after it are dropped on a running Tan Cut：探咔.
         DispatchQueue.main.async { self.launching = false }
         fillScreenOnFirstLaunch()
         // macOS adds Services to the app menu, and Writing Tools, AutoFill, Start Dictation and Emoji &
@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// With Auto-save off, unsaved changes ask Save, Don't Save or Cancel before Editroom quits.
+    /// With Auto-save off, unsaved changes ask Save, Don't Save or Cancel before Tan Cut：探咔 quits.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated { Workspace.shared.confirmQuit() } ? .terminateNow : .terminateCancel
     }
@@ -169,10 +169,10 @@ enum MenuCleanup {
     static func systemTitle(_ item:NSMenuItem) -> String? {
         guard let action = item.action else { return nil }
         switch NSStringFromSelector(action) {
-        case "hide:": return ui("隐藏 zsir-editroom","Hide zsir-editroom")
+        case "hide:": return ui("隐藏 Tan Cut：探咔","Hide Tan Cut：探咔")
         case "hideOtherApplications:": return ui("隐藏其他应用","Hide Others")
         case "unhideAllApplications:": return ui("全部显示","Show All")
-        case "terminate:": return ui("退出 zsir-editroom","Quit zsir-editroom")
+        case "terminate:": return ui("退出 Tan Cut：探咔","Quit Tan Cut：探咔")
         case "cut:": return ui("剪切","Cut")
         case "copy:": return ui("拷贝","Copy")
         case "paste:": return ui("粘贴","Paste")
@@ -181,7 +181,7 @@ enum MenuCleanup {
         case "performMiniaturize:": return ui("最小化","Minimize")
         case "performZoom:": return ui("缩放","Zoom")
         case "arrangeInFront:": return ui("全部置于前台","Bring All to Front")
-        case "showHelp:": return ui("zsir-editroom 帮助","zsir-editroom Help")
+        case "showHelp:": return ui("Tan Cut：探咔 帮助","Tan Cut：探咔 Help")
         case "toggleSidebar:": return ui("切换侧边栏","Toggle Sidebar")
         case "toggleFullScreen:":
             return NSApp.keyWindow?.styleMask.contains(.fullScreen) == true
@@ -218,7 +218,7 @@ enum MenuCleanup {
     }
 }
 
-/// Editroom › About Editroom: the standard panel, with one quiet line of credits under the version.
+/// Tan Cut：探咔 › About Tan Cut：探咔: the standard panel, with one quiet line of credits under the version.
 enum AboutPanel {
     @MainActor static func show() {
         let style = NSMutableParagraphStyle()
@@ -250,7 +250,7 @@ enum AboutPanel {
     }
 }
 
-struct EditroomApp: App {
+struct TanCutApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var workspace = Workspace.shared
     /// The project in the tab in front: the menus act on it.
@@ -266,7 +266,7 @@ struct EditroomApp: App {
     }
 
     var body: some Scene {
-        Window("zsir-editroom", id: "main") {
+        Window("Tan Cut：探咔", id: "main") {
             WindowRoot(workspace: workspace)
                 .onChange(of: language) { _, _ in MenuCleanup.scheduleTidy() }
                 .environment(\.locale, language == "system" ? UIStrings.locale : Locale(identifier:language == "en" ? "en" : "zh-Hans"))
@@ -276,7 +276,7 @@ struct EditroomApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button(ui("关于 zsir-editroom","About zsir-editroom")) { AboutPanel.show() }
+                Button(ui("关于 Tan Cut：探咔","About Tan Cut：探咔")) { AboutPanel.show() }
                 Button(ui("检查更新…","Check for Updates…")) { Updates.shared.check() }
             }
             CommandGroup(replacing: .newItem) {

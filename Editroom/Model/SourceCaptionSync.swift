@@ -220,7 +220,7 @@ extension EditorModel {
             }
         }
         for b in originals {
-            guard let key = b.cueKey,let c = p.clip(b.clipID),let asset = p.asset(c.assetID),!c.isReversed,
+            guard let key = b.cueKey,let c = p.clip(b.clipID),let asset = p.asset(c.assetID), isActiveSourceAudio(c,asset:asset), !c.isReversed,
                   !p.isLocked(c.trackID),let cues = c.captionSheet,
                   let i = cues.firstIndex(where:{ $0.id == key }),cues[i].hidden != true,
                   let span = b.sourceSpan(in:c) else { continue }
@@ -266,7 +266,7 @@ extension EditorModel {
         var targets = Set<UUID>()
         for i in p.clips.indices {
             let c = p.clips[i]
-            guard c.captioned == true, let id = c.assetID, let sheet = drafts[id],
+            guard c.captioned == true, let id = c.assetID, let asset = p.asset(id), isActiveSourceAudio(c,asset:asset), let sheet = drafts[id],
                   let regions = sheet.changes, !regions.isEmpty, !c.isReversed else { continue }
             let area = CaptionSpan(start:c.sourceStart,end:c.sourceStart+c.sourceLength)
             guard regions.contains(where:{ $0.touches(area) }) else { continue }

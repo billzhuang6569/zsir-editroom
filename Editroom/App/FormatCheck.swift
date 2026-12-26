@@ -1,7 +1,7 @@
 import AVFoundation
 import AppKit
 
-/// `Editroom --format-check <outDir> <file>...`: imports each file and reports what the app made of
+/// `Tan Cut：探咔 --format-check <outDir> <file>...`: imports each file and reports what the app made of
 /// it, then checks a frame from playback, from a reversed copy, from the library thumbnail and from
 /// an export. Test clips made with six flat colour patches (named sdr_, hlg_, pq_, applelog_) also
 /// get their colours compared with what they should look like.

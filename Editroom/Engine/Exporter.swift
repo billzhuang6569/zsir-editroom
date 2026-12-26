@@ -119,10 +119,16 @@ final class Exporter: ObservableObject {
         reached = nil
         if settings.format == .mp4 {
             for track in project.captionTracks where !track.hidden && track.role == .translation {
-                let rows = CaptionLayout.blocks(project,track:track.id) { media.transcript($0.id) }
+                let rows = CaptionLayout.blocks(project,track:track.id) { media.transcript($0.id, audioStreamID: $0.audioStreamID) }
                 do { try CaptionReadiness(rows).requireSource(track.name) }
                 catch { state = .failed((error as? MCPToolError)?.message ?? error.localizedDescription); return }
             }
+        }
+        let wantsAudio = settings.format == .wav || settings.format == .fcpxml || settings.includeAudio
+        if wantsAudio, let clip = media.missingAudioStream(in: project), let stream = clip.audioStreamID {
+            let name = clip.assetID.flatMap { project.asset($0)?.name } ?? "Audio clip"
+            state = .failed(ui("「\(name)」的音轨 \(stream) 不可用。", "\(name): audio track \(stream) is unavailable."))
+            return
         }
         if settings.format == .fcpxml {
             state = .running
@@ -132,7 +138,7 @@ final class Exporter: ObservableObject {
                     let title = url.deletingPathExtension().lastPathComponent
                     try ZsirNLEExporters.check(project,profile:.finalCutPro,acceptWarnings:settings.acceptsHandoffWarnings)
                     if project.captionTracks.contains(where:{!$0.hidden}) {
-                        let pack = try CaptionDelivery(project,projectID:title) { media.transcript($0.id) }
+                        let pack = try CaptionDelivery(project,projectID:title) { media.transcript($0.id, audioStreamID: $0.audioStreamID) }
                         let folder = CaptionDelivery.unusedFolder(beside:url)
                         try await pack.write(folder:folder,movie:false)
                     }
@@ -146,7 +152,7 @@ final class Exporter: ObservableObject {
             }
             return
         }
-        if media.needsReversedAudio(project) || media.needsEnhancedAudio(project) {
+        if wantsAudio && (media.needsReversedAudio(project) || media.needsEnhancedAudio(project)) {
             // Reversed or enhanced clips' sound is still being made: wait for it first.
             state = .running
             measuringCancelled = false
@@ -154,12 +160,15 @@ final class Exporter: ObservableObject {
                 await media.prepareReversedAudio(for: project)
                 await media.prepareEnhancedAudio(for: project)
                 guard !measuringCancelled else { state = .idle; return }
+                guard !media.needsReversedAudio(project), !media.needsEnhancedAudio(project) else {
+                    state = .failed(ui("所选音轨处理失败，无法导出。", "The selected audio track could not be prepared for export."))
+                    return
+                }
                 state = .idle
                 start(project: project, media: media, settings: settings, url: url)
             }
             return
         }
-        let wantsAudio = settings.format == .wav || settings.includeAudio
         if let target = settings.loudness, wantsAudio,
            let mix = CompositionBuilder.build(project: project, media: media, renderSize: CGSize(width: 16, height: 16),
                                               includeVideo: false, includeAudio: true), mix.hasAudio {
@@ -465,7 +474,7 @@ final class ExportJob {
         // for an empty track list. Fail before touching an existing destination.
         let picture = built.composition.tracks(withMediaType:.video)
         guard wav || !picture.isEmpty else {
-            throw NSError(domain:"Editroom",code:2,userInfo:[NSLocalizedDescriptionKey:
+            throw NSError(domain:TanCut.bundleID,code:2,userInfo:[NSLocalizedDescriptionKey:
                 ui("无法准备视频底层，请检查安装包后再导出。","Cannot prepare the video background. Check the app installation and retry.")])
         }
         try? FileManager.default.removeItem(at: url)
@@ -482,7 +491,7 @@ final class ExportJob {
                                     hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA])
             output.videoComposition = built.videoComposition
             output.alwaysCopiesSampleData = false
-            guard reader.canAdd(output) else { throw NSError(domain: "Editroom", code: 2, userInfo: [NSLocalizedDescriptionKey: "Couldn't set up video rendering."]) }
+            guard reader.canAdd(output) else { throw NSError(domain: TanCut.bundleID, code: 2, userInfo: [NSLocalizedDescriptionKey: "Couldn't set up video rendering."]) }
             reader.add(output)
 
             var compression: [String: Any] = [
@@ -511,7 +520,7 @@ final class ExportJob {
                 ],
             ])
             input.expectsMediaDataInRealTime = false
-            guard writer.canAdd(input) else { throw NSError(domain: "Editroom", code: 3, userInfo: [NSLocalizedDescriptionKey: "This resolution isn't supported by the encoder."]) }
+            guard writer.canAdd(input) else { throw NSError(domain: TanCut.bundleID, code: 3, userInfo: [NSLocalizedDescriptionKey: "This resolution isn't supported by the encoder."]) }
             writer.add(input)
             pairs.append((output, input))
         }
@@ -546,7 +555,7 @@ final class ExportJob {
             if built.usesEqualizer {
                 // Each track with an equalizer is read on its own, from this same reader.
                 guard let mix = EqualizedMix(built, reader: reader) else {
-                    throw NSError(domain: "Editroom", code: 7, userInfo: [NSLocalizedDescriptionKey: "Couldn't set up the equalizer."])
+                    throw NSError(domain: TanCut.bundleID, code: 7, userInfo: [NSLocalizedDescriptionKey: "Couldn't set up the equalizer."])
                 }
                 equalized = mix
                 output = mix.output
@@ -584,7 +593,7 @@ final class ExportJob {
                 }
             }
         }
-        guard !pairs.isEmpty else { throw NSError(domain: "Editroom", code: 4, userInfo: [NSLocalizedDescriptionKey: "Nothing to export."]) }
+        guard !pairs.isEmpty else { throw NSError(domain: TanCut.bundleID, code: 4, userInfo: [NSLocalizedDescriptionKey: "Nothing to export."]) }
     }
 
     func run(progress: @escaping (Double) -> Void, completion: @escaping (Error?) -> Void) {
@@ -647,9 +656,9 @@ final class ExportJob {
             let error: Error
             if self.reader.status == .failed || self.writer.status == .failed {
                 error = self.reader.error ?? self.writer.error
-                    ?? NSError(domain: "Editroom", code: 5, userInfo: [NSLocalizedDescriptionKey: "Export failed unexpectedly."])
+                    ?? NSError(domain: TanCut.bundleID, code: 5, userInfo: [NSLocalizedDescriptionKey: "Export failed unexpectedly."])
             } else if idle >= 90 {
-                error = NSError(domain: "Editroom", code: 6, userInfo: [
+                error = NSError(domain: TanCut.bundleID, code: 6, userInfo: [
                     NSLocalizedDescriptionKey: "Export stalled — the video encoder stopped responding. Try exporting at a lower resolution or shorter segment."
                 ])
             } else {
@@ -677,7 +686,7 @@ final class ExportJob {
         let total = max(endTime.seconds, 0.001)
         for (index, pair) in pairs.enumerated() {
             let (output, input) = pair
-            let queue = DispatchQueue(label: "editroom.export.\(index)")
+            let queue = DispatchQueue(label: "tancut.export.\(index)")
             var lastReported = -1.0
             let limiting = processing && output is AVAssetReaderAudioMixOutput
             // The limiter's last moments, once the sound has all been read, still to go in.

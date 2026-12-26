@@ -25,12 +25,12 @@ struct SourceCaptions: Codable, Equatable {
         return manuscript
     }
 
-    static func speech(in p:Project, asset:MediaAsset, transcript:Transcript?) -> ([Transcript.Word], Bool) {
+    static func speech(in p:Project, asset:MediaAsset, transcript:Transcript?, firstStream:Int32? = nil) -> ([Transcript.Word], Bool) {
         if let raw = transcript, !raw.isEmpty { return (raw.words,false) }
         // Old projects may have only a mix take. Never assign another angle's
         // dialogue to this source, or count a repeated use twice.
         var seen = Set<Double>()
-        let words = p.clips.filter { $0.assetID == asset.id && $0.kind == .audio && !$0.isReversed }
+        let words = p.clips.filter { $0.assetID == asset.id && ($0.audioStreamID ?? firstStream) == (asset.audioStreamID ?? firstStream) && $0.kind == .audio && !$0.isReversed }
             .compactMap(\.captionTake).flatMap(\.words)
             .filter { $0.uncertainSource != true && seen.insert($0.start).inserted }
             .sorted { $0.start < $1.start }
@@ -115,7 +115,7 @@ struct SourceCaptions: Codable, Equatable {
         p.fps = asset.fps.isFinite && asset.fps > 1 ? asset.fps : 30
         p.assets = [asset]
         p.captions = CaptionTrack(uid:asset.id)
-        p.clips = [Clip(id:asset.id,trackID:p.audioTracks[0].id,kind:.audio,assetID:asset.id,
+        p.clips = [Clip(id:asset.id,trackID:p.audioTracks[0].id,kind:.audio,assetID:asset.id,audioStreamID:asset.audioStreamID,
                         start:0,duration:asset.duration,captioned:true,captionSheet:cues)]
         return p
     }
@@ -129,9 +129,9 @@ final class SourceCaptionCache {
     private var base:SourceCaptions?
     private var result = SourceCaptions(cues:[],partial:false)
     private var rows:[CaptionBlock] = []
-    func resolve(_ a:MediaAsset, in p:Project, raw:Transcript?) -> (SourceCaptions,[CaptionBlock]) {
+    func resolve(_ a:MediaAsset, in p:Project, raw:Transcript?, firstStream:Int32?) -> (SourceCaptions,[CaptionBlock]) {
         let prior = p.sourceCaptions?[a.id]
-        let (words,partial) = prior?.partial == false ? ([],false) : SourceCaptions.speech(in:p,asset:a,transcript:raw)
+        let (words,partial) = prior?.partial == false ? ([],false) : SourceCaptions.speech(in:p,asset:a,transcript:raw,firstStream:firstStream)
         if asset != a || base != prior || input != words || (prior == nil && partial != result.partial) {
             asset = a; base = prior; input = words
             result = SourceCaptions.make(words,partial:partial,preserving:prior)
@@ -156,7 +156,7 @@ extension EditorModel {
     }
 
     func sourceSheet(_ asset:MediaAsset) -> (SourceCaptions,[CaptionBlock]) {
-        sourceCaptionCache.resolve(asset,in:project,raw:contentTranscript(asset))
+        sourceCaptionCache.resolve(asset,in:project,raw:contentTranscript(asset),firstStream:media.runtimes[asset.id]?.audioStreams.first?.id)
     }
     func inspectorRows(_ source:UUID?) -> [CaptionBlock] {
         guard let source else { return captionBlocks }
@@ -315,6 +315,20 @@ extension EditorModel {
             guard !c.isReversed, c.captioned != true, c.captionSheet == nil, c.captionTake == nil,
                   let asset = p.asset(c.assetID), asset.kind == .audio || asset.hasAudio,
                   c.duration > 0, c.sourceLength > 0 else { continue }
+            if !isActiveSourceAudio(c,asset:asset) {
+                // Older occurrences retain their recorded stream even after a default switch.
+                var input = asset
+                input.audioStreamID = c.audioStreamID
+                let saved = sourceAudioEdition(for:c,in:p)?.captions
+                let fallback = savedCues[c.id].map { SourceCaptions(cues:$0,partial:true) }
+                guard let sheet = saved ?? contentTranscript(input).map({ SourceCaptions.make($0.words,partial:false,preserving:nil) }) ?? fallback else {
+                    p.clips[i].waitingForCaptions = true
+                    continue
+                }
+                var placed = c
+                if sheet.bind(to:&placed,fps:p.fps) { pending.append((i,placed)) }
+                continue
+            }
             if sources[asset.id] == nil {
                 // Use exactly the evidence shown in the inspector, including
                 // confirmed portions of older projects with no file ASR cache.
@@ -324,7 +338,7 @@ extension EditorModel {
                     // A range dropped on top of its previous use may already
                     // have displaced that use in p. Read the original take first.
                     let base = transcript == nil && project.asset(asset.id) == asset && project.sourceCaptions?[asset.id] == p.sourceCaptions?[asset.id] ? project : p
-                    sources[asset.id] = sourceCaptionCache.resolve(asset,in:base,raw:transcript).0
+                    sources[asset.id] = sourceCaptionCache.resolve(asset,in:base,raw:transcript,firstStream:media.runtimes[asset.id]?.audioStreams.first?.id).0
                 }
             }
             guard var sheet = sources[asset.id] else { continue }
@@ -369,7 +383,7 @@ extension EditorModel {
         let ids = Set(project.clips.compactMap { clip -> UUID? in
             guard clip.waitingForCaptions == true, clip.captioned != true,
                   let asset = project.asset(clip.assetID),
-                  project.sourceCaptions?[asset.id] != nil || contentTranscript(asset) != nil else { return nil }
+                  sourceAudioEdition(for:clip,in:project)?.captions != nil || audioOccurrenceTranscript(clip) != nil || (isActiveSourceAudio(clip,asset:asset) && contentTranscript(asset) != nil) else { return nil }
             return clip.id
         })
         guard !ids.isEmpty else { return }
@@ -394,8 +408,8 @@ extension EditorModel {
                 if c.captioned != true && c.waitingForCaptions != false { unbound.insert(c.id) }
                 continue
             }
-            guard c.usesSourceCaptions == true || p.sourceCaptions?[asset.id] != nil else { continue }
-            let sheet = p.sourceCaptions?[asset.id] ?? sourceCaptionCache.resolve(asset,in:p,raw:contentTranscript(asset)).0
+            guard isActiveSourceAudio(c,asset:asset), c.usesSourceCaptions == true || p.sourceCaptions?[asset.id] != nil else { continue }
+            let sheet = p.sourceCaptions?[asset.id] ?? sourceCaptionCache.resolve(asset,in:p,raw:contentTranscript(asset),firstStream:media.runtimes[asset.id]?.audioStreams.first?.id).0
             let stop = c.sourceStart+c.sourceLength, previousStop = before.sourceStart+before.sourceLength
             let starts = Set(existing.flatMap(\.words).map(\.start))
             var keys = Set(existing.map(\.id))

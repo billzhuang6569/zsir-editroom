@@ -42,13 +42,15 @@ final class TranscriptReuseSession: ObservableObject {
 
     func open(_ asset: MediaAsset, runtime: MediaRuntime, importing: Bool, on model: EditorModel) {
         let id = asset.id, file = URL(fileURLWithPath:asset.path), url = runtime.asset.url
-        let audio = "track:\(runtime.audioTrack?.trackID ?? 0):all"
+        let audio = "track:\(runtime.audioRuntime(asset.audioStreamID)?.audioTrack?.trackID ?? 0):all"
         let stamp = MediaStore.FileStamp(file.path)
         let pinned = model.project.transcriptSources?[id]
         jobs[id]?.cancel()
         keys[id] = nil
         verified[id] = nil
         options[id] = nil
+        initial[id] = nil
+        guard runtime.audioRuntime(asset.audioStreamID) != nil else { return }
         jobs[id] = Task(priority:.utility) { [weak self, weak model, weak runtime] in
             let resolved = await Transcripts.resolve()
             let selected = Transcripts.chosenLanguage
@@ -58,12 +60,17 @@ final class TranscriptReuseSession: ObservableObject {
             await self?.publication?.value
             let found = await TranscriptArchive.shared.lookup(key)
             guard !Task.isCancelled, let self, let runtime, let model,
-                  model.media.runtimes[id] === runtime, model.project.asset(id)?.path == asset.path,
+                  model.media.runtimes[id] === runtime, model.project.asset(id)?.path == asset.path, model.project.asset(id)?.audioStreamID == asset.audioStreamID,
                   stamp == MediaStore.FileStamp(file.path) else { return }
             self.keys[id] = key
             self.verified[id] = stamp
             let existing = TranscriptEdition(model.project,owner:id)
-            var candidate = found.preferred
+            // Corrections from a different project are opt-in. Only the
+            // original timed words hydrate a fresh project automatically.
+            var candidate = found.preferred.flatMap { draft -> TranscriptEdition? in
+                guard let raw = draft.sheet.original, !raw.isEmpty else { return nil }
+                return TranscriptEdition(SourceCaptions.make(raw,partial:false,preserving:nil),owner:id,breaks:nil)
+            }
             if let existing, found.preferred == nil, found.alternatives.isEmpty,
                pinned == key, let named = model.fileURL, !model.isDirty {
                 // Recover an absent or unreadable index from an already saved document.
@@ -71,12 +78,12 @@ final class TranscriptReuseSession: ObservableObject {
                 guard !Task.isCancelled, model.media.runtimes[id] === runtime else { return }
             }
             if let draft = existing ?? candidate {
-                Transcripts.shared.reuse(draft,for:url,language:key.language)
+                Transcripts.shared.reuse(draft,for:url,language:key.language,audioStreamID:asset.audioStreamID)
             } else if found.alternatives.isEmpty {
                 // A valid old path-cache hit avoids re-recognition. The migration
                 // is promoted only after the document itself has been saved.
-                Transcripts.shared.validate(url,source:key)
-                if let raw = await Transcripts.shared.ready(url,limit:3600,soon:false), !raw.isEmpty,
+                Transcripts.shared.validate(url,source:key,audioStreamID:asset.audioStreamID)
+                if let raw = await Transcripts.shared.ready(url,limit:3600,soon:false,audioStreamID:asset.audioStreamID), !raw.isEmpty,
                    Locale(identifier:raw.language).identifier(.bcp47) == key.language {
                     candidate = await Task.detached(priority:.utility) {
                         TranscriptEdition(SourceCaptions.make(raw.words,partial:false,preserving:nil),owner:id,breaks:nil)
@@ -85,13 +92,13 @@ final class TranscriptReuseSession: ObservableObject {
             }
             while model.cutInFlight && !Task.isCancelled { try? await Task.sleep(nanoseconds:100_000_000) }
             guard !Task.isCancelled, model.media.runtimes[id] === runtime,
-                  stamp == MediaStore.FileStamp(file.path), model.project.asset(id)?.path == asset.path else { return }
+                  stamp == MediaStore.FileStamp(file.path), model.project.asset(id)?.path == asset.path, model.project.asset(id)?.audioStreamID == asset.audioStreamID else { return }
             if let candidate, importing, model.project.sourceCaptions?[id] == nil {
                 self.initial[id] = candidate
                 model.installTranscriptImport(candidate,id:id,source:key)
             }
             let current = TranscriptEdition(model.project,owner:id)
-            let drafts = found.alternatives.isEmpty ? [candidate].compactMap { $0 } : found.alternatives
+            let drafts = found.alternatives.isEmpty ? [found.preferred ?? candidate].compactMap { $0 } : found.alternatives
             self.options[id] = drafts.filter { $0 != current }
             self.jobs[id] = nil
         }
@@ -112,7 +119,7 @@ final class TranscriptReuseSession: ObservableObject {
             await previous?.value
             for (id,key) in keys {
                 guard p.asset(id) != nil, let value = TranscriptEdition(p,owner:id) else { continue }
-                let parent = TranscriptEdition(base,owner:id) ?? first[id]
+                let parent = base.asset(id)?.audioStreamID == p.asset(id)?.audioStreamID ? TranscriptEdition(base,owner:id) ?? first[id] : first[id]
                 let automatic = parent == value
                 _ = try? await archive.publish(value,for:key,parent:parent,
                     origin:automatic ? "speech" : "project",automatic:automatic)

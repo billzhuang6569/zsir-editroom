@@ -9,8 +9,7 @@ import VideoToolbox
 /// plays (`ReverseFrames`); sound is reversed once per file into a small cached WAV (`ReverseAudio`).
 enum Reverser {
     static var folder: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("zsir-editroom/Reversed", isDirectory: true)
+        let dir = TanCut.supportDirectory().appendingPathComponent("Reversed",isDirectory:true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -152,7 +151,7 @@ final class ReverseFrames: @unchecked Sendable {
     /// decoded 4K frames are large, and a clip that has finished playing shouldn't keep them.
     private static let registry = NSHashTable<ReverseFrames>.weakObjects()
     private static let registryLock = NSLock()
-    private let decodeQueue = DispatchQueue(label: "editroom.reverse", qos: .userInitiated, attributes: .concurrent)
+    private let decodeQueue = DispatchQueue(label: "tancut.reverse", qos: .userInitiated, attributes: .concurrent)
 
     /// Extra reader settings: SDR Rec.709 for HDR, so AVFoundation converts it as it's read.
     private let readSettings: [String: Any]
@@ -373,19 +372,20 @@ enum ReverseAudio {
 
     /// Where a file's reversed sound is kept: named from the file's path, size and date, so it's
     /// made once and reused, even after relaunching.
-    static func cacheURL(for source: URL) -> URL {
-        Reverser.folder.appendingPathComponent(cacheName(for: source) + ".wav")
+    static func cacheURL(for source: URL, audioStreamID: Int32? = nil, directory: URL? = nil) -> URL {
+        (directory ?? Reverser.folder).appendingPathComponent(cacheName(for: source, audioStreamID: audioStreamID) + ".wav")
     }
 
     /// A file's name plus a hash of its path, size and date: changes whenever the file does.
-    static func cacheName(for source: URL) -> String {
+    static func cacheName(for source: URL, audioStreamID: Int32? = nil) -> String {
         let attrs = try? FileManager.default.attributesOfItem(atPath: source.path)
         // The file's number on its disk too: one replaced by another of the same name, size and date (a rotated copy)
         // is a new file, so its frames and sound are made again rather than the old ones shown.
         let stamp = "\(source.path)|\(attrs?[.size] ?? 0)|\(attrs?[.modificationDate] ?? Date.distantPast)|\(attrs?[.systemFileNumber] ?? 0)"
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in stamp.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
-        return source.deletingPathExtension().lastPathComponent + "-" + String(hash, radix: 36)
+        let stream = audioStreamID.map { "-audio-\($0)" } ?? ""
+        return source.deletingPathExtension().lastPathComponent + "-" + String(hash, radix: 36) + stream
     }
 
     /// Writes the whole sound of a file backwards as 16-bit stereo WAV. The decoded sound goes to
@@ -432,7 +432,9 @@ enum ReverseAudio {
 
         let decoded = try Data(contentsOf: scratch, options: .alwaysMapped)
         let frames = decoded.count / 4
-        let partial = out.appendingPathExtension("part")
+        guard frames > 0 else { throw Failure(message: "Couldn't read the sound.") }
+        let partial = out.appendingPathExtension(UUID().uuidString + ".part")
+        defer { try? FileManager.default.removeItem(at: partial) }
         FileManager.default.createFile(atPath: partial.path, contents: nil)
         let file = try FileHandle(forWritingTo: partial)
         file.write(wavHeader(frames: frames, rate: rate))
@@ -451,8 +453,12 @@ enum ReverseAudio {
             }
         }
         try file.close()
-        try? FileManager.default.removeItem(at: out)
-        try FileManager.default.moveItem(at: partial, to: out)
+        do {
+            try FileManager.default.moveItem(at: partial, to: out)
+        } catch {
+            // Another tab may have completed this same file and stream.
+            if !FileManager.default.fileExists(atPath: out.path) { throw error }
+        }
     }
 
     private static func wavHeader(frames: Int, rate: Int) -> Data {

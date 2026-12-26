@@ -63,11 +63,11 @@ struct AgentReplyPart:Encodable {
 @MainActor
 struct AgentReplyCatalog {
     typealias Layer = AgentReplyComponent.Layer
-    static let fence = "~~~editroom"
+    static let fence = "~~~tancut"
     static let instructions = """
     Display-only native views are available when get_context contains views. When requested, embed up to four
     views between short Markdown paragraphs. A view is one JSON object fenced on its own lines exactly like this:
-    ~~~editroom
+    ~~~tancut
     {"kind":"timeline","startMs":0,"endMs":3000}
     ~~~
     Other shapes: {"kind":"source","ref":"s1","startMs":0,"endMs":5000,"layers":["video","audio","captions"]}
@@ -219,7 +219,9 @@ struct AgentReplyCatalog {
                     } else if count < 4 { parts.append(AgentReplyPart(fallback)) }
                     code = []; close = nil
                 } else { code.append(line) }
-            } else if clean == Self.fence || clean == "\u{60}\u{60}\u{60}editroom" {
+            } else if clean == Self.fence || clean == "```tancut"
+                || clean == "~~~" + TanCut.legacyDisplayName.lowercased()
+                || clean == String(repeating:"`",count:3) + TanCut.legacyDisplayName.lowercased() {
                 flush();close = String(clean.prefix(3))
             } else { prose.append(line) }
         }

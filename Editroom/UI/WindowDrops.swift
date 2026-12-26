@@ -4,7 +4,7 @@ import SwiftUI
 /// Over the whole window: files dragged in from another app are caught here (over the timeline, the drag is handed to
 /// the timeline, which places them where they're dropped), so the drop can tell macOS how to finish: their pictures vanish as they're let go and the files are
 /// in Media at once, rather than macOS's fade where they were let go. Every click, scroll and hover passes through to what's below,
-/// and so do drags that start in Editroom.
+/// and so do drags that start in Tan Cut：探咔.
 struct WindowDropCatcher: NSViewRepresentable {
     let model: EditorModel
 
@@ -12,7 +12,7 @@ struct WindowDropCatcher: NSViewRepresentable {
         let v = Catcher()
         v.model = model
         // Files, and files another app promises (Photos, Mail).
-        // Files, and files another app promises (Photos, Mail); and Editroom's own clips from Media, but only over the
+        // Files, and files another app promises (Photos, Mail); and Tan Cut：探咔's own clips from Media, but only over the
         // track headers, where they're handed to the timeline.
         v.registerForDraggedTypes([.fileURL, .string] + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) })
         return v
@@ -25,7 +25,7 @@ struct WindowDropCatcher: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             // Only while a drag from another app is over the window: the mouse button is down, but the event
-            // isn't one of Editroom's own clicks or drags.
+            // isn't one of Tan Cut：探咔's own clicks or drags.
             // pressedMouseButtons is global. A click in a different application
             // must never turn a mouse-transparent window into a file drop target.
             guard window?.ignoresMouseEvents == false, NSEvent.pressedMouseButtons & 1 != 0 else { return nil }

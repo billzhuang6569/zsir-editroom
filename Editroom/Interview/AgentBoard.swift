@@ -9,6 +9,7 @@ struct AgentPick: Identifiable {
     let candidate: SpeechCandidate
     let segmentID: String?
     let text: String
+    var reason: String? { candidate.reason }
     let before: String
     let after: String
     let frames: [Range<Int>]
@@ -94,6 +95,7 @@ struct AgentDelivery {
                     // Older files can derive source words solely from a mix
                     // occurrence. Keep the chosen cues if that occurrence goes away.
                     var picked = part
+                    picked.capturedSound = .stream(evidence.project.asset(part.selection.assetID)?.audioStreamID)
                     let a = evidence.time.seconds(frames.lowerBound), b = evidence.time.seconds(frames.upperBound)
                     picked.savedCues = evidence.speech?.cues.filter { $0.until > a && $0.from < b }
                     return picked
@@ -192,11 +194,12 @@ struct AgentDelivery {
 /// Only the current, verified result is actionable. A read-only list need not
 /// allocate a CutDraft or start a player. Detailed drafts retain exact edit gaps.
 struct AgentBoard {
-    let evidence: InterviewEvidence
+    var evidence: InterviewEvidence
     let sources:AgentSources
     let references:[AgentReference]
     var rows: [AgentPick]
     var id = UUID()
+    private(set) var sourcePinned = false
     let draftKey: String?
     var count: Int { rows.count }
     var source: UUID? { evidence.scope.sourceID }
@@ -211,7 +214,7 @@ struct AgentBoard {
         evidence = e
         draftKey = nil
         rows = try selected.map { c in
-            guard try documents.candidate(c.id) == c else { throw Self.stale }
+            guard try documents.candidate(c.id,reason:c.reason) == c else { throw Self.stale }
             return AgentPick(c,in:documents.document(c))
         }
         // At adjacent ASR boundaries a fractional frame can belong to two sentences.
@@ -270,11 +273,11 @@ struct AgentBoard {
         }
         return try selection(ids).flatMap { row in
             let selection = row.item.selection
-            var source:Project?
+            let doc = sources.document(row.candidate)
+            var source:Project? = sourcePinned && selection.assetID == nil ? doc.project : nil
             if !references.isEmpty, selection.assetID == nil {
                 // A transcript range alone would copy every camera and title
                 // at that time. Keep only named occurrences and the speaker.
-                let doc = sources.document(row.candidate)
                 let clips = references.filter { $0.contains(row.candidate,in:doc) }.compactMap(\.clip)
                 guard !clips.isEmpty else { throw Self.stale }
                 let ids = Set(clips.map(\.id))
@@ -287,6 +290,40 @@ struct AgentBoard {
             }
             return row.frames.map { ContentEdit.Part(selection:selection,source:source,frames:$0) }
         }
+    }
+
+    /// A placement has a new timeline revision, but its quotes keep their
+    /// original occurrences and exact source frames.
+    func attached(to project:Project, stamp:CutStamp) throws -> Self {
+        guard evidence.stamp.projectID == stamp.projectID, evidence.stamp.slot == stamp.slot,
+              evidence.time.fps == project.fps else { throw Self.stale }
+        var next = self
+        next.sourcePinned = true
+        next.evidence.project = project
+        next.evidence.stamp = stamp
+        return next
+    }
+
+    @MainActor func validate(on m:EditorModel) throws {
+        if sourcePinned {
+            try m.validateCutStamp(evidence.stamp)
+            guard m.project == evidence.project else { throw Self.stale }
+        } else {
+            try sources.validate(on:m)
+        }
+    }
+
+    func retainingFrames(_ saved:[StoredAgentPlacement.Row]) throws -> Self {
+        guard rows.count == saved.count else { throw Self.stale }
+        var next = self
+        next.rows = try zip(rows,saved).map { row, stored in
+            let c = row.candidate
+            let doc = sources.document(c)
+            guard stored.anchor == doc.ids[c.words.lowerBound], stored.lastAnchor == doc.ids[c.words.upperBound-1],
+                  !stored.frames.isEmpty, stored.frames.allSatisfy({ $0.lowerBound >= 0 && !$0.isEmpty }) else { throw Self.stale }
+            return AgentPick(c,in:doc,id:stored.id,intervals:stored.frames)
+        }
+        return next
     }
 
     /// An insert at the end changes the edit revision, even when every source
@@ -318,13 +355,21 @@ struct AgentBoard {
             let target = original.scope.sourceID == nil ? shift(old.start) : old.start
             let oldWord = original.doc.words[old.words.lowerBound]
             guard let index = documents.all.firstIndex(where:{ $0.resultSet == e.resultSet }), original.scope.sourceID == e.scope.sourceID else { throw Self.stale }
-            guard let hit = e.candidates.first(where: { c in
+            func matches(_ c:SpeechCandidate) -> Bool {
                 let word = e.doc.words[c.words.lowerBound]
                 return abs(c.start-target) < 0.00001 && abs(c.duration-old.duration) < 0.00001 &&
                     word.anchor == oldWord.anchor && word.owner.split(separator:"/").last == oldWord.owner.split(separator:"/").last &&
                     c.text == old.text
-            }) else { throw Self.stale }
-            return documents.alias(hit,index)
+            }
+            if let c = try? documents.candidate(old.id,reason:old.reason), matches(c),
+               e.ids[c.words].elementsEqual(original.ids[old.words]) {
+                return c
+            }
+            // Legacy candidate numbers can change when earlier material is inserted.
+            // Exact picks are validated by their stable word IDs above.
+            guard original.candidates.contains(where:{ sources.alias($0,index).id == old.id }),
+                  let hit = e.candidates.first(where:matches) else { throw Self.stale }
+            return try documents.candidate(documents.alias(hit,index).id,reason:old.reason)
         }
         var next = try Self(evidence:e,selected:candidates,others:others,references:references)
         for i in rows.indices {
@@ -398,6 +443,7 @@ extension AgentBoard {
         guard !sources.isMixed else {
             throw MCPToolError(ui("跨素材选段可一起排序。调整气口时，请先按来源分别处理。","Order clips together, then adjust breaths one source at a time."))
         }
+        let evidence = sources.primary
         var blocks = try evidence.whole(next.rows.map(\.candidate.id))
         for i in blocks.indices.dropLast() {
             blocks[i].joinAfter = CutJoin(kind:"between",targetMs:220,reason:"仅在相邻原话之间保留自然气口")

@@ -46,8 +46,6 @@ extension MCPTools {
             }
         case "plan_subtitle_overlay","render_subtitle_overlay","export_handoff","plan_handoff":
             props["caption_track_ids"] = ["type":"array","items":["type":"string"],"description":"Ordered caption tracks. Defaults to visible tracks in project order."]
-        case "list_media":
-            props["event_id"] = str("Filter by a project event ID or unassigned.")
         default: return d
         }
         schema["properties"] = props
@@ -69,7 +67,7 @@ extension MCPTools {
     }
 
     @MainActor static func studioRows(_ track:CaptionTrack,_ p:Project,_ model:EditorModel,args:[String:Any])->[String:Any] {
-        let rows = CaptionLayout.blocks(p,track:track.id) { model.media.transcript($0.id) }
+        let rows = CaptionLayout.blocks(p,track:track.id) { model.media.transcript($0.id,audioStreamID:$0.audioStreamID) }
         let query = (args["query"] as? String ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
         let hits = query.isEmpty ? rows : rows.filter { $0.text.localizedCaseInsensitiveContains(query) }
         let offset = max(0,args["offset"] as? Int ?? 0),limit = min(200,max(1,args["limit"] as? Int ?? 60))

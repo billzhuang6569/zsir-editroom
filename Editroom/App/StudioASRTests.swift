@@ -56,8 +56,8 @@ private final class BridgeProtocol:URLProtocol {
     override class func canInit(with request:URLRequest) -> Bool { true }
     override class func canonicalRequest(for request:URLRequest) -> URLRequest { request }
     override func startLoading() {
-        let url = request.url!, action = request.value(forHTTPHeaderField:"X-Editroom-Action") ?? "none"
-        let ticket = request.value(forHTTPHeaderField:"X-Editroom-Receipt") ?? ""
+        let url = request.url!, action = request.value(forHTTPHeaderField:"X-" + TanCut.legacyDisplayName + "-Action") ?? "none"
+        let ticket = request.value(forHTTPHeaderField:"X-" + TanCut.legacyDisplayName + "-Receipt") ?? ""
         Self.lock.lock();Self.history.append(action);Self.lock.unlock()
         var payload:[String:String] = [:]
         if action == "capabilities", url.path != "/legacy" { payload["temporary_audio"] = "delete-and-verify-v1" }

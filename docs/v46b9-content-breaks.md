@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.20-dev.46b9 · Build 63 · Apple 芯片 · macOS 14 起
 
-[开发包](../build/mac-dev-v46b9-63/zsir-editroom-1.3.20-dev.46b9-63-arm64.zip) · [校验值](../build/mac-dev-v46b9-63/SHA256SUMS) · [内容面板自测](../build/mac-dev-v46b9-63/实测/内容面板自测.txt)
+[开发包](../build/mac-dev-v46b9-63/) · [校验值](../build/mac-dev-v46b9-63/SHA256SUMS) · [内容面板自测](../build/mac-dev-v46b9-63/实测/内容面板自测.txt)
 
 ## 怎么试
 
@@ -29,7 +29,7 @@ Mac Dev 1.3.20-dev.46b9 · Build 63 · Apple 芯片 · macOS 14 起
 ## 后台复验
 
 ```bash
-APP="$PWD/build/mac-dev-v46b9-63/zsir-editroom.app"
+APP="$PWD/build/mac-dev-v46b9-63/Tan Cut.app"
 (cd build/mac-dev-v46b9-63 && shasum -a 256 -c SHA256SUMS)
 codesign --verify --deep --strict "$APP"
 bash scripts/check-content.sh "$APP"

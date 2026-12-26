@@ -30,7 +30,7 @@ extension SelfTest {
                 m.agentPanelOpen = true
                 let w = NSWindow(contentRect:NSRect(x:0,y:0,width:1290,height:850),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
                 w.isReleasedWhenClosed = false
-                w.title = "Editroom · 46A 采访剪辑实测"
+                w.title = "Tan Cut：探咔 · 46A 采访剪辑实测"
                 w.appearance = NSAppearance(named:.darkAqua)
                 let workspace = Workspace(testing:m)
                 let layout = VStack(spacing:0) {

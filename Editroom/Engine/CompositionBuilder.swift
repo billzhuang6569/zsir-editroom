@@ -322,15 +322,17 @@ enum CompositionBuilder {
                 let duckLow = dbToLinear(track.duckDB)
                 for clip in clips {
                     guard clip.speedRange.hi <= 32, clip.speedRange.lo >= 1.0 / 32,
-                          let id = clip.assetID, let rt = media.runtimes[id], var src = rt.audioTrack else { continue }
+                          let id = clip.assetID, let rt = media.audioRuntime(clip), var src = rt.audioTrack else { continue }
                     var clip = clip
                     var sourceRange = rt.audioRange
                     if clip.playsBackwards {
                         // The reversed sound runs from the end of the file's sound; line it up with the
                         // file's length, which a reversed clip's source time is measured from.
-                        guard let r = media.reversedAudio(id), let length = project.asset(id)?.duration else { hasher.combine(-1); continue }
-                        clip.sourceStart += r.range.duration.seconds - length
-                        clip.ramp = clip.ramp?.shifted(by: r.range.duration.seconds - length)
+                        guard let r = media.reversedAudio(id, audioStreamID: clip.audioStreamID),
+                              let length = project.asset(id)?.duration else { hasher.combine(-1); continue }
+                        let shift = rt.audioRange.end.seconds - length
+                        clip.sourceStart += shift
+                        clip.ramp = clip.ramp?.shifted(by: shift)
                         src = r.track
                         sourceRange = r.range
                         hasher.combine(-2)
@@ -347,7 +349,7 @@ enum CompositionBuilder {
                     // in place of the file's own sound. Until they're made it plays as it was (a rebuild follows).
                     var sources: [(track: AVAssetTrack, range: CMTimeRange, share: Double)] = [(src, sourceRange, 1)]
                     if let e = clip.voiceIsolation, e.on, !clip.playsBackwards {
-                        if let stems = media.enhancedAudio(id) {
+                        if let stems = media.enhancedAudio(id, audioStreamID: clip.audioStreamID) {
                             let mix = e.mix
                             sources = zip(stems, [mix.voice, mix.rest]).filter { $0.1 > 0.001 }.map { ($0.0.track, $0.0.range, $0.1) }
                             hasher.combine(e)
@@ -471,7 +473,7 @@ enum CompositionBuilder {
         // Captions: read from what's said in the captioned clips, unless the caption track is hidden.
         var captions: [CaptionLayer] = []
         if includeVideo, !project.captionTracks.isEmpty {
-            captions = CaptionStack.layers(project) { media.transcript($0.id) }
+            captions = CaptionStack.layers(project) { media.transcript($0.id, audioStreamID: $0.audioStreamID) }
         }
         let fullInstruction = TimelineInstruction(timeRange: range, layers: layers, trackIDs: requiredTracks, canvas: canvas, offset: offset,
                                                   captions: captions, upscale: upscale && !hdr, hdr: hdr)
@@ -561,6 +563,7 @@ enum CompositionBuilder {
 
     @MainActor private static func hash(_ clip: Clip, media: MediaStore, into hasher: inout Hasher) {
         hasher.combine(clip.assetID)
+        if clip.kind == .audio { hasher.combine(clip.audioStreamID) }
         // The file the item has open: reloaded from disk (a rotated copy saved over it), it's a new one, so the
         // player builds afresh instead of keeping what it made from the old file.
         if let id = clip.assetID, let rt = media.runtimes[id] { hasher.combine(ObjectIdentifier(rt)) }

@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.16-dev.46b4（58） · Apple 芯片 · macOS 14 起
 
-[下载实测版](../build/mac-dev-v46b4-58/zsir-editroom-1.3.16-dev.46b4-58-arm64.zip)  ·  [21 秒静音图解](../build/mac-dev-v46b4-58/实测/选段到时间线.mp4)  ·  [校验值](../build/mac-dev-v46b4-58/SHA256SUMS)
+[下载实测版](../build/mac-dev-v46b4-58/)  ·  [21 秒静音图解](../build/mac-dev-v46b4-58/实测/选段到时间线.mp4)  ·  [校验值](../build/mac-dev-v46b4-58/SHA256SUMS)
 
 ## 先试一句话
 
@@ -40,7 +40,7 @@ Agent 会把选好的原话按播放顺序排在一起。点开卡片堆，逐�
 
 ## 回归入口
 
-`bash scripts/check-agent-picks.sh` 会生成临时测试素材并运行离线逻辑及中英文隐藏窗口检查。设置 `EDITROOM_TEST_PICKS` 可保留截图。仅在需要真实调用已登录的本机 Codex 时，执行 `bash scripts/check-agent-picks.sh /path/to/zsir-editroom.app --codex`。
+`bash scripts/check-agent-picks.sh` 会生成临时测试素材并运行离线逻辑及中英文隐藏窗口检查。设置 `EDITROOM_TEST_PICKS` 可保留截图。仅在需要真实调用已登录的本机 Codex 时，执行 `bash scripts/check-agent-picks.sh "/path/to/Tan Cut.app" --codex`。
 
 图解由测试窗口的实际截图组成，使用合成测试视频与预置文稿。没有使用用户打开的工程或外发采访素材。此轮验证选段与剪辑操作，未评价真实采访的转写准确率、听感或成片艺术质量。
 

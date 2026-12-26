@@ -1,6 +1,6 @@
 import Foundation
 
-/// Exports an Editroom `Project` as Final Cut Pro XML (FCPXML 1.10), compatible with Final Cut Pro
+/// Exports an Tan Cut：探咔 `Project` as Final Cut Pro XML (FCPXML 1.10), compatible with Final Cut Pro
 /// and DaVinci Resolve. Pure Swift with zero external dependencies.
 enum FCPXMLExporter {
     /// UserDefaults key for opting into FCPXML in the Export sheet (Settings › General).
@@ -170,7 +170,7 @@ enum FCPXMLExporter {
             let mediaNote = clip.assetID.map { "; zsir.media_id=\($0.uuidString.lowercased())" } ?? ""
             inner += "\(indent)    <note>zsir.clip_id=\(clip.id.uuidString.lowercased())\(mediaNote)</note>\n"
             if clip.isTransformable, let tr = clip.transform, !tr.isIdentity {
-                // FCPXML position is in percent of frame height (+X right, +Y up); Editroom is fraction of
+                // FCPXML position is in percent of frame height (+X right, +Y up); Tan Cut：探咔 is fraction of
                 // frame width/height (+X right, +Y down).
                 let aspect = Double(project.width) / Double(max(1, project.height))
                 let px = tr.x * 100.0 * aspect
@@ -444,7 +444,7 @@ enum FCPXMLExporter {
         }
 
         static func frameDuration(for fps: Double) -> Rational {
-            let rate = ZsirFrameRate.forEditroomFPS(fps)
+            let rate = ZsirFrameRate.forTimelineFPS(fps)
             return Rational(Int(rate.denominator), Int(rate.numerator))
         }
 

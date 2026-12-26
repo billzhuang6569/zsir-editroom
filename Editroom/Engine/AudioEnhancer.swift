@@ -20,15 +20,14 @@ enum AudioEnhancer {
     }
 
     static var folder: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("zsir-editroom/Enhanced", isDirectory: true)
+        let dir = TanCut.supportDirectory().appendingPathComponent("Enhanced",isDirectory:true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
     /// Named from the file (as reversed sound is), and the recipe's version, so a better recipe makes them again.
-    static func stems(for source: URL) -> Stems {
-        let name = ReverseAudio.cacheName(for: source) + "-v1"
+    static func stems(for source: URL, audioStreamID: Int32? = nil) -> Stems {
+        let name = ReverseAudio.cacheName(for: source, audioStreamID: audioStreamID) + "-v1"
         return Stems(voice: folder.appendingPathComponent(name + "-voice.wav"),
                      rest: folder.appendingPathComponent(name + "-rest.wav"))
     }
@@ -46,7 +45,7 @@ enum AudioEnhancer {
     /// Makes the three. `progress` goes 0...1. Throws if it's cancelled (the task) or the sound can't be read.
     static func render(asset: AVAsset, track: AVAssetTrack, to stems: Stems, progress: @escaping (Double) -> Void) throws {
         let fm = FileManager.default
-        let scratch = fm.temporaryDirectory.appendingPathComponent("editroom-enhance-" + UUID().uuidString, isDirectory: true)
+        let scratch = fm.temporaryDirectory.appendingPathComponent("tancut-enhance-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: scratch) }
         let original = scratch.appendingPathComponent("original.caf")

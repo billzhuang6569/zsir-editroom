@@ -47,7 +47,7 @@
 - [真实识别](../build/mac-dev-v46b1/实测/核验/真实识别.log) 与 [解压后回读](../build/mac-dev-v46b1/实测/核验/解压后回读.log) 分开留存。下列命令只在本机读取对照工程，全程静音，无需访问密钥。
 
 ```sh
-build/mac-dev-v46b1/zsir-editroom.app/Contents/MacOS/zsir-editroom \
+"build/mac-dev-v46b1/Tan Cut.app/Contents/MacOS/tancut" \
   --selftest --speech-book "build/mac-dev-v46b1/实测/采访字幕对照.room"
 ```
 

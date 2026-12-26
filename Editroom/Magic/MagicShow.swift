@@ -410,7 +410,7 @@ final class MagicShow: NSObject {
                 let (id, url, kind, isSong) = queue.removeFirst()
                 running += 1
                 group.addTask {
-                    isSong ? (id, nil, await MediaAnalyzer.music(url)) : (id, await MediaAnalyzer.clip(url, kind: kind), nil)
+                    isSong ? (id, nil, await MediaAnalyzer.music(url,audioStreamID:song?.audioStreamID)) : (id, await MediaAnalyzer.clip(url, kind: kind), nil)
                 }
             }
             for _ in 0..<3 { next() }

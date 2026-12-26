@@ -10,7 +10,7 @@ extension SelfTest {
         } && UIStrings.notice("missing_proper_noun SkillHub").contains("SkillHub"),
             "localized workspace recovery, protocol and proper names preserved")
         let skill = try InterviewSkill.load()
-        try verifyStudio(skill.version == "46B.7" && skill.instructions.contains("views") && skill.instructions.contains("append_marked_source") &&
+        try verifyStudio(skill.version == "46B.11" && skill.instructions.contains("views") && skill.instructions.contains("append_marked_source") &&
             skill.instructions.contains("present_segments") &&
             InterviewSkill.files.allSatisfy({ skill.contents[$0] != nil }),"bundled skill instructions and resources")
         try agentListContract()

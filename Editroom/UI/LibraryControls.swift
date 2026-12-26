@@ -4,7 +4,7 @@ import AppKit
 @MainActor
 enum LibraryPrompt {
     static func name(_ title: String, value: String) -> String? {
-        let dialog = EditroomAlert()
+        let dialog = TanCutAlert()
         dialog.messageText = title
         let field = NSTextField(string: value)
         field.frame = NSRect(x: 0, y: 0, width: 264, height: 25)

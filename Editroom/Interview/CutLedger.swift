@@ -8,7 +8,7 @@ struct CutRequest {
 
     var key: String { CutHash.text("\(author.utf8.count):\(author):\(operation)") }
     static func local(_ tool: String, _ fingerprint: String) -> Self {
-        Self(author: "Editroom", tool: tool, operation: UUID().uuidString, fingerprint: fingerprint)
+        Self(author: "tancut", tool: tool, operation: UUID().uuidString, fingerprint: fingerprint)
     }
 }
 
@@ -36,7 +36,7 @@ struct CutReceipt: Codable, Identifiable, Equatable {
         case "claude-code": return "Claude Code"
         case "claude-app": return "Claude"
         case "antigravity": return "Antigravity"
-        case "Editroom": return "Editroom"
+        case "tancut", TanCut.legacyDisplayName[...]: return TanCut.displayName
         default: return "外部 Agent"
         }
     }
@@ -66,6 +66,7 @@ struct CutRound: Codable, Equatable {
     let parent: String
     let before: Data?
     let after: Data
+    var placement: StoredAgentPlacement? = nil
     var undone: Bool = false
     var guardRevision: Int
     var guardPool: Int
@@ -164,7 +165,7 @@ struct PreparedCutFile {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys,.withoutEscapingSlashes]
         let data = try encoder.encode(file)
-        let tmp = url.deletingLastPathComponent().appendingPathComponent(".editroom-\(UUID().uuidString).pending")
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".tancut-\(UUID().uuidString).pending")
         do {
             try data.write(to: tmp, options: .withoutOverwriting)
             let recovered = try JSONDecoder().decode(SavedDocument.self, from: Data(contentsOf: tmp))

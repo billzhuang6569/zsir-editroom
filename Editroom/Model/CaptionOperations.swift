@@ -56,7 +56,7 @@ extension EditorModel {
     }
     func confirmDiscardTrack() {
         guard let track = currentCaptionTrack, !captionReadOnly else { return }
-        let prompt = EditroomAlert()
+        let prompt = TanCutAlert()
         prompt.messageText = ui("删除「\(track.name)」？","Delete “\(track.name)”?")
         prompt.informativeText = ui("移除这条轨的 \(captionBlocks.count) 条画面字幕。保留文稿和其他字幕轨，可以撤销。",
                                      "Removes \(captionBlocks.count) captions. The transcript and other tracks stay intact. You can undo this.")

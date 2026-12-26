@@ -2,12 +2,12 @@
 # Run against a packaged Dev build. Only synthetic local media is used.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT_DIR/build/mac-dev-v46c-68/zsir-editroom.app}"
+APP="${1:-$ROOT_DIR/build/mac-dev-v46c-72/Tan Cut.app}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 ffmpeg -v error -nostdin -f lavfi -i 'testsrc2=s=320x180:r=25' -f lavfi \
   -i 'sine=frequency=220:sample_rate=48000' -t 12 -c:v libx264 -preset ultrafast -c:a aac "$OUT/interview.mp4"
-"$APP/Contents/MacOS/zsir-editroom" --selftest --content-check "$OUT/interview.mp4" "${@:2}" 2>&1 | tee "$OUT/check.log"
+"$APP/Contents/MacOS/tancut" --selftest --content-check "$OUT/interview.mp4" "${@:2}" 2>&1 | tee "$OUT/check.log"
 grep -q "CONTENT pass other timeline's presets survive undo" "$OUT/check.log"
 if [[ " $* " == *" --content-window "* ]]; then
   grep -q "CONTENT pass native drop undo" "$OUT/check.log"

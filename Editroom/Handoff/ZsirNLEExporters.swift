@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// Deterministic, dependency-free interchange writers. They carry stable zsir identifiers in metadata
@@ -8,6 +9,7 @@ enum ZsirNLEExporters {
         let roomURL = URL(fileURLWithPath: "/unsaved.room")
         let sidecar = ZsirProjectAdapter.makeSidecar(from: p, roomURL: roomURL)
         let sidecarClips = Dictionary(uniqueKeysWithValues: sidecar.timeline.clips.map { ($0.id, $0) })
+        let streamLoss = audioStreamLosses(p)
         let snapshots = p.clips.sorted { $0.id.uuidString < $1.id.uuidString }.map { clip in
             var flags: [String] = []
             if clip.isReversed { flags.append("reversed") }
@@ -26,6 +28,7 @@ enum ZsirNLEExporters {
                     flags.append("offline_media")
                 }
             }
+            if let loss = streamLoss[clip.id] { flags.append(loss) }
             if let sidecarClip = sidecarClips["clip_\(clip.id.uuidString.lowercased())"], let nativeFlags = sidecarClip.lossFlags {
                 flags.append(contentsOf: nativeFlags)
             }
@@ -39,6 +42,34 @@ enum ZsirNLEExporters {
                                            lossFlags: flags)
         }
         return ZsirHandoffPlanner.report(projectID: projectID, profile: profile, clips: snapshots)
+    }
+
+    /// Handoff files currently reference a whole original container. AVFoundation track IDs
+    /// cannot be written as NLE source-channel indices. Check actual local sources once per
+    /// plan so linked clips and clips placed by older builds receive the same protection.
+    private static func audioStreamLosses(_ project: Project) -> [UUID: String] {
+        var tracksByURL: [URL: [Int32]] = [:]
+        var losses: [UUID: String] = [:]
+        func tracks(at url: URL) -> [Int32] {
+            if let ids = tracksByURL[url] { return ids }
+            guard FileManager.default.isReadableFile(atPath: url.path) else { return [] }
+            let ids = AVURLAsset(url: url).tracks(withMediaType: .audio).map(\.trackID)
+            tracksByURL[url] = ids
+            return ids
+        }
+        for clip in project.clips where clip.kind == .audio {
+            guard let asset = project.asset(clip.assetID) else { continue }
+            let original = URL(fileURLWithPath: asset.path)
+            guard FileManager.default.isReadableFile(atPath: original.path) else { continue }
+            let originalTracks = tracks(at: original)
+            let playableTracks = asset.playablePath == nil ? originalTracks : tracks(at: asset.url)
+            if let selected = clip.audioStreamID, !playableTracks.contains(selected) || originalTracks.isEmpty {
+                losses[clip.id] = "audio_stream_unavailable"
+            } else if originalTracks.count > 1 || playableTracks.count > 1 {
+                losses[clip.id] = "audio_stream_selection"
+            }
+        }
+        return losses
     }
 
     static func check(_ p: Project, profile: ZsirNLEProfile, acceptWarnings: Bool) throws {
@@ -101,7 +132,7 @@ enum ZsirNLEExporters {
         }
     }
 
-    static func otio(project: Project, title: String, projectID: String = "unsaved-project") throws -> String {
+    private static func otio(project: Project, title: String, projectID: String = "unsaved-project") throws -> String {
         let sidecar = ZsirProjectAdapter.makeSidecar(from: project,
                                                      roomURL: URL(fileURLWithPath: "\(title.isEmpty ? "Untitled" : title).room"))
         let mediaByID = Dictionary(uniqueKeysWithValues: sidecar.media.map { ($0.id, $0) })
@@ -174,12 +205,12 @@ enum ZsirNLEExporters {
                         "metadata": ["zsir": ["track_id": track.id, "index": track.index]]]
             }
         let root: [String: Any] = ["OTIO_SCHEMA": "Timeline.1", "name": title.isEmpty ? "Untitled" : title,
-                                    "metadata": ["zsir": ["project_id": projectID, "schema": "zsir-editroom/otio.v1"]],
+                                    "metadata": ["zsir": ["project_id": projectID, "schema": "tancut/otio.v1"]],
                                     "tracks": ["OTIO_SCHEMA": "Stack.1", "children": tracks]]
         return try jsonString(root)
     }
 
-    static func xmeml(project: Project, title: String, projectID: String = "unsaved-project") throws -> String {
+    private static func xmeml(project: Project, title: String, projectID: String = "unsaved-project") throws -> String {
         let sidecar = ZsirProjectAdapter.makeSidecar(from: project,
                                                      roomURL: URL(fileURLWithPath: "\(title.isEmpty ? "Untitled" : title).room"))
         let mediaByID = Dictionary(uniqueKeysWithValues: sidecar.media.map { ($0.id, $0) })
@@ -215,7 +246,7 @@ enum ZsirNLEExporters {
                     xml += "          <clipitem id=\"clip_\(clip.id.uuidString.lowercased())\">\n"
                     xml += "            <name>\(xmlEscape(media.name))</name>\n            <duration>\(mediaDuration)</duration>\n            \(mediaRateXML)\n"
                     xml += "            <start>\(start)</start>\n            <end>\(max(start + 1, end))</end>\n            <in>\(sourceStart)</in>\n            <out>\(sourceStart + sourceDuration)</out>\n"
-                    xml += "            <sourcetrack><mediatype>\(kind)</mediatype><trackindex>\(track.index + 1)</trackindex></sourcetrack>\n"
+                    xml += "            <sourcetrack><mediatype>\(kind)</mediatype><trackindex>1</trackindex></sourcetrack>\n"
                     xml += "            <file id=\"file_\(media.id)\"><name>\(xmlEscape(media.name))</name><duration>\(mediaDuration)</duration>\(mediaFileRateXML)<pathurl>\(xmlEscape(URL(fileURLWithPath: media.path).absoluteString))</pathurl></file>\n"
                     if let linkID = clip.linkID, let linked = project.clips.first(where: { $0.id != clip.id && $0.linkID == linkID }) {
                         let linkedKind = linked.kind == .audio ? "audio" : "video"

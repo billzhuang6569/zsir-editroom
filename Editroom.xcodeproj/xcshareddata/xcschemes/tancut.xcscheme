@@ -11,8 +11,8 @@
             <BuildableReference
                BuildableIdentifier="primary"
                BlueprintIdentifier="CA0000000000000000000006"
-               BuildableName="zsir-editroom.app"
-               BlueprintName="zsir-editroom"
+               BuildableName="Tan Cut.app"
+               BlueprintName="tancut"
                ReferencedContainer="container:Editroom.xcodeproj"/>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -28,8 +28,8 @@
          <BuildableReference
             BuildableIdentifier="primary"
             BlueprintIdentifier="CA0000000000000000000006"
-            BuildableName="zsir-editroom.app"
-            BlueprintName="zsir-editroom"
+            BuildableName="Tan Cut.app"
+            BlueprintName="tancut"
             ReferencedContainer="container:Editroom.xcodeproj"/>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -39,8 +39,8 @@
          <BuildableReference
             BuildableIdentifier="primary"
             BlueprintIdentifier="CA0000000000000000000006"
-            BuildableName="zsir-editroom.app"
-            BlueprintName="zsir-editroom"
+            BuildableName="Tan Cut.app"
+            BlueprintName="tancut"
             ReferencedContainer="container:Editroom.xcodeproj"/>
       </BuildableProductRunnable>
    </ProfileAction>

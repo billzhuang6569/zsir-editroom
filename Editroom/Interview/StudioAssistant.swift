@@ -52,7 +52,7 @@ extension EditorModel {
 /// The host limits capabilities based on explicit user verbs. The Skill chooses
 /// one permitted action or asks a question. Success is based on the actual receipt.
 struct StudioIntent {
-    enum Action:String {
+    enum Action:String,CaseIterable {
         case append = "append_marked_source", gain = "adjust_gain", recognize = "recognize_captions"
         case translate = "translate_captions", revise = "revise_translation", style = "style_captions"
         case inspect = "inspect_timeline"

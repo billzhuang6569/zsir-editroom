@@ -44,7 +44,7 @@ extension SelfTest {
 @MainActor
 enum SpeechComparison {
     static func run(_ args:[String]) async -> Int32 {
-        guard Bundle.main.bundleIdentifier == "com.billzhuang.zsir.editroom.dev",
+        guard Bundle.main.bundleIdentifier == TanCut.bundleID + ".dev",
               !args.contains("--selftest"),args.count == 3 || args.count == 5,
               args[1] == "--send-audio-to-doubao",args.count == 3 || args[3] == "--send-terms" else {
             SelfTest.log("Usage: --compare-speech FILE --send-audio-to-doubao NEW_DIRECTORY [--send-terms TERM_FILE]")

@@ -4,18 +4,44 @@ struct TimelinePanel: View {
     @ObservedObject var model: EditorModel
 
     var body: some View {
+        TimelineWorkspace(model: model, session: model.interview)
+    }
+}
+
+private struct TimelineWorkspace: View {
+    @ObservedObject var model: EditorModel
+    @ObservedObject var session: InterviewSession
+    @State private var agentDetailsVisible = false
+
+    var body: some View {
+        let lane = session.visibleLane(on: model)
+        let hasLane = lane != nil
         VStack(spacing: 0) {
             TimelineToolbar(model: model)
             Hairline()
             HStack(spacing: 0) {
-                TrackHeaders(model: model, view: model.view)
+                TrackHeaders(model: model, view: model.view, hasAgentLane: hasLane, closeAgentLane: session.clearAgentLane)
                     .frame(width: TimelineLayout.headerWidth(model))
                 Hairline(vertical: true)
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        TimelineCanvasView(model: model)
+                        TimelineCanvasView(model: model, hasAgentLane: hasLane) {
+                            guard agentDetailsVisible else { return false }
+                            agentDetailsVisible = false
+                            return true
+                        }
                             .clipped()
-                        RowScaleBar(model: model, view: model.view)
+                            .overlay(alignment: .topLeading) {
+                                if let lane {
+                                    AgentLaneOverlay(lane: lane, view: model.view, fps: model.project.fps,
+                                                     detailsVisible: $agentDetailsVisible) { frame in
+                                        guard session.visibleLane(on: model) == lane else { return }
+                                        session.locateLane(frame: frame, on: model)
+                                    }
+                                    .offset(y: TimelineLayout.ruler)
+                                }
+                            }
+                        RowScaleBar(model: model, view: model.view, hasAgentLane: hasLane)
                             .frame(width: RangeBarStyle.thickness)
                     }
                     HStack(spacing: 0) {
@@ -27,6 +53,10 @@ struct TimelinePanel: View {
             }
         }
         .background(Theme.bg)
+        .onChange(of: hasLane) { _, visible in
+            if !visible { agentDetailsVisible = false }
+            model.clampView()
+        }
         .simultaneousGesture(TapGesture().onEnded {
             // Toolbar and header buttons do not normally accept keyboard focus.
             if let canvas = model.timelineCanvas, let window = canvas.window,
@@ -397,12 +427,13 @@ struct ZoomScrollBar: View {
 struct RowScaleBar: View {
     @ObservedObject var model: EditorModel
     @ObservedObject var view: TimelineViewState
+    var hasAgentLane = false
     @State private var drag: BarDrag?
     @State private var hot: Int?
 
     var body: some View {
         GeometryReader { geo in
-            let top = TimelineLayout.ruler
+            let top = TimelineLayout.trackTop(hasAgentLane: hasAgentLane)
             let h = max(1, geo.size.height - top)
             let minLen = RangeBarStyle.handle * 2 + 6
             let world = model.rowsWorld
@@ -478,10 +509,12 @@ struct RowScaleBar: View {
 struct TrackHeaders: View {
     @ObservedObject var model: EditorModel
     @ObservedObject var view: TimelineViewState
+    var hasAgentLane = false
+    var closeAgentLane: () -> Void = {}
 
     var body: some View {
         let layout = TimelineLayout(project: model.project, rowHeight: view.rowHeight)
-        let ruler = TimelineLayout.ruler
+        let trackTop = TimelineLayout.trackTop(hasAgentLane: hasAgentLane)
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 ForEach(layout.rows, id: \.track.id) { row in
@@ -489,24 +522,30 @@ struct TrackHeaders: View {
                                 label: (row.track.kind == .video ? "V" : "A") + "\(row.index + 1)",
                                 canDelete: model.project.tracks(row.track.kind).count > 1)
                         .frame(width: TimelineLayout.headerWidth(model), height: row.height)
-                        .offset(y: ruler + row.y - view.scrollY)
+                        .offset(y: trackTop + row.y - view.scrollY)
                 }
                 ForEach(layout.captionRows) { row in
                     CaptionHeader(model:model,track:row.track,index:row.index)
                         .frame(width: TimelineLayout.headerWidth(model), height: TimelineLayout.captionRow)
-                        .offset(y: ruler + row.y - view.scrollY)
+                        .offset(y: trackTop + row.y - view.scrollY)
                 }
                 AddTrackButton(label: ui("视频","Video")) { model.addTrack(.video) }
                     .frame(width: TimelineLayout.headerWidth(model), height: TimelineLayout.zone)
-                    .offset(y: ruler + layout.videoZoneY - view.scrollY)
+                    .offset(y: trackTop + layout.videoZoneY - view.scrollY)
                 AddTrackButton(label: ui("音频","Audio")) { model.addTrack(.audio) }
                     .frame(width: TimelineLayout.headerWidth(model), height: TimelineLayout.zone)
-                    .offset(y: ruler + layout.audioZoneY - view.scrollY)
+                    .offset(y: trackTop + layout.audioZoneY - view.scrollY)
 
                 // Corner above the headers, level with the ruler.
                 Theme.panel
-                    .frame(width: TimelineLayout.headerWidth(model), height: ruler)
+                    .frame(width: TimelineLayout.headerWidth(model), height: TimelineLayout.ruler)
                     .overlay(Hairline(), alignment: .bottom)
+
+                if hasAgentLane {
+                    AgentLaneHeader(close: closeAgentLane)
+                        .frame(width: TimelineLayout.headerWidth(model), height: TimelineLayout.agentRow)
+                        .offset(y: TimelineLayout.ruler)
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()

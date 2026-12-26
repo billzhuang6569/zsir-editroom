@@ -12,7 +12,7 @@ struct CaptionDelivery {
     }
     struct Manifest:Codable {
         var schema = "zsir.subtitle-overlay.v2"
-        var layout = "editroom.caption-stack.v1"
+        var layout = "tancut.caption-stack.v1"
         let frames:Int64
         let tracks:[Lane]
         let losses:[String]
@@ -23,7 +23,7 @@ struct CaptionDelivery {
     var count:Int { lanes.reduce(0) { $0+$1.manifest.cues.count } }
 
     @MainActor init(_ p:Project,model:EditorModel,tracks:[UUID]? = nil,clips:Set<UUID> = []) throws {
-        try self.init(p,projectID:model.cutStamp.projectID,tracks:tracks,clips:clips) { model.media.transcript($0.id) }
+        try self.init(p,projectID:model.cutStamp.projectID,tracks:tracks,clips:clips) { model.media.transcript($0.id, audioStreamID: $0.audioStreamID) }
     }
     @MainActor init(_ p:Project,projectID:String,tracks:[UUID]? = nil,clips:Set<UUID> = [],
                     transcript:(MediaAsset)->Transcript?) throws {

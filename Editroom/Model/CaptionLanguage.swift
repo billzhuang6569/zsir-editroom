@@ -178,7 +178,7 @@ enum CaptionService:String,CaseIterable {
         switch self {
         case .device: return ui("音频留在本机。","Audio stays on this Mac.")
         case .flash: return ui("音频发给豆包，视频和整篇参考稿留在本机。","Doubao receives the audio. Video and full scripts stay on this Mac.")
-        case .bridge: return ui("豆包从你的存储服务读取音频。识别结束后，剪辑室会请求删除并核对结果。","Doubao reads audio from your storage. After transcription, Editroom requests and verifies deletion.")
+        case .bridge: return ui("豆包从你的存储服务读取音频。识别结束后，Tan Cut：探咔会请求删除并核对结果。","Doubao reads audio from your storage. After transcription, Tan Cut：探咔 requests and verifies deletion.")
         }
     }
 }
@@ -196,7 +196,7 @@ struct CaptionReference: Equatable {
     var allowTerms = false
     var allowReview = false
     static let maximum = 200_000
-    static let builtins = ["Claude Code","Final Cut Pro","DaVinci Resolve","Adobe Premiere Pro","OpenAI","SkillHub","TanCool","ChatGPT","Codex CLI","Mac Dev","zsir-editroom","Agent","MCP"]
+    static let builtins = ["Claude Code","Final Cut Pro","DaVinci Resolve","Adobe Premiere Pro","OpenAI","SkillHub","TanCool","ChatGPT","Codex CLI","Mac Dev","Tan Cut：探咔","Agent","MCP"]
     /// Apple's name tagger can miss an unquoted product name consisting of
     /// ordinary Mandarin words. Prefer recurring adjacent phrases with a noun
     /// at the start and varied context. Speech can also have verb compounds:

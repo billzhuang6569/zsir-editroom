@@ -139,7 +139,11 @@ final class ContentSession: ObservableObject {
                 return
             }
             model.browser.stop()
-            let item = AVPlayerItem(url: asset.url)
+            guard let runtime = model.media.runtimes[id],
+                  let item = SourceAudioPlayback.item(runtime, streamID: asset.audioStreamID, duration: asset.duration) else {
+                message = ui("所选音轨不可用","The selected audio stream is unavailable.")
+                return
+            }
             item.forwardPlaybackEndTime = CMTime(seconds: s.end, preferredTimescale: 60000)
             let av = AVPlayer(playerItem: item)
             if TestRuntime.silent { av.isMuted = true }
@@ -179,12 +183,20 @@ extension EditorModel {
     /// During a reopen the transcript can be on disk before AVFoundation has
     /// restored the audio runtime. Both inspectors must see the same words.
     func contentTranscript(_ asset: MediaAsset) -> Transcript? {
-        media.transcript(asset.id) ?? Transcripts.shared.transcript(for:asset.url)
+        media.transcript(asset.id, audioStreamID:asset.audioStreamID) ?? Transcripts.shared.transcript(for:asset.url, audioStreamID:asset.audioStreamID)
     }
 
     func contentDocument(_ id: UUID?, project p: Project? = nil) -> ContentDocument {
-        let sheet = p == nil ? project.asset(id).map { sourceSheet($0).0 } : nil
-        return ContentDocument(p ?? project, assetID:id, sourceSheet:sheet, transcript:contentTranscript)
+        let document = p ?? project
+        // Live and proposed edits must resolve an omitted clip stream as the
+        // first stream. Only the usage marks depend on the new trim points.
+        let sheet = document.asset(id).map { asset in
+            sourceCaptionCache.resolve(asset,in:document,raw:contentTranscript(asset),
+                firstStream:media.runtimes[asset.id]?.audioStreams.first?.id).0
+        }
+        return ContentDocument(document, assetID:id, sourceSheet:sheet, streamSheet:{ [self] in
+            sourceAudioEdition(for:$0,in:document)?.captions
+        }, transcript:contentTranscript)
     }
 
     func refreshContent() {

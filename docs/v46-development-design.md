@@ -1,4 +1,4 @@
-# zsir-editroom v46 开发设计 · 本机 Agent 剪辑闭环
+# Tan Cut：探咔 v46 开发设计 · 本机 Agent 剪辑闭环
 
 状态：定稿（合并稿）· 2026-12-22 · 修订 2（同日）：按产品决定，外部 AI 连接后可直接实时编辑时间线，不设逐次确认
 基线：分支 `codex/p1-feishu-highlight`，HEAD `f7315d0`，工作区 Mac Dev v45（含未提交改动）
@@ -48,7 +48,7 @@
 | 做（v46） | 不做（v46） |
 |---|---|
 | 本机 CLI 连接自检与 Skill 加载自检（A0） | 第二个运行器、Cage 等隔离运行器适配 |
-| 采访剪辑 Skill `zsir-edit-master` | 个性化风格学习、跨项目示例 |
+| 采访剪辑 Skill `tancut-edit-master` | 个性化风格学习、跨项目示例 |
 | 提案制剪辑：`CutDraft` 协议 + 编译器 + 预听 + 应用 + 回执 + 撤回 | 通用撤销树、跨设备协作 |
 | 外部 Agent 实时编辑：连上即可改，不设逐次确认 | 审批弹窗、逐次确认、按项目开关 |
 | 修订号、幂等、持久回执、对象锁与保护 | 多客户端并发写入的合并（串行执行即可） |
@@ -102,7 +102,7 @@
 | 多机位 | 【已有·最小】 | `MediaUnderstanding/MulticamSync*.swift`、`MCPTools` | 只有铺轨，无切角/嵌套 |
 | 三家交接 | 【部分验证】 | `Handoff/`、`Engine/FCPXMLExporter.swift` | 单片段合成夹具；OTIO/xmeml 丢标题/纯色；无 OTIO 导入 |
 | Agent / MCP | 【已有·可靠性未达标】 | `MCP/`、`Magic/`、`UI/AgentChatPopover.swift` | 无认证/作用域/修订/幂等/持久回执；两条写路径不一致 |
-| `zsir-edit-master`、选择表、修订账本 | 【仅文档】 | `docs/agent-first/` | 无代码 |
+| `tancut-edit-master`、选择表、修订账本 | 【仅文档】 | `docs/agent-first/` | 无代码 |
 
 ### 2.2 必须修复的代码事实（v46 直接改造点）
 
@@ -113,7 +113,7 @@
 5. `ContentDocument.Word.id = "\(owner):\(source.bitPattern)"`；`contentStyles` 以此作 key；`captionFixes` 按文件 + 起点。
 6. `MagicAgent.finish`：`edits` 非空时，非零退出或 `failure` 也会走到 `reveal()`，部分编辑落库。
 7. `MCP/ContentTools.swift` `apply_content_edit`：只校验 `plan_id + confirm + plan.base == p`，单计划、内存态。
-8. `AgentConnect`：把 `zsir-editroom` 注册到用户级 `claude mcp add --scope user`、`~/.codex/config.toml`、Antigravity 配置和 Claude 扩展。
+8. `AgentConnect`：把 `tancut` 注册到用户级 `claude mcp add --scope user`、`~/.codex/config.toml`、Antigravity 配置和 Claude 扩展。
 9. `ZsirNLEExporters`：OTIO 对无资产 clip 输出 `Gap`；xmeml 跳过无资产 clip；字幕不进入交换文件；`verify_handoff` 只验 ID 与时间。
 10. `TimelineImporter`：只收 `fcpxml / xml / xmeml / drt`；不读稳定 ID；无 OTIO。
 11. `Project` / `Clip` 时间为 `Double` 秒；`snapFrame` 四舍五入到帧；`Track.locked` 是唯一的锁（无片段锁、无字幕锁）。
@@ -242,7 +242,7 @@
 ┌───────────────┴───────────────────────────────────────────────────────┐
 │ Agent 层（v46 新增 Editroom/Agent/）                                    │
 │   AgentSession（会话、作者） · Identity（TokenID / occurrenceID / 指纹）  │
-│   SkillBundle（zsir-edit-master 包、摘要、注入） · AgentEvents（事件归一） │
+│   SkillBundle（tancut-edit-master 包、摘要、注入） · AgentEvents（事件归一） │
 └───────────────▲───────────────────────────────────────────────────────┘
                 │
 ┌───────────────┴───────────────────────────────────────────────────────┐
@@ -260,10 +260,10 @@
 | `Editroom/Agent/Identity.swift` | `AssetFingerprint`（大小 + 头尾 1 MiB SHA-256）；`transcriptRevision`（词文本 + 时间哈希）；`TokenID`；`occurrenceID`；`contentStyles` 迁移 |
 | `Editroom/Agent/CutDraft.swift` | `CutDraft`、`CutBlock`、`TimelinePlan`、`CutDraftCompiler`、`CutDraftStore`（草稿 CRUD、版本、锁） |
 | `Editroom/Agent/AgentEvents.swift` | CLI 输出归一事件、超时、取消、进程树清理 |
-| `Editroom/Agent/SkillBundle.swift` | 读取 `Resources/zsir-edit-master/`、校验摘要、按模式装配注入文本、记录版本 |
+| `Editroom/Agent/SkillBundle.swift` | 读取 `Resources/tancut-edit-master/`、校验摘要、按模式装配注入文本、记录版本 |
 | `Editroom/Agent/AgentTools.swift` | v46 高层工具（见 §6）实现；复用 `MCPTools` 的 `assetArg / clipArg / trackArg / json` 等 |
 | `Editroom/UI/CutDraftPanel.swift` | 草稿列表、逐段原话/来源/时间码、差异、时长、警告、锁定、试听、应用/拒绝按钮 |
-| `Editroom/Resources/zsir-edit-master/` | Skill 源目录（见 §8），构建时复制进 App 资源，只读 |
+| `Editroom/Resources/tancut-edit-master/` | Skill 源目录（见 §8），构建时复制进 App 资源，只读 |
 | `Editroom/MCP/MCPServer.swift`（改） | 会话表、作者归属、Host/Origin 检查；工具列表按连接裁剪（不设权限档） |
 | `Editroom/MCP/MCPTools.swift`（改） | 旧写工具迁入 `applyTransaction`；`perform` 区分 draft / transaction；错误信封 |
 | `Editroom/Model/EditorModel.swift`（改） | `applyTransaction`、`revision`、`undo/redo` 与 `RoundAction` 协调、`SavedDocument.zsir` 读写 |
@@ -319,7 +319,7 @@ RoundAction:  applied ──(undo_round / ⌘Z)──▶ undone ──(redo)─�
 
 ### 4.5 并发与临界区
 
-- 全局串行：`Editroom` 主线程 + 一个 `AgentWriteQueue`；所有事务在 `@MainActor` 上执行，不跨 await。
+- 全局串行：Tan Cut：探咔主线程 + 一个 `AgentWriteQueue`；所有事务在 `@MainActor` 上执行，不跨 await。
 - 校验（修订、锁、离线、去重键）与提交在同一临界区内完成；**不在校验与提交之间等待模型或磁盘 I/O**（磁盘写用原子替换，失败按 §4.3 回滚）。
 - 外部写调用与 UI 编辑串行执行：谁先进入临界区谁先应用。实时编辑总是基于最新状态；`apply_cut_draft` 因草稿带 `baseRevision`，过期返回 `stale`。
 - 预览期间允许用户手改；手改自动使相应草稿/候选失效（`stale`），应用时再核。
@@ -568,7 +568,7 @@ struct SearchResultSet: Codable, Equatable {
 | `zsir`（projectID、revisions、receipts、drafts、rounds、locks、notes） | `.room` 的 `SavedDocument.zsir` | 未知键忽略；旧版本保存会丢失，保存前提示另存 |
 | `MediaAsset.fingerprint`、`Clip.locked`、`CaptionTrack.locks` | `Project` 内可选字段 | 可选解码 |
 | sidecar | `.zsir.json`（保存时生成，可重建） | 旧 sidecar 读取失败不覆盖 |
-| 技能包 | App 资源 `Resources/zsir-edit-master/` | 只读，带 `manifest.json`（版本、摘要） |
+| 技能包 | App 资源 `Resources/tancut-edit-master/` | 只读，带 `manifest.json`（版本、摘要） |
 
 - 数据升级先在副本验证；旧工程只读打开不自动改写；首次显式保存时建立映射。
 - 未另存项目走现有恢复文档，不擅自另存。
@@ -692,12 +692,12 @@ struct SearchResultSet: Codable, Equatable {
 
 ---
 
-## 8. `zsir-edit-master` Skill 设计
+## 8. `tancut-edit-master` Skill 设计
 
 ### 8.1 包结构（随 App 只读资源）
 
 ```text
-zsir-edit-master/
+tancut-edit-master/
   manifest.json          # name, version, protocolVersion, digest, files[]
   SKILL.md               # 入口：任务分类、交付边界、两档模式说明
   references/
@@ -705,14 +705,14 @@ zsir-edit-master/
     interview.md         # 问答、取舍、改口、保护词、顺序
     pacing.md            # 接缝判断、试听与风险
     revision-review.md   # 局部追改、查错、中断恢复
-    editroom.md          # 限域 MCP 动作与字段映射
+    tancut.md          # 限域 MCP 动作与字段映射
 ```
 
 入口元数据：
 
 ```yaml
 ---
-name: zsir-edit-master
+name: tancut-edit-master
 description: 在已连接的剪辑工程检索采访原话、按文稿编排口播、处理改口和气口、追改局部短版或核查剪点。只问建议时止于建议，只有明确要求做片才准备草稿。
 ---
 ```
@@ -720,7 +720,7 @@ description: 在已连接的剪辑工程检索采访原话、按文稿编排口�
 ### 8.2 注入方式
 
 - 内置会话（App 启动 CLI）：宿主显式注入整套 v46 采访规则（`SKILL.md` + 五份 references + 工具契约）。**不做意图分类器，也不设权限开关**；用户说"只查不改"时模型按 Skill 的查询规则行动，用户要求做片时按编辑规则行动。
-- 外部会话：通过 MCP `prompts/list`、`prompts/get` 与 `resources/read`（`editroom://skill/zsir-edit-master/…`）暴露同一包；客户端自行读取。工具本身不做权限裁剪。
+- 外部会话：通过 MCP `prompts/list`、`prompts/get` 与 `resources/read`（`tancut://skill/tancut-edit-master/…`）暴露同一包；客户端自行读取。工具本身不做权限裁剪。
 - 替换 `MagicAgent.brief` 中与采访规则冲突的指令（例如"强行闭合间隔""自动补音乐"）；采访模式使用 Skill 文本。
 - 不把客户文件路径、仓库内容或用户目录交给 CLI；Skill 内不放登录信息或旧 SkillHub 入口。
 
@@ -749,7 +749,7 @@ description: 在已连接的剪辑工程检索采访原话、按文稿编排口�
 - 受影响接缝的旧试听确认失效，未复听不可提交。
 - 已提交后先比对真实时间线修订，不一致拒绝旧补丁并展示差异。
 
-**工具契约**（editroom.md）
+**工具契约**（tancut.md）
 - 只用 §6.1 的工具；只交 `occurrenceID / tokenID / 毫秒意图 / reason`；不交路径、秒数、帧号。
 - 用户只说"查 / 看 / 建议"时不改时间线；用户要求做片时，可建草稿、预听、追改，并在用户认可后 `apply_cut_draft` 落版。模型不能自己声明"用户同意"。
 - 模型不能签发许可、修改保护清单、声明验收通过、填试听状态。
@@ -796,7 +796,7 @@ description: 在已连接的剪辑工程检索采访原话、按文稿编排口�
 | **W2 修订、事务、回执** | 每时间线修订号；幂等；持久回执；轮次撤回；⌘Z 协调；锁 | `RevisionLedger`、`EditTransaction`、`ZsirDocumentState`、`ObjectLock`、`EditorModel` 改造 | — | 同 `operationID` 重放返回原回执；异请求拒绝；过期 `stale`；重开后 `undo_round` 可用；手改后 `undo_round` 拒绝；回读不符标 `pending_recovery` 且禁写；⌘Z 后再撤回/撤回后重做/编辑后撤回/重开撤回全过 |
 | **W3 身份层** | 内容寻址 TokenID；transcriptRevision；指纹；contentStyles 迁移 | `Identity.swift`、`ContentDocument` 改 ID、`Captions`/`ContentSession` 接入 | — | 重开 TokenID 不变；重转写未变词 ID 不变；改字词新版本；旧工程首次保存迁移不丢格式，歧义不迁；代理与原片同源身份 |
 | **W4 CutDraft 协议与编译** | 草稿 CRUD、编译器、预听、应用、拒绝、撤回 | `CutDraft.swift`、`AgentTools.swift`、`CutDraftPanel.swift`、新时间线创建事务 | W2, W3 | 两次编译 digest 一致；30/30000÷1001 边界正确；`revise` 只改目标段；`apply_cut_draft` 新建时间线且原时间线哈希不变；重试不新建第二条；预览不入历史并恢复播放头 |
-| **W5 Skill 包与注入** | `zsir-edit-master` 包、摘要、注入、MCP prompts/resources、A0 金丝雀 | `SkillBundle.swift`、`Resources/zsir-edit-master/`、`MagicAgent` 注入、`MCPServer` prompts | W1 | 金丝雀通过；缺包/坏摘要无法建采访草稿；用户说"只查"时不改工程；收据含版本与摘要；S1–S6 通过 |
+| **W5 Skill 包与注入** | `tancut-edit-master` 包、摘要、注入、MCP prompts/resources、A0 金丝雀 | `SkillBundle.swift`、`Resources/tancut-edit-master/`、`MagicAgent` 注入、`MCPServer` prompts | W1 | 金丝雀通过；缺包/坏摘要无法建采访草稿；用户说"只查"时不改工程；收据含版本与摘要；S1–S6 通过 |
 | **W6 转写加固** | 豆包真实链路；本地回退；`transcriptRevision`；词界量测 | `ASR/` 实机验收、`Transcripts` 接入、量测脚本 | — | 至少 1 条真实采访转写并安装词级结果；词界误差报表（中位数 ≤2 帧，超阈标出）；重识别不覆盖人工修正 |
 | **W7 内容工作台草稿模式** | 收进草稿、草稿面板、重排/移除/锁定、剪掉对应音画（进草稿） | `ContentWorkspace`、`ContentSession`、`CutDraftPanel` 接入 | W3, W4 | B1–B5 通过；普通删除键不删音画；改字只改字幕；伪时间禁止；时间线选段保存静音/可见/链接 |
 | **W8 分段检索** | `search_segments`；项目内笔记；证据区间 | `AgentTools`、检索索引（SQLite FTS5）、`MediaNotes` 迁移 | W3 | 20 题检索记录；改路径同内容不丢笔记；同路径换文件旧证据失效；跨时间线已用统计一致 |
@@ -908,11 +908,11 @@ description: 在已连接的剪辑工程检索采访原话、按文稿编排口�
 
 | 来源 | 已有实现 | 迁移决定 |
 |---|---|---|
-| zsir-editroom 现有代码 | `MagicAgent`、`MCPDraft`、`MagicShow`、`ContentSession`、`ContentDocument`、`LibraryBook`、`MulticamSyncPlanner`、`BreathCutPlanner`、`FeishuHighlightMatcher`、`ZsirNLEExporters`、`ZsirNLEReadbackVerifier`、`TimelineImporter`、ProseMirror | 增量改造；不新增运行时依赖；复用现有播放内核与保存 |
+| Tan Cut：探咔 现有代码 | `MagicAgent`、`MCPDraft`、`MagicShow`、`ContentSession`、`ContentDocument`、`LibraryBook`、`MulticamSyncPlanner`、`BreathCutPlanner`、`FeishuHighlightMatcher`、`ZsirNLEExporters`、`ZsirNLEReadbackVerifier`、`TimelineImporter`、ProseMirror | 增量改造；不新增运行时依赖；复用现有播放内核与保存 |
 | zsir-cut `packages/app-host/src` | `agent-management.ts`、`agents.ts`、`agent-context.ts`、`agent-events.ts`、`permissions.ts` 及测试 | 移植能力探测、非交互调用、结构化上下文、按轮事件与权限测试；按当前项目和 slot，不取 `timelines[0]` |
 | zsir-cut `packages/core/src` | `project/store.ts` 的 `findIdempotentWrite` 与日志；`session.ts` 审阅摘要；`batch.ts`；`rational.ts`；`project/time-map.ts`；`projection.ts` | 用作 W2 幂等、W4 时间映射与字幕投影的 Swift 行为参考与跨实现测试向量 |
 | zsir-cut `packages/exporters/src` | `index.ts`、`otio.ts`、`xmeml.ts`、损失报告制度 | 借普通片段导出、预检与确定性样例；不宣称三家多机位往返 |
-| davinci-edit-master | 原话检索、决策表、接缝试听、源映射、分批回读 | 提炼为 Skill 规则与反例；首版只做 Editroom 原生执行 |
+| davinci-edit-master | 原话检索、决策表、接缝试听、源映射、分批回读 | 提炼为 Skill 规则与反例；首版只做 Tan Cut 原生执行 |
 | TanCool（后续） | 时间备注、标签观察版本、片段引用、受限本机 CLI | v46 只借证据区间与版本字段设计；不做桥接 |
 | OpenTimelineIO（可选） | OTIO 校验 | 引入时记录 Apache-2.0 许可证 |
 | 上游 Editroom | 底座与 MIT | 保留许可证与 FFmpeg LGPL 说明 |
@@ -944,7 +944,7 @@ description: 在已连接的剪辑工程检索采访原话、按文稿编排口�
 
 ## 附录 B 文件改动地图（建议）
 
-- 新增：`Editroom/Agent/{AgentSession,RevisionLedger,Identity,CutDraft,AgentEvents,SkillBundle,AgentTools}.swift`；`Editroom/UI/CutDraftPanel.swift`；`Editroom/Resources/zsir-edit-master/`。
+- 新增：`Editroom/Agent/{AgentSession,RevisionLedger,Identity,CutDraft,AgentEvents,SkillBundle,AgentTools}.swift`；`Editroom/UI/CutDraftPanel.swift`；`Editroom/Resources/tancut-edit-master/`。
 - 修改：`MCP/MCPServer.swift`、`MCP/MCPTools.swift`、`MCP/ContentTools.swift`、`Magic/MagicAgent.swift`、`Magic/MCPDraft.swift`、`Model/EditorModel.swift`、`Model/Project.swift`、`Model/Captions.swift`、`Model/ContentDocument.swift`、`Model/ContentSession.swift`、`UI/ContentWorkspace.swift`、`Handoff/{ZsirNLEExporters,ZsirNLEReadback,TimelineImporter}.swift`。
 - 测试：`Editroom/App/SelfTest.swift`、`Editroom/App/ContentSelfTest.swift`、`scripts/*-selftest.swift`、`scripts/check-content.sh`；新增 `scripts/agent-selftest.sh`（离线确定性）与 `scripts/agent-e2e.md`（真实 CLI 记录模板）。
 

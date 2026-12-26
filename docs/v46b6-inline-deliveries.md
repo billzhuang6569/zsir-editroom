@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.17-dev.46b6 · Build 60 · Apple 芯片 · macOS 14 或更新版本
 
-[本机开发包](../build/mac-dev-v46b6-60/zsir-editroom-1.3.17-dev.46b6-60-arm64.zip) · [校验值](../build/mac-dev-v46b6-60/SHA256SUMS)
+[本机开发包](../build/mac-dev-v46b6-60/) · [校验值](../build/mac-dev-v46b6-60/SHA256SUMS)
 
 [Codex 实际回复](../build/mac-dev-v46b6-60/实测/连续对话.jpg) · [主预览与文稿](../build/mac-dev-v46b6-60/实测/素材与文稿.jpg) · [中文深色栏](../build/mac-dev-v46b6-60/实测/中文窄栏.jpg) · [英文浅色窄栏](../build/mac-dev-v46b6-60/实测/英文窄栏.jpg)
 

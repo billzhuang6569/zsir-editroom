@@ -5,7 +5,7 @@ import Foundation
 enum MulticamSyncRuntime {
     static func fromAssets(reference: MediaAsset, others: [MediaAsset], maximumOffset: Double = 30) async -> MulticamSyncPlan? {
         let sampleRate = 2_000.0
-        guard let ref = await MediaAnalyzer.readMono(reference.url, rate: sampleRate) else { return nil }
+        guard let ref = await MediaAnalyzer.readMono(reference.url, rate:sampleRate, audioStreamID:reference.audioStreamID) else { return nil }
         let limit = Int(sampleRate * 300)
         var loaded: [(UUID, [Float])] = [(reference.id, Array(ref.prefix(limit)))]
         var failures: [MulticamSyncEntry] = []
@@ -14,7 +14,7 @@ enum MulticamSyncRuntime {
                 failures.append(MulticamSyncEntry(assetID: asset.id, offsetSeconds: 0, score: 0, status: "no_audio"))
                 continue
             }
-            if let samples = await MediaAnalyzer.readMono(asset.url, rate: sampleRate) {
+            if let samples = await MediaAnalyzer.readMono(asset.url, rate:sampleRate, audioStreamID:asset.audioStreamID) {
                 loaded.append((asset.id, Array(samples.prefix(limit))))
             } else {
                 failures.append(MulticamSyncEntry(assetID: asset.id, offsetSeconds: 0, score: 0, status: "unreadable_audio"))

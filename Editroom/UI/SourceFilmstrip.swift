@@ -43,7 +43,8 @@ struct SourceShelf: View {
             IconButton(symbol:"arrow.uturn.backward",size:28,help:ui("回到时间线 (Esc)","Return to the timeline (Esc)")) {
                 model.finishSourceReview()
             }
-            if width > 355 {
+            AudioStreamMenu(model: model, asset: asset, compact: true).fixedSize()
+            if width > 400 {
                 VStack(alignment:.leading,spacing:1) {
                     HStack(spacing:6) {
                         Text(Timecode.string(r.time,fps:fps))
@@ -298,7 +299,7 @@ final class SourceStripView: NSView, NSDraggingSource {
                 }
             }
         }
-        if let wf = model.media.waveforms[a.id], !wf.peaks.isEmpty {
+        if let wf = model.media.waveform(a.id, audioStreamID: a.audioStreamID), !wf.peaks.isEmpty {
             let base:CGFloat = a.kind == .audio ? band.midY : h-7
             let amplitude:CGFloat = a.kind == .audio ? band.height/2-1 : 6
             NSColor.black.withAlphaComponent(0.46).setFill()

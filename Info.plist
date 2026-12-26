@@ -13,14 +13,14 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>zsir-editroom Project</string>
+			<string>Tan Cut：探咔 Project</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.billzhuang.zsir.editroom.project</string>
+				<string>com.billzhuang.tancut.project</string>
 			</array>
 		</dict>
 		<dict>
@@ -43,7 +43,7 @@
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/billzhuang6569/zsir-editroom/main/appcast.xml</string>
+	<string>https://raw.githubusercontent.com/billzhuang6569/tancut/main/appcast.xml</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
@@ -53,7 +53,7 @@
 				<string>public.content</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>zsir-editroom Project</string>
+			<string>Tan Cut：探咔 Project</string>
 			<key>UTTypeIcons</key>
 			<dict>
 				<key>UTTypeIconBadgeName</key>
@@ -62,7 +62,7 @@
 				<string>ROOM</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.billzhuang.zsir.editroom.project</string>
+			<string>com.billzhuang.tancut.project</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

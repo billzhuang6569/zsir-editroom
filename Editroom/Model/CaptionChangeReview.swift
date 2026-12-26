@@ -3,6 +3,7 @@ import Foundation
 extension RecognitionScope {
     var label:String {
         switch self {
+        case .gap: return ui("疑似漏字幕区间","Suspected caption gap")
         case .source: return ui("整份素材","Entire source")
         case .timeline: return ui("整条时间线 · 当前能听到的声音","Whole timeline · Audible mix")
         case .clips(let ids): return ui("所选 \(ids.count) 个片段的声音","Audio from \(ids.count) selected clips")

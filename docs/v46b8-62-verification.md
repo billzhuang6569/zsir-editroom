@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.19-dev.46b8 · Build 62 · Apple 芯片 · macOS 14 起
 
-[开发包](../build/mac-dev-v46b8-62/zsir-editroom-1.3.19-dev.46b8-62-arm64.zip) · [校验值](../build/mac-dev-v46b8-62/SHA256SUMS) · [验收记录](../build/mac-dev-v46b8-62/实测/验收记录.txt)
+[开发包](../build/mac-dev-v46b8-62/) · [校验值](../build/mac-dev-v46b8-62/SHA256SUMS) · [验收记录](../build/mac-dev-v46b8-62/实测/验收记录.txt)
 
 ## 从这里开始试
 
@@ -41,7 +41,7 @@ Mac Dev 1.3.19-dev.46b8 · Build 62 · Apple 芯片 · macOS 14 起
 从仓库根目录运行。默认使用本地生成的测试视频、内置转写示例和模拟服务，不要求登录。脚本只在显式传入相应参数时访问本机 Agent 的服务。
 
 ```bash
-APP="$PWD/build/mac-dev-v46b8-62/zsir-editroom.app"
+APP="$PWD/build/mac-dev-v46b8-62/Tan Cut.app"
 (cd build/mac-dev-v46b8-62 && shasum -a 256 -c SHA256SUMS)
 codesign --verify --deep --strict "$APP"
 for test in 46a-units 46a content agent-dialog agent-picks inline-workspace reuse; do

@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.15-dev.46b2（54） · Apple 芯片 · 2026-12-22
 
-[下载测试版](../build/mac-dev-v46b2/zsir-editroom-1.3.15-dev.46b2-arm64.zip) · [5 秒无声演示](../build/mac-dev-v46b2/实测/拖动选段.mp4) · [落点截图](../build/mac-dev-v46b2/实测/落点预览.jpg)
+[下载测试版](../build/mac-dev-v46b2/) · [5 秒无声演示](../build/mac-dev-v46b2/实测/拖动选段.mp4) · [落点截图](../build/mac-dev-v46b2/实测/落点预览.jpg)
 
 ## 怎么用
 
@@ -43,5 +43,5 @@ Mac Dev 1.3.15-dev.46b2（54） · Apple 芯片 · 2026-12-22
 构建沿用 Swift 5 模式。已有的系统接口弃用和 Swift 6 并发警告仍在。可在仓库根目录用下面的命令复测拖放。
 
 ```sh
-bash scripts/check-content.sh build/mac-dev-v46b2/zsir-editroom.app -workspaceInspectorWidth 384 -magicEnabled YES -editorLanguage zh
+bash scripts/check-content.sh "build/mac-dev-v46b2/Tan Cut.app" -workspaceInspectorWidth 384 -magicEnabled YES -editorLanguage zh
 ```

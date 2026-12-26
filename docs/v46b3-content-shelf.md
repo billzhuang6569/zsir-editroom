@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.16-dev.46b3（56） · Apple 芯片 · macOS 14 起
 
-[下载实测包](../build/mac-dev-v46b3-56/zsir-editroom-1.3.16-dev.46b3-56-arm64.zip) · [看 12 秒无声演示](../build/mac-dev-v46b3-56/实测/悬挂选段.mp4) · [查看校验值](../build/mac-dev-v46b3-56/SHA256SUMS)
+[下载实测包](../build/mac-dev-v46b3-56/) · [看 12 秒无声演示](../build/mac-dev-v46b3-56/实测/悬挂选段.mp4) · [查看校验值](../build/mac-dev-v46b3-56/SHA256SUMS)
 
 ## 先试一次
 
@@ -68,7 +68,7 @@ Mac Dev 1.3.16-dev.46b3（56） · Apple 芯片 · macOS 14 起
 在仓库根目录逐条执行。默认使用本地合成素材，无须打开项目。
 
 ```bash
-app=build/mac-dev-v46b3-56/zsir-editroom.app
+app="build/mac-dev-v46b3-56/Tan Cut.app"
 bash scripts/check-content.sh "$app" -workspaceInspectorWidth 384 -magicEnabled YES -editorLanguage zh -appearance dark
 bash scripts/check-content.sh "$app" -workspaceInspectorWidth 320 -magicEnabled YES -editorLanguage en -appearance light -AppleShowScrollBars Always
 bash scripts/check-content.sh "$app" -workspaceInspectorWidth 336 -magicEnabled NO -editorLanguage zh -appearance dark

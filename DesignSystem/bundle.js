@@ -387,5 +387,5 @@
     });
     return root
   }
-  window.Editroom=Object.freeze(Object.fromEntries(Object.keys(c).map(key=>[key,opts=>specimen(key,opts)])));
+  window.TanCut=Object.freeze(Object.fromEntries(Object.keys(c).map(key=>[key,opts=>specimen(key,opts)])));
 })();

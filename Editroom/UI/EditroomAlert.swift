@@ -1,9 +1,9 @@
 import AppKit
 
-/// Editroom's alerts: the system's, with dark text on the main button (the one Return presses), which reads
+/// Tan Cut：探咔's alerts: the system's, with dark text on the main button (the one Return presses), which reads
 /// better on its grey than white does. Its colour can't be set here: the system paints it in the accent colour,
 /// which is a mid grey on the dark themes and a light one on Light (Assets › AccentColor).
-final class EditroomAlert: NSAlert {
+final class TanCutAlert: NSAlert {
     @discardableResult
     override func runModal() -> NSApplication.ModalResponse {
         if TestRuntime.background {
@@ -11,7 +11,7 @@ final class EditroomAlert: NSAlert {
             exit(3)
         }
         // Clicks and keys still waiting from before it opened (made while an import kept the app busy, or the
-        // click that brought Editroom to the front) were meant for the window behind it: let go of, rather than
+        // click that brought Tan Cut：探咔 to the front) were meant for the window behind it: let go of, rather than
         // turned away with macOS's beep once the alert is up.
         if let now = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
@@ -20,7 +20,7 @@ final class EditroomAlert: NSAlert {
                                            .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
                                            .keyDown, .keyUp, .scrollWheel], before: now)
         }
-        // Run here rather than by NSAlert, which puts it high on the screen: centred on Editroom's window.
+        // Run here rather than by NSAlert, which puts it high on the screen: centred on Tan Cut：探咔's window.
         guard let parent = Self.appWindow else {
             styleButtons()
             // NSAlert sets its buttons up again as it opens, so they're styled once more once it's showing.
@@ -46,7 +46,7 @@ final class EditroomAlert: NSAlert {
         NSApp.stopModal(withCode: NSApplication.ModalResponse(rawValue: sender.tag))
     }
 
-    /// Editroom's window, the one alerts are centred on.
+    /// Tan Cut：探咔's window, the one alerts are centred on.
     private static var appWindow: NSWindow? {
         if let w = NSApp.mainWindow, w.isVisible { return w }
         return NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
@@ -86,7 +86,7 @@ final class EditroomAlert: NSAlert {
     }
 }
 
-/// A clear window over Editroom's while an alert is up: clicks on it do nothing, without a beep. A window that
+/// A clear window over Tan Cut：探咔's while an alert is up: clicks on it do nothing, without a beep. A window that
 /// works while an alert is up is let have its clicks; any other is beeped at.
 private final class ClickCover: NSPanel {
     private weak var below: NSWindow?

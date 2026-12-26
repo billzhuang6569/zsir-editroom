@@ -1,14 +1,14 @@
-<p align="left"><img src="docs/readme-icon.png" width="108" alt="zsir-editroom icon"></p>
+<p align="left"><img src="assets/app-icon/png/tancut-256.png" width="108" alt="Tan Cut 图标"></p>
 
-# zsir-editroom
+# Tan Cut：探咔
 
-剪辑师的预操作台和跨软件中转站，基于 [Editroom](https://github.com/robbietilton/Editroom) fork 开发。
+面向剪辑师的独立 macOS AI 剪辑工作台，源自开源项目 [Editroom](https://github.com/robbietilton/Editroom)。源码在 [billzhuang6569/tancut](https://github.com/billzhuang6569/tancut)。
 
-zsir-editroom 保留 Editroom 已有的原生 macOS 剪辑交互、时间线、预览、素材库、检查器、快捷键和剪辑手感。它把素材整理、豆包语音转写、字幕校对、Agent 粗剪和三家 NLE 交接能力接在这套成熟体验上。
+Tan Cut：探咔 保留 Editroom 已有的原生 macOS 剪辑交互、时间线、预览、素材库、检查器、快捷键和剪辑手感。它把素材整理、豆包语音转写、字幕校对、Agent 粗剪和三家 NLE 交接能力接在这套成熟体验上。
 
 ## 产品定位
 
-剪辑师在 zsir-editroom 里完成素材理解、字幕和预剪，再回到 Final Cut Pro、DaVinci Resolve 或 Premiere Pro 做最终剪辑、调色、混音、包装和交付。
+剪辑师在 Tan Cut：探咔 里完成素材理解、字幕和预剪，再回到 Final Cut Pro、DaVinci Resolve 或 Premiere Pro 做最终剪辑、调色、混音、包装和交付。
 
 ## 已实现的第一批能力
 
@@ -25,17 +25,17 @@ zsir-editroom 保留 Editroom 已有的原生 macOS 剪辑交互、时间线、�
 
 ## 状态
 
-项目已完成 fork 基线和第一批 P1/P2/P3/P4 代码切片，已具备本地音频安全上传桥接、透明 ProRes 4444 渲染和三种交接格式的稳定 ID 回读报告。Mac Dev `.app` 已在本机通过 LaunchServices 启动，FCPXML fixture 已完成 FCP 和 Resolve 的实机导入检查，Premiere 与完整 Xcode 仍待目标环境验收。产品合同见 [`docs/product-zsir-editroom.md`](docs/product-zsir-editroom.md)，开发清单见 [`docs/plan.md`](docs/plan.md)，验收清单见 [`docs/nle-acceptance.md`](docs/nle-acceptance.md)。
+已具备本地音频安全上传桥接、透明 ProRes 4444 渲染和三种交接格式的稳定 ID 回读报告。Mac Dev `.app` 已在本机通过 LaunchServices 启动，FCPXML fixture 已完成 FCP 和 Resolve 的实机导入检查，Premiere 与完整 Xcode 仍待目标环境验收。产品合同见 [`docs/product-tancut.md`](docs/product-tancut.md)，开发清单见 [`docs/plan.md`](docs/plan.md)，验收清单见 [`docs/nle-acceptance.md`](docs/nle-acceptance.md)。
 
 ## 构建
 
-需要 macOS 14 或更高版本和 Apple Silicon。打开 `Editroom.xcodeproj`，运行 `zsir-editroom` scheme。
+需要 macOS 14 或更高版本和 Apple Silicon。打开 `Editroom.xcodeproj`，运行 `tancut` scheme。
 
 开发模式也可以在没有完整 Xcode 的机器上直接生成标准 `.app` 包：
 
 ```bash
 scripts/build-mac-dev.sh
-open build/mac-dev/zsir-editroom.app
+open "build/mac-dev/Tan Cut.app"
 ```
 
 这个脚本使用本机 macOS SDK 直接编译 Swift 5 源码，生成 Apple Silicon Dev 包，内置 `Vendor/ffmpeg/ffmpeg`，并进行临时 ad-hoc 签名。Sparkle 更新在 Dev 构建中保持关闭，发布构建可重新接入签名更新 feed。

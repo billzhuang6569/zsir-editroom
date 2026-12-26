@@ -1,6 +1,6 @@
 # Mac Dev 46C · Build 66 设置与字幕断句
 
-[Issue #2](https://github.com/billzhuang6569/zsir-editroom/issues/2) · [上轮完整验收表](v46c-64-acceptance.md) · [设计规范](../DESIGN.md)
+[Issue #2](https://github.com/billzhuang6569/tancut/issues/2) · [上轮完整验收表](v46c-64-acceptance.md) · [设计规范](../DESIGN.md)
 
 ## 在哪里设置
 
@@ -12,7 +12,7 @@
 
 原先设置混在助手页。固定左栏让通用、语音转写、快捷键、Agent、更新都能直接找到。主题预览和控件复用工作区配色、字号、描边和系统图标。切换时窗口大小固定。高级存储默认收起，未确认删除的临时音频仍会显示重试入口。
 
-应用识别、MCP、后台对比共用 SpeechSettingsFile。配置明文保存在当前用户的 `~/Library/Application Support/zsir-editroom/Speech/`，目录权限 0700，两个文件分别为 0600，不进入工程或聊天。以当前用户权限运行的其他进程可能读取这些文件。更换自有存储地址前要移除原令牌。不要把密钥写入测试、终端参数或日志。
+应用识别、MCP、后台对比共用 SpeechSettingsFile。配置明文保存在当前用户的 `~/Library/Application Support/tancut/Speech/`，升级安装继续使用现有配置目录，目录权限 0700，两个文件分别为 0600，不进入工程或聊天。以当前用户权限运行的其他进程可能读取这些文件。更换自有存储地址前要移除原令牌。不要把密钥写入测试、终端参数或日志。
 
 ## 没有 Agent 时
 
@@ -44,7 +44,7 @@
 复验在仓库根目录执行。真实采访另行指定，默认不使用个人素材。
 
 ```bash
-APP=build/mac-dev-v46c-66/zsir-editroom.app
+APP="build/mac-dev-v46c-66/Tan Cut.app"
 bash scripts/check-settings.sh "$APP"
 bash scripts/check-46a-units.sh
 for suite in transcript inline-workspace content reuse 46b; do

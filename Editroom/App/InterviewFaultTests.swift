@@ -159,7 +159,19 @@ extension SelfTest {
         let oldHome = agent.home
         agent.home = root
         defer { server.stop(); agent.home = oldHome }
-        try agent.registrations.issue("codex")
+        for client in [AgentApp.chatgpt, .claudeCode] {
+            let prompt = try agent.installationPrompt(for:client)
+            let identity = try String(contentsOf:agent.registrations.file(client.connectionName),encoding:.utf8)
+            let launcher = agent.registrations.folder.deletingLastPathComponent()
+                .appendingPathComponent(client == .chatgpt ? "tancut-mcp" : "claude-code/tancut-mcp")
+            let script = try String(contentsOf:launcher,encoding:.utf8)
+            guard prompt.contains("/bin/sh"),prompt.contains(try CutHash.json([launcher.path])),
+                  prompt.contains("get_context"),!prompt.contains(identity),!script.contains(identity),
+                  script.contains("--from "+client.connectionName),script.contains("TANCUT_CONNECTION") else {
+                throw MCPToolError("Invalid external installation instructions")
+            }
+        }
+        log("DISCOVERY registered Codex and Claude Code launchers, no credential on clipboard")
         let grant = try String(contentsOf:agent.registrations.file("codex"),encoding:.utf8)
         try server.startInteroperabilityTest(m)
         for _ in 0..<125 where server.localEndpoint == nil { try await Task.sleep(for:.milliseconds(25)) }
@@ -171,7 +183,7 @@ extension SelfTest {
             var r = URLRequest(url:url,timeoutInterval:5)
             r.httpMethod = "POST"
             r.setValue("application/json",forHTTPHeaderField:"Content-Type")
-            r.setValue("codex",forHTTPHeaderField:"X-Editroom-From")
+            r.setValue("codex",forHTTPHeaderField:"X-TanCut-From")
             r.setValue("Bearer " + grant,forHTTPHeaderField:"Authorization")
             r.setValue(session,forHTTPHeaderField:"Mcp-Session-Id")
             r.setValue(origin,forHTTPHeaderField:"Origin")
@@ -191,6 +203,46 @@ extension SelfTest {
               let body = context.1["result"] as? [String:Any], body["isError"] as? Bool == false,
               let rows = body["content"] as? [[String:String]], let json = rows.first?["text"],
               json.contains(m.cutStamp.projectID) else { throw MCPToolError("D11 handshake") }
+        func invoke(_ name:String,_ args:[String:Any]) async throws -> [String:Any] {
+            let response = try await post("tools/call",["name":name,"arguments":args])
+            guard let result = response.1["result"] as? [String:Any],result["isError"] as? Bool == false,
+                  let rows = result["content"] as? [[String:String]],let text = rows.first?["text"],
+                  let data = try JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any] else {
+                throw MCPToolError("Discovery transport failed: "+name)
+            }
+            return data
+        }
+        let catalogue = try await post("tools/list",[:])
+        let listed = (catalogue.1["result"] as? [String:Any])?["tools"] as? [[String:Any]] ?? []
+        let tools = AgentDiscoveryReads.tools.union(["present_segments","create_cut_draft"])
+        for entries in [listed,EditingWire.tools] {
+            let names = entries.compactMap { $0["name"] as? String }
+            guard tools.isSubset(of:Set(names)),Set(names).count == names.count else { throw MCPToolError("D11 catalogue mismatch") }
+        }
+        let stamp = m.cutStamp
+        let media = try await invoke("list_media",["offset":0])
+        guard let rows = media["items"] as? [[String:Any]],let source = rows.first?["sourceID"] as? String,
+              source == m.project.assets.first?.id.uuidString else { throw MCPToolError("Discovery catalog mismatch") }
+        let search = try await invoke("search_segments",["scope":"assets","sourceIDs":[source],"query":"降价"])
+        guard let hits = search["items"] as? [[String:Any]], let id = hits.first?["candidateID"] as? String,
+              let result = search["resultSetID"] as? String else { throw MCPToolError("D11 scoped search") }
+        let words = try await invoke("get_content",["candidateID":id,"resultSetID":result])
+        let displayArgs:[String:Any] = ["candidateIDs":[id],"resultSetID":result]
+        // The rejected "apply" above left a built-in conversation open. A remote
+        // presentation cannot replace it. Ending that conversation permits retry.
+        let previous = m.interview.messageID
+        let blockedDisplay = try await post("tools/call",["name":"present_segments","arguments":displayArgs])
+        guard (blockedDisplay.1["result"] as? [String:Any])?["isError"] as? Bool == true,
+              m.interview.messageID == previous, m.interview.board == nil, m.cutStamp == stamp else {
+            throw MCPToolError("MCP overwrote an active conversation")
+        }
+        m.interview.reset()
+        let display = try await invoke("present_segments",displayArgs)
+        let list = try await invoke("read_list",[:])
+        guard (words["total"] as? Int ?? 0) > 0, display["timelineChanged"] as? Bool == false,
+              list["total"] as? Int == 1, m.cutStamp == stamp else { throw MCPToolError("D11 list or evidence mismatch") }
+        m.interview.reset()
+        log("DISCOVERY HTTP tools/list → list_media → asset search → words → presentation → read_list, no edit")
         try agent.registrations.revoke("codex")
         server.revoke("codex")
         let after = try await post("tools/call",call)

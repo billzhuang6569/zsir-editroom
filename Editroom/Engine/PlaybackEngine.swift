@@ -137,7 +137,7 @@ final class PlaybackEngine {
                 var needsSpectral = false
                 for c in tClips {
                     if abs(c.speed - 1) > 1e-6 || c.isRamped { needsSpectral = true }
-                    guard let asset = c.assetID, let rate = media.runtimes[asset]?.audioRate, rate > 0 else { continue }
+                    guard let rate = media.audioRuntime(c)?.audioRate, rate > 0 else { continue }
                     lengths[rate, default: 0] += c.duration
                 }
                 let rate = lengths.max { $0.value < $1.value }.map(\.key).flatMap { (8000...192_000).contains($0) ? $0 : nil } ?? 48000
@@ -270,7 +270,7 @@ final class PlaybackEngine {
             c.captioned = nil
             c.captionTake = nil
             h.combine(c)
-            if let id = c.assetID, let rt = media.runtimes[id] {
+            if let rt = media.audioRuntime(c) {
                 h.combine(ObjectIdentifier(rt))
                 h.combine(rt.reversedAudio != nil)
                 h.combine(rt.enhancedAudio != nil)
@@ -306,6 +306,8 @@ final class PlaybackEngine {
             for vc in project.clips where vc.trackID == voice && vc.kind == .audio {
                 h.combine(vc.start); h.combine(vc.duration); h.combine(vc.sourceStart)
                 h.combine(vc.gainDB); h.combine(vc.fadeIn); h.combine(vc.fadeOut)
+                h.combine(vc.audioStreamID)
+                h.combine(media.audioRuntime(vc).map(ObjectIdentifier.init))
                 h.combine(media.waveform(vc)?.peaks.count ?? 0)
             }
         }
@@ -313,7 +315,7 @@ final class PlaybackEngine {
             c.captioned = nil
             c.captionTake = nil
             h.combine(c)
-            if let id = c.assetID, let rt = media.runtimes[id] {
+            if let rt = media.audioRuntime(c) {
                 h.combine(ObjectIdentifier(rt))
                 h.combine(rt.reversedAudio != nil)
                 h.combine(rt.enhancedAudio != nil)
@@ -358,9 +360,10 @@ final class PlaybackEngine {
             for c in project.captionedClips {
                 h.combine(c.id); h.combine(c.start); h.combine(c.duration); h.combine(c.sourceStart)
                 h.combine(c.speed); h.combine(c.ramp); h.combine(c.reversed)
+                h.combine(c.audioStreamID)
                 h.combine(c.captionTake)
                 h.combine(c.captionSheet); h.combine(c.captionDubs)
-                if c.captionTake == nil, let id = c.assetID, let tr = media.transcript(id) {
+                if c.captionTake == nil, let id = c.assetID, let tr = media.transcript(id, audioStreamID: c.audioStreamID) {
                     h.combine(tr.words.count)
                     h.combine(tr.language)
                 }
@@ -1084,7 +1087,7 @@ final class PlaybackEngine {
     private var lastTaken = 0.0
     private var seekLanded = 0.0
     private var lastHeal = 0.0
-    private static let log = Logger(subsystem: "com.billzhuang.zsir.editroom", category: "playback")
+    private static let log = Logger(subsystem: TanCut.bundleID, category: "playback")
 
     /// Now and then (rarely, after quick jumps made while playing) the frame output stops handing out frames: the
     /// player plays on and the playhead moves, but the viewer keeps the last picture. Seen as the playhead getting
@@ -1167,7 +1170,7 @@ final class PlaybackEngine {
     /// The timeline as the player has it, for compositing scrub frames the same way.
     private var instruction: TimelineInstruction?
     private var renderSize = CGSize(width: 1920, height: 1080)
-    private let scrubQueue = DispatchQueue(label: "editroom.scrub", qos: .userInteractive)
+    private let scrubQueue = DispatchQueue(label: "tancut.scrub", qos: .userInteractive)
     private var scrubBusy = false
     /// The latest scrub frame asked for, waiting for the one being drawn.
     private var scrubNext: (time: Double, pictures: [Int: CIImage], still: CIImage?)?

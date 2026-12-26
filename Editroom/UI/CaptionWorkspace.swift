@@ -534,7 +534,7 @@ struct SourceCaptionWorkspace:View {
 
     var body:some View {
         let (sheet,rows) = model.sourceSheet(asset)
-        let status = transcripts.state(for:asset.url)
+        let status = transcripts.state(for:asset.url,audioStreamID:asset.audioStreamID)
         let waiting = status == .waiting || status == .working
         let silent = asset.kind == .image || (asset.kind == .video && !asset.hasAudio)
         HStack(spacing:6) {
@@ -561,6 +561,7 @@ struct SourceCaptionWorkspace:View {
             }.buttonStyle(.plain).foregroundStyle(Theme.textDim)
                 .help(ui("返回时间线字幕","Back to timeline captions"))
         }.frame(minHeight:28)
+        CaptionCoverageStrip(model:model,source:asset.id,showsReview:rows.isEmpty)
         TranscriptReuseReview(model:model,asset:asset)
         if !rows.isEmpty {
             if sheet.partial {
@@ -568,7 +569,7 @@ struct SourceCaptionWorkspace:View {
                     Text(waiting ? ui("正在转写完整素材…","Transcribing full source…") : ui("仅显示已识别部分","Partial transcript"))
                     Spacer()
                     if !waiting && !model.media.looksOffline(asset) && Transcripts.available && status != .unsupported {
-                        Button(ui("转写完整素材","Transcribe full source")) { transcripts.make(asset.url,soon:true) }
+                        Button(ui("转写完整素材","Transcribe full source")) { transcripts.make(asset.url,soon:true,audioStreamID:asset.audioStreamID) }
                             .controlSize(.small)
                     }
                 }.foregroundStyle(Theme.textDim).font(.system(size: WorkspaceTokens.TypeSize.support))

@@ -25,6 +25,8 @@ struct ContentWorkspace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            CaptionCoverageStrip(model:model,source:doc.assetID,showsReview:true,showsStatus:true,content:doc)
+                .padding(.horizontal,14)
             if doc.words.isEmpty { empty }
             else {
                 toolbar
@@ -37,10 +39,10 @@ struct ContentWorkspace: View {
                     HStack {
                         Text(ui("仅已转写区间","Transcribed ranges only")).foregroundStyle(Theme.textDim)
                         Spacer()
-                        let state = transcripts.state(for: asset.url)
+                        let state = transcripts.state(for: asset.url,audioStreamID:asset.audioStreamID)
                         if state == .working || state == .waiting { Text(ui("正在转写…","Transcribing…")) }
                         else if Transcripts.available && state != .ready {
-                            Button(ui("本机转写完整素材","Transcribe entire source on this Mac")) { transcripts.make(asset.url, soon: true) }
+                            Button(ui("本机转写完整素材","Transcribe entire source on this Mac")) { transcripts.make(asset.url, soon: true,audioStreamID:asset.audioStreamID) }
                         }
                     }.font(.system(size: WorkspaceTokens.TypeSize.micro)).padding(.horizontal, 16).padding(.top, 6)
                 }
@@ -269,13 +271,13 @@ struct ContentWorkspace: View {
                 if a.kind == .image || (a.kind == .video && !a.hasAudio) { Text(ui("这份素材没有声音","This source has no audio")) }
                 else if model.media.looksOffline(a) { Text(ui("请先重新链接素材","Relink the source to continue")) }
                 else {
-                    let status = transcripts.state(for: a.url)
+                    let status = transcripts.state(for: a.url,audioStreamID:a.audioStreamID)
                     if status == .working || status == .waiting { ProgressView(); Text(ui("正在转写素材…","Transcribing source…")) }
                     else if status == .ready { Text(ui("未识别到口播","No speech detected")) }
                     else if !Transcripts.available || status == .unsupported { Text(ui("此设备暂不支持当前语言的本地转写","On-device transcription is unavailable for this language")) }
                     else {
                         Text(status == .failed ? ui("本地转写失败","On-device transcription failed") : ui("这份素材还没有文稿","No transcript for this source yet"))
-                        Button(ui("在本机转写","Transcribe on this Mac")) { transcripts.make(a.url, soon: true) }
+                        Button(ui("在本机转写","Transcribe on this Mac")) { transcripts.make(a.url, soon: true,audioStreamID:a.audioStreamID) }
                     }
                 }
                 Button(ui("查看剪辑线文稿","View timeline transcript")) { pick(nil) }

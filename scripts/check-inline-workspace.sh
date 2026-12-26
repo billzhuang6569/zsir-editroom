@@ -2,12 +2,12 @@
 # All inputs are synthetic. Only --codex allows the local Codex service to see the synthetic prompts.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46c-68/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-72/Tan Cut.app}"
 if [[ $# -gt 0 ]]; then shift; fi
 if [[ $# -eq 1 && "$1" == --codex ]]; then set -- --live-views61
 elif [[ $# -gt 0 ]]; then echo "Usage: check-inline-workspace.sh [app [--codex]]" >&2;exit 2;fi
 codesign --verify --deep --strict "$APP"
-BIN="$APP/Contents/MacOS/zsir-editroom"
+BIN="$APP/Contents/MacOS/tancut"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=size=480x270:rate=30' \

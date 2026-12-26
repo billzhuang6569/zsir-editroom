@@ -200,7 +200,7 @@ extension EditorModel {
     }
 
     func beginSourceDrag(_ ids: [UUID]) -> NSString {
-        let token = "editroom-source:" + UUID().uuidString
+        let token = "tancut-source:" + UUID().uuidString
         let payloads = ids.compactMap { markedPayload(id:$0) }
         browser.frozen = (token, payloads.count == ids.count ? payloads : [], ids, cutStamp)
         dragPayload = nil

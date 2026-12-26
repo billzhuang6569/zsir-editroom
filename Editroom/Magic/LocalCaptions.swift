@@ -27,7 +27,7 @@ enum LocalCaptions {
         let targets = p.unlocked(p.defaultCaptionTargets)
         guard !targets.isEmpty else { return "No one talks in the cut, so there are no captions." }
         for c in p.clips where targets.contains(c.id) {
-            if let id = c.assetID, let url = model.media.soundURL(id) { _ = await Transcripts.shared.ready(url, limit: 60) }
+            if let id = c.assetID, let url = model.media.soundURL(id,audioStreamID:c.audioStreamID) { _ = await Transcripts.shared.ready(url,limit:60,audioStreamID:c.audioStreamID) }
         }
         model.amendLastStep { $0.addCaptions(targets) }
         let count = model.captionBlocks.count

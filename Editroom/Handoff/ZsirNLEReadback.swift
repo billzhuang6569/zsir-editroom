@@ -1,6 +1,6 @@
 import Foundation
 
-/// A stable, machine-readable result of importing an exchange file back into zsir-editroom.
+/// A stable, machine-readable result of importing an exchange file back into Tan Cut：探咔.
 /// The verifier intentionally checks identifiers and frame boundaries only. Native effects and
 /// appearance still require a visual check in the target NLE.
 struct ZsirNLEReadbackTimingMismatch: Codable, Equatable, Hashable {

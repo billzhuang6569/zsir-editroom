@@ -8,6 +8,10 @@ enum CutHash {
     }
     static func text(_ s: String) -> String { bytes(Data(s.utf8)) }
     static func json(_ value: Any) throws -> String {
+        // On macOS the writer raises an Objective-C exception for non-JSON values.
+        guard JSONSerialization.isValidJSONObject(value) else {
+            throw MCPToolError(ui("无法读取剪辑工具返回的数据。","Invalid response from an editing tool."))
+        }
         let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
         return String(decoding: data, as: UTF8.self)
     }
@@ -15,14 +19,14 @@ enum CutHash {
 
 struct InterviewSkill {
     static let files = ["SKILL.md", "interview.md", "studio.md", "selection-v1.schema.json"]
-    static let pin = "982a6e50a9113c50099f70b9fa2e811da9af53d344c6bac84c275392c2d4fc7e"
-    let version = "46B.7"
+    static let pin = "8f2062753403845d4c89bdc01861c7e526828d021ac866ca81269231ba8a111e"
+    let version = "46B.11"
     let instructions: String
     let contents: [String:String]
     let digest: String
 
     static func load(root: URL? = nil) throws -> Self {
-        let dir = root ?? Bundle.main.resourceURL?.appendingPathComponent("zsir-edit-master")
+        let dir = root ?? Bundle.main.resourceURL?.appendingPathComponent("tancut-edit-master")
         var data = Data(), parts = [String]()
         for name in files {
             let url = dir?.appendingPathComponent(name)
@@ -165,7 +169,7 @@ final class InterviewRun {
         defer { close(); process = nil }
         let port = try await listen()
         let fm = FileManager.default
-        let folder = fm.temporaryDirectory.appendingPathComponent("Editroom-\(UUID().uuidString)", isDirectory: true)
+        let folder = fm.temporaryDirectory.appendingPathComponent("tancut-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: folder) }
         if CommandLine.arguments.contains("--selftest") {
@@ -186,14 +190,14 @@ final class InterviewRun {
         p.standardError = stderr
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = cli.deletingLastPathComponent().path + ":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        env["EDITROOM_INTERVIEW_TOKEN"] = bearer
+        env["TANCUT_INTERVIEW_TOKEN"] = bearer
         p.environment = env
         var args = ["exec","--ignore-user-config","--ephemeral","--json","--skip-git-repo-check",
                     "--sandbox","read-only","-C",folder.path, "-c", "approval_policy=\"never\"",
                     "-c","features.shell_tool=false", "-c","model_reasoning_effort=\"low\"",
-                    "-c","mcp_servers.editroom.url=\"http://127.0.0.1:\(port)/mcp\"",
-                    "-c","mcp_servers.editroom.bearer_token_env_var=\"EDITROOM_INTERVIEW_TOKEN\"",
-                    "-c","mcp_servers.editroom.required=true","-c","mcp_servers.editroom.startup_timeout_sec=15"]
+                    "-c","mcp_servers.tancut.url=\"http://127.0.0.1:\(port)/mcp\"",
+                    "-c","mcp_servers.tancut.bearer_token_env_var=\"TANCUT_INTERVIEW_TOKEN\"",
+                    "-c","mcp_servers.tancut.required=true","-c","mcp_servers.tancut.startup_timeout_sec=15"]
         if !model.isEmpty { args += ["-m", model] }
         p.arguments = args + ["-"]
         let brief = Data((instructions + "\n本轮用户请求（原话）：\n" + prompt).utf8)

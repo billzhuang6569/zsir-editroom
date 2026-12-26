@@ -45,8 +45,7 @@ enum MediaAnalyzer {
     static let version = 2
 
     static var folder: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("zsir-editroom/Analysis", isDirectory: true)
+        let dir = TanCut.supportDirectory().appendingPathComponent("Analysis",isDirectory:true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -213,19 +212,19 @@ enum MediaAnalyzer {
 
     // MARK: Music
 
-    static func music(_ url: URL) async -> MusicAnalysis? {
-        let cache = cacheURL(url, kind: "beat")
+    static func music(_ url: URL, audioStreamID: Int32? = nil) async -> MusicAnalysis? {
+        let cache = cacheURL(url, kind: audioStreamID.map { "beat-\($0)" } ?? "beat")
         if let hit: MusicAnalysis = cached(cache) { return hit }
-        guard let samples = await readMono(url, rate: 22050) else { return nil }
+        guard let samples = await readMono(url, rate: 22050, audioStreamID:audioStreamID) else { return nil }
         let result = beats(samples, rate: 22050)
         if let result { store(result, cache) }
         return result
     }
 
     /// The whole file as one channel of floats at `rate`.
-    static func readMono(_ url: URL, rate: Double) async -> [Float]? {
+    static func readMono(_ url: URL, rate: Double, audioStreamID: Int32? = nil) async -> [Float]? {
         let asset = AVURLAsset(url: url)
-        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first(where: { audioStreamID == nil || $0.trackID == audioStreamID }),
               let reader = try? AVAssetReader(asset: asset) else { return nil }
         let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,

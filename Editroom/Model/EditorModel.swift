@@ -77,6 +77,9 @@ final class EditorModel: ObservableObject {
         var presets: [CaptionStylePreset]?
         var sourceCaptions: [UUID:SourceCaptions]?
         var sourceBreaks: [UUID:ContentBreak.Map]?
+        var audioDefaults: [UUID:Int32]
+        var transcriptSources: [UUID:TranscriptSource]?
+        var inactiveSourceAudioEditions: [UUID:[Int32:SourceAudioEdition]]?
     }
     private var histories: [String: TimelineHistory] = [:]
     @Published private(set) var edits = CutLedger()
@@ -101,10 +104,21 @@ final class EditorModel: ObservableObject {
                 if interviewMonitor != nil { stopInterviewPreview() }
                 if oldValue.assets != project.assets || oldValue.folders != project.folders ||
                     oldValue.sourceCaptions != project.sourceCaptions || oldValue.sourceBreaks != project.sourceBreaks ||
-                    oldValue.captionStylePresets != project.captionStylePresets || oldValue.hiddenMedia != project.hiddenMedia {
+                    oldValue.captionStylePresets != project.captionStylePresets || oldValue.hiddenMedia != project.hiddenMedia ||
+                    oldValue.inactiveSourceAudioEditions != project.inactiveSourceAudioEditions {
                     edits.poolRevision += 1
                 }
                 edits.advance(book.current.slot)
+                if !auditionOnly, oldValue.assets != project.assets {
+                    let previous = Self.audioDefaults(in: oldValue)
+                    let current = Self.audioDefaults(in: project)
+                    if previous != current {
+                        for asset in project.assets where previous[asset.id] != current[asset.id] {
+                            guard oldValue.asset(asset.id) != nil, let runtime = media.runtimes[asset.id] else { continue }
+                            transcriptReuse.open(asset, runtime: runtime, importing: false, on: self)
+                        }
+                    }
+                }
             }
             // A track locked (by its lock, undo or an AI app): its clips are let go of, so nothing on it can be changed
             // from the inspector either. Clips on locked tracks can't be picked in the first place.
@@ -645,7 +659,7 @@ final class EditorModel: ObservableObject {
                             }
                             // The AI's fix: the second caption retyped, the third taken out.
                             if blocks.count >= 3 {
-                                let out = try? await MCPTools.call("set_captions", ["edit": [["at": (blocks[1].start + blocks[1].end) / 2, "text": "We made Editroom"],
+                                let out = try? await MCPTools.call("set_captions", ["edit": [["at": (blocks[1].start + blocks[1].end) / 2, "text": "We made Tan Cut：探咔"],
                                                                                             ["at": blocks[2].start + 0.01, "text": ""]]], model: self, client: nil)
                                 let now = self.captionBlocks
                                 log += "CAPTIONS edit via set_captions: \(out == nil ? "failed" : "ok")\n"
@@ -671,7 +685,7 @@ final class EditorModel: ObservableObject {
                             // `--handoff-captions`: with the clips captioned (heard first).
                             if args.contains("--handoff-captions") {
                                 self.addCaptions(to: [])
-                                if let url = self.media.soundURL(a.id) { _ = await Transcripts.shared.ready(url) }
+                                if let url = self.media.soundURL(a.id, audioStreamID: a.audioStreamID) { _ = await Transcripts.shared.ready(url, audioStreamID: a.audioStreamID) }
                                 FileHandle.standardError.write("CAPTIONS \(self.captionBlocks.count)\n".data(using: .utf8)!)
                             }
                             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -806,7 +820,7 @@ final class EditorModel: ObservableObject {
     private var autosaveTimer: Timer?
     private(set) var lastEdit = Date.distantPast
     private var lastRecovered: SavedDocument?
-    private let autosaveQueue = DispatchQueue(label: "editroom.autosave", qos: .utility)
+    private let autosaveQueue = DispatchQueue(label: "tancut.autosave", qos: .utility)
     private var autosaveInFlight = false
 
     deinit {
@@ -815,8 +829,7 @@ final class EditorModel: ObservableObject {
 
     /// Unsaved work on an untitled project is kept here, and reopened on the next launch (one for each tab).
     var recoveryURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("zsir-editroom/Recovery", isDirectory: true)
+        let dir = TanCut.supportDirectory().appendingPathComponent("Recovery",isDirectory:true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Test launches (`--open`, `--selftest`) keep theirs apart, so they never touch a real tab's.
         let args = CommandLine.arguments
@@ -1191,7 +1204,7 @@ final class EditorModel: ObservableObject {
         guard var prev = undoStack.popLast() else { return }
         redoStack.append(project)
         redoKnown.append(Set(prev.assets.map(\.id)))
-        // The library isn't undone (imports and relinks stay), except that items a step deleted come back.
+        // Keep file metadata from the current library; editorial audio defaults follow the edit.
         prev.assets = Self.restoring(prev.assets, into: project.assets)
         // Except items whose file was deleted from a linked folder, unless this step's clips use them.
         let usedThen = Set(prev.clips.compactMap(\.assetID)).union(book.referenced)
@@ -1214,10 +1227,20 @@ final class EditorModel: ObservableObject {
     }
 
     /// The library now, with any items from `earlier` that are missing put back where they were.
+    private static func audioDefaults(in project: Project) -> [UUID:Int32] {
+        Dictionary(uniqueKeysWithValues: project.assets.compactMap { asset in
+            asset.audioStreamID.map { (asset.id, $0) }
+        })
+    }
+
     private static func restoring(_ earlier: [MediaAsset], into now: [MediaAsset]) -> [MediaAsset] {
         let current = Dictionary(now.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let earlierIDs = Set(earlier.map(\.id))
-        return earlier.map { current[$0.id] ?? $0 } + now.filter { !earlierIDs.contains($0.id) }
+        return earlier.map { prior in
+            var kept = current[prior.id] ?? prior
+            kept.audioStreamID = prior.audioStreamID
+            return kept
+        } + now.filter { !earlierIDs.contains($0.id) }
     }
 
     func redo() {
@@ -1230,7 +1253,13 @@ final class EditorModel: ObservableObject {
         undoStack.append(project)
         // Items the step deleted go again; everything else in the library stays as it is now.
         let deleted = known.subtracting(next.assets.map(\.id)).subtracting(book.referenced)
-        next.assets = project.assets.filter { !deleted.contains($0.id) }
+        let audioDefaults = Self.audioDefaults(in: next)
+        let savedIDs = Set(next.assets.map(\.id))
+        next.assets = project.assets.filter { !deleted.contains($0.id) }.map { asset in
+            var kept = asset
+            if savedIDs.contains(asset.id) { kept.audioStreamID = audioDefaults[asset.id] }
+            return kept
+        }
         Self.keepFolders(&next, from: project, importing: importingFolders)
         next.magicHistory = project.magicHistory
         project = next
@@ -1255,6 +1284,12 @@ final class EditorModel: ObservableObject {
     }
 
     private func didChange() {
+        if let source = browser.target, let current = project.asset(source.id),
+           source.audioStreamID != current.audioStreamID {
+            contentSession.stop()
+            browser.open(current, model: self)
+            if sourceReviewID == source.id { browser.show(self) }
+        }
         if !captionSelection.isEmpty {
             let ids = Set(captionBlocks.map(\.id))
             let valid = captionSelection.intersection(ids)
@@ -1493,6 +1528,7 @@ final class EditorModel: ObservableObject {
     func play() {
         captionLocate.send()
         if editorArea != .timeline { focusArea(.timeline) }
+        browser.stop()
         stopInterviewPreview()
         sourcePreview.clear()
         if let s = skimTime {
@@ -1674,7 +1710,9 @@ final class EditorModel: ObservableObject {
         TimelineLayout.fixedHeight + TimelineLayout.captionSpace(project)
             + CGFloat(project.videoTracks.count + project.audioTracks.count) * (view.rowHeight + TimelineLayout.gap)
     }
-    var rowsVisible: CGFloat { max(40, view.viewHeight - TimelineLayout.ruler) }
+    var rowsVisible: CGFloat {
+        max(40, view.viewHeight - TimelineLayout.trackTop(hasAgentLane: interview.visibleLane(on: self) != nil))
+    }
 
     /// Distance from the top of the tracks to the middle of the gap between video and audio.
     /// That gap is the vertical "home" of the timeline: the centre of the scroll bar.
@@ -1975,7 +2013,7 @@ final class EditorModel: ObservableObject {
     // MARK: Folders on disk
 
     /// Brings the Media panel up to date with the disk: linked folders and files that were renamed or
-    /// moved on their drive are followed, and files added to linked folders come in. Run when Editroom
+    /// moved on their drive are followed, and files added to linked folders come in. Run when Tan Cut：探咔
     /// comes back to the front, when a project opens, and from Reload Folder from Disk.
     func syncFolders() async {
         guard !syncingFolders else { return }
@@ -2044,13 +2082,13 @@ final class EditorModel: ObservableObject {
     func beginWaitingForFiles() { importCount += 1 }
     func endWaitingForFiles() { importCount = max(0, importCount - 1) }
 
-    /// A library item's file is somewhere else now (moved by Editroom itself).
+    /// A library item's file is somewhere else now (moved by Tan Cut：探咔 itself).
     func repointAsset(at i: Int, to path: String) {
         project.assets[i].path = path
         project.assets[i].bookmark = Bookmark.make(path)
     }
 
-    /// Items whose files were moved by Editroom itself (held copies going beside a newly saved project).
+    /// Items whose files were moved by Tan Cut：探咔 itself (held copies going beside a newly saved project).
     func reopenMovedMedia(_ ids: Set<UUID>) async { await reopenMedia(ids) }
 
     /// Items whose file is gone, with exactly one media file of the same name (another extension) beside where it was,
@@ -2204,7 +2242,7 @@ final class EditorModel: ObservableObject {
         let fps = Self.standardFPS(asset.fps)
         project.settingsLocked = true
         if asset.width == project.width, asset.height == project.height, fps == project.fps { return }
-        let alert = EditroomAlert()
+        let alert = TanCutAlert()
         alert.messageText = ui("将时间线设为与「\(asset.name)」相同的规格？","Match the sequence to “\(asset.name)”?")
         alert.informativeText = ui("\(asset.width) × \(asset.height) · \(InspectorView.fpsLabel(fps))\n当前时间线为 \(project.width) × \(project.height) · \(InspectorView.fpsLabel(project.fps))。","\(asset.width) × \(asset.height) · \(InspectorView.fpsLabel(fps))\nThe sequence is currently \(project.width) × \(project.height) · \(InspectorView.fpsLabel(project.fps)).")
         alert.addButton(withTitle: ui("匹配","Match"))
@@ -2313,7 +2351,7 @@ final class EditorModel: ObservableObject {
         let clipCount = Set(used.map { $0.linkID ?? $0.id }).count
         if !used.isEmpty {
             let names = project.assets.filter { loose.contains($0.id) }.map(\.name) + folders.map { tree.name($0) }
-            let alert = EditroomAlert()
+            let alert = TanCutAlert()
             alert.messageText = names.count == 1
                 ? (folders.isEmpty ? ui("删除「\(names[0])」？","Delete “\(names[0])”?") : ui("删除文件夹「\(names[0])」？","Delete the folder “\(names[0])”?"))
                 : ui("删除 \(names.count) 项？","Delete \(names.count) items?")
@@ -2408,13 +2446,15 @@ final class EditorModel: ObservableObject {
             case .image:
                 return [Clip(trackID: videoTrack, kind: .image, assetID: id, start: start, duration: dur)]
             case .audio:
-                return [Clip(trackID: audioTrack, kind: .audio, assetID: id, start: start, duration: dur)]
+                return [Clip(trackID: audioTrack, kind: .audio, assetID: id,
+                             audioStreamID: defaultAudioStreamID(for: a), start: start, duration: dur)]
             case .video:
                 var v = Clip(trackID: videoTrack, kind: .video, assetID: id, start: start, duration: dur)
                 guard a.hasAudio else { return [v] }
                 let link = UUID()
                 v.linkID = link
-                var au = Clip(trackID: audioTrack, kind: .audio, assetID: id, start: start, duration: dur)
+                var au = Clip(trackID: audioTrack, kind: .audio, assetID: id,
+                              audioStreamID: defaultAudioStreamID(for: a), start: start, duration: dur)
                 au.linkID = link
                 return [v, au]
             }
@@ -2665,8 +2705,8 @@ final class EditorModel: ObservableObject {
         if captionRecognitionActive { return true }
         return project.captionedClips.contains { c in
             guard c.captionTake == nil else { return false }
-            guard let id = c.assetID, let url = media.soundURL(id) else { return false }
-            let state = Transcripts.shared.state(for: url)
+            guard let id = c.assetID, let url = media.soundURL(id, audioStreamID: c.audioStreamID) else { return false }
+            let state = Transcripts.shared.state(for: url, audioStreamID: c.audioStreamID)
             return state == .waiting || state == .working
         }
     }
@@ -2720,7 +2760,7 @@ final class EditorModel: ObservableObject {
     func restorePreviousCaptions() {
         guard let previous = project.previousCaptions, project.canRestore(previous),
               !project.captionedClips.contains(where: { project.isLocked($0.trackID) }) else { return }
-        let current = project.captionRevision(transcript: media.transcript)
+        let current = project.captionRevision(transcript: audioOccurrenceTranscript)
         mutate {
             $0.installCaptionRevision(previous)
             $0.previousCaptions = current
@@ -2795,7 +2835,7 @@ final class EditorModel: ObservableObject {
             guard plan.input.clips.filter({ c in
                 c.kind == .audio && heard.contains(c.trackID) &&
                     plan.ranges.contains(where:{ $0.overlaps(c.start..<c.end) })
-            }).allSatisfy({ $0.assetID.flatMap { media.soundURL($0) } != nil }) else {
+            }).allSatisfy({ clip in clip.assetID.flatMap { media.soundURL($0, audioStreamID: clip.audioStreamID) } != nil }) else {
                 throw MCPToolError(ui("声音素材尚未就绪，请检查重链接。","Relink unavailable audio before recognizing."))
             }
             let service = reference.service
@@ -2877,7 +2917,7 @@ final class EditorModel: ObservableObject {
             try Task.checkCancellation()
             let proposed = next
             var base = snapshot
-            if plan.source == nil && snapshot.captionedClips.contains(where:{ targets.contains($0.id) && $0.captionSheet == nil }) {
+            if !plan.gapOnly && plan.source == nil && snapshot.captionedClips.contains(where:{ targets.contains($0.id) && $0.captionSheet == nil }) {
                 let legacy = CaptionLayout.blocks(snapshot,joined:false,transcript:contentTranscript)
                 base.materialize(legacy.filter { targets.contains($0.clipID) })
             }
@@ -2984,7 +3024,7 @@ final class EditorModel: ObservableObject {
     /// Stage independently. Failed or stale jobs never erase corrections or change the media cache.
     @discardableResult
     func commitCaptionMix(_ words: [Transcript.Word], targets: Set<UUID>, retry: Bool, reference:CaptionReference? = nil) throws -> Int {
-        let prior = project.captionRevision(transcript:media.transcript)
+        let prior = project.captionRevision(transcript: audioOccurrenceTranscript)
         let (staged,count) = try Self.stageMix(words,targets:targets,retry:retry,reference:reference,base:project,prior:prior)
         guard captionWriteAllowed(staged) else { throw MCPToolError(captionRecognitionMessage) }
         mutate { $0 = staged }
@@ -3957,7 +3997,7 @@ final class EditorModel: ObservableObject {
             // Quitting keeps untitled work in the recovery copy, which reopens next time.
             guard !quitting, isDirty, hasLibraryContent else { return true }
             if fileURL != nil { autosaveNow(); return true }
-            let alert = EditroomAlert()
+            let alert = TanCutAlert()
             alert.messageText = ui("放弃未保存的更改？","Discard unsaved changes?")
             alert.informativeText = ui("「\(title)」中的更改将丢失。","Your changes to “\(title)” will be lost.")
             alert.addButton(withTitle: ui("放弃更改","Discard"))
@@ -3968,7 +4008,7 @@ final class EditorModel: ObservableObject {
         }
         commitLive()
         guard isDirty, hasLibraryContent else { return true }
-        let alert = EditroomAlert()
+        let alert = TanCutAlert()
         alert.messageText = ui("保存对「\(title)」的更改？","Save changes to “\(title)”?")
         alert.informativeText = ui("未保存的更改将丢失。","Your changes will be lost if you don't save them.")
         alert.addButton(withTitle: ui("保存","Save"))
@@ -3988,7 +4028,7 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Projects are saved as `.room`; `.cutplay` is the name from before the app was called Editroom.
+    /// Projects are saved as `.room`; `.cutplay` is the name from before the app was called Tan Cut：探咔.
     static let projectExtensions = ["room", "cutplay"]
     static func isProjectFile(_ url: URL) -> Bool { projectExtensions.contains(url.pathExtension.lowercased()) }
 
@@ -4116,7 +4156,7 @@ final class EditorModel: ObservableObject {
                 } catch {
                     // Never replace a sidecar we cannot understand. A future zsir version may own it.
                     canWriteSidecar = false
-                    importError = ui("已保存 \(url.lastPathComponent)，原有项目元数据无法读取，已保留原样。","Saved \(url.lastPathComponent), but its zsir metadata was left unchanged because it could not be read.")
+                    importError = ui("已保存 \(url.lastPathComponent)，原有项目元数据无法读取，已保留原样。","Saved \(url.lastPathComponent), but its project metadata was left unchanged because it could not be read.")
                 }
             }
             do {
@@ -4126,7 +4166,7 @@ final class EditorModel: ObservableObject {
                     try ZsirSidecarStore.write(sidecar, to: destinationSidecar)
                 }
             } catch {
-                importError = ui("已保存 \(url.lastPathComponent)，但无法保存项目元数据。","Saved \(url.lastPathComponent), but zsir metadata could not be saved.")
+                importError = ui("已保存 \(url.lastPathComponent)，但无法保存项目元数据。","Saved \(url.lastPathComponent), but project metadata could not be saved.")
             }
             if fileURL == nil || recoveryFor != nil { PreparedCutFile.clearRecovery(recoveryURL) }
             recoveryFor = nil
@@ -4190,6 +4230,7 @@ final class EditorModel: ObservableObject {
         transcriptReuse.reset(p)
         project = p
         fileURL = url
+        interview.resumeList(on:self,recoverSavedGroup:true)
         isDirty = false
         if p.duration > 0 {
             // Fit the entire timeline and its contents on open (and re-fit once the window reports its real width).
@@ -4264,10 +4305,10 @@ final class EditorModel: ObservableObject {
     private var checkingDisk = false
 
     /// Opens again any library files that changed on disk since they were opened (saved over,
-    /// re-exported from another app). Run when Editroom comes back to the front. A file still being
+    /// re-exported from another app). Run when Tan Cut：探咔 comes back to the front. A file still being
     /// written (its size or date still moving) is waited on, and looked at again a little later.
     func reloadChangedMedia() {
-        // Missing files put back while Editroom was in the background come back too.
+        // Missing files put back while Tan Cut：探咔 was in the background come back too.
         if project.assets.contains(where: { a in
             media.looksOffline(a) && MediaStore.FileStamp(a.path).map { reopenTried[a.id] != $0 } == true
         }) {
@@ -4299,7 +4340,7 @@ final class EditorModel: ObservableObject {
         let back = Set(project.assets.filter { a in
             guard (ids?.contains(a.id) ?? true), let stamp = MediaStore.FileStamp(a.path) else { return false }
             guard media.isOffline(a) || (ids != nil && !media.changedOnDisk([a]).isEmpty) else { return false }
-            // Looked for on its own (coming back to Editroom): a file that couldn't be opened isn't tried
+            // Looked for on its own (coming back to Tan Cut：探咔): a file that couldn't be opened isn't tried
             // again until it changes.
             if ids == nil, reopenTried[a.id] == stamp { return false }
             reopenTried[a.id] = stamp
@@ -4374,7 +4415,7 @@ final class EditorModel: ObservableObject {
         // A linked folder that's gone: located once, for everything in it.
         if let f = project.folders?.first(where: { f in !MediaFolder.isFolder(f.path) && missing.contains { MediaFolder.contains(f.path, $0.path) } }) {
             let n = missing.filter { MediaFolder.contains(f.path, $0.path) }.count
-            let alert = EditroomAlert()
+            let alert = TanCutAlert()
             alert.messageText = ui("找不到文件夹「\(f.name)」","The folder “\(f.name)” is missing")
             alert.informativeText = ui("找不到文件夹中的 \(n) 项素材。重新定位文件夹即可恢复关联。","\(n) item\(n == 1 ? " in it can't" : "s in it can't") be found. Locate the folder and everything in it is found again.")
             alert.addButton(withTitle: ui("定位…","Locate…"))
@@ -4383,7 +4424,7 @@ final class EditorModel: ObservableObject {
             return
         }
         let names = missing.prefix(6).map { URL(fileURLWithPath: $0.path).lastPathComponent }
-        let alert = EditroomAlert()
+        let alert = TanCutAlert()
         alert.messageText = missing.count == 1 ? ui("找不到 1 个素材文件","1 media file is missing") : ui("找不到 \(missing.count) 个素材文件","\(missing.count) media files are missing")
         alert.informativeText = names.joined(separator: "\n") + (missing.count > names.count ? "\n…" : "")
             + ui("\n\n定位一个素材后，将自动查找同目录下的其他素材。","\n\nLocate one and any others in the same folder are found too.")
@@ -4488,7 +4529,10 @@ extension EditorModel {
         browsing[old] = (eventFilter,eventExpanded)
         histories[old] = TimelineHistory(undo: undoStack, redo: redoStack, known: redoKnown,
                                          position: playhead, chat: agentChat, interview: interview, presets: project.captionStylePresets,
-                                         sourceCaptions: project.sourceCaptions, sourceBreaks: project.sourceBreaks)
+                                         sourceCaptions: project.sourceCaptions, sourceBreaks: project.sourceBreaks,
+                                         audioDefaults: Self.audioDefaults(in: project),
+                                         transcriptSources: project.transcriptSources,
+                                         inactiveSourceAudioEditions: project.inactiveSourceAudioEditions)
         let history = histories.removeValue(forKey: slot)
         var outgoing = project
         outgoing.usePool(of: Project())
@@ -4529,9 +4573,12 @@ extension EditorModel {
         }
         // Only rebase assets actually corrected on another timeline. Undo for
         // unrelated sources and this timeline's occurrences stays independent.
+        let defaults = Self.audioDefaults(in: project)
+        let oldDefaults = history?.audioDefaults ?? defaults
+        let changedDefaults = Set(oldDefaults.keys).union(defaults.keys).filter { oldDefaults[$0] != defaults[$0] }
         func rebase<Value:Equatable>(_ field:WritableKeyPath<Project,[UUID:Value]?>,from saved:[UUID:Value]?) {
             let then = saved ?? [:], now = project[keyPath:field] ?? [:]
-            let changed = Set(then.keys).union(now.keys).filter { then[$0] != now[$0] }
+            let changed = Set(then.keys).union(now.keys).filter { then[$0] != now[$0] }.union(changedDefaults)
             guard !changed.isEmpty else { return }
             func merge(_ p:inout Project) {
                 var merged = p[keyPath:field] ?? [:]
@@ -4543,6 +4590,17 @@ extension EditorModel {
         }
         rebase(\.sourceCaptions,from:history?.sourceCaptions)
         rebase(\.sourceBreaks,from:history?.sourceBreaks)
+        rebase(\.transcriptSources,from:history?.transcriptSources)
+        rebase(\.inactiveSourceAudioEditions,from:history?.inactiveSourceAudioEditions)
+        if !changedDefaults.isEmpty {
+            func rebaseAudioDefaults(_ p: inout Project) {
+                for i in p.assets.indices where changedDefaults.contains(p.assets[i].id) {
+                    p.assets[i].audioStreamID = defaults[p.assets[i].id]
+                }
+            }
+            for i in undoStack.indices { rebaseAudioDefaults(&undoStack[i]) }
+            for i in redoStack.indices { rebaseAudioDefaults(&redoStack[i]) }
+        }
         sourceCaptionSelection = []
         playhead = min(history?.position ?? 0, project.duration)
         clock.update(time:playhead,fps:project.fps)
@@ -4659,7 +4717,15 @@ extension EditorModel {
 extension EditorModel {
     func interviewEvidence(scope: InterviewScope) throws -> InterviewEvidence {
         let speech = project.asset(scope.sourceID).map { sourceSheet($0).0 }
-        return try InterviewEvidence(project: project, doc: contentDocument(scope.sourceID), scope: scope, stamp: cutStamp, playhead:playhead, waveforms:media.waveforms,
+        var heard:[UUID:Waveform] = [:]
+        if let a = project.asset(scope.sourceID) {
+            heard[a.id] = media.waveform(a.id,audioStreamID:a.audioStreamID)
+        } else {
+            for clip in CaptionCoverage.audibleClips(in:project) {
+                if let id = clip.assetID { heard[clip.id] = media.waveform(id,audioStreamID:clip.audioStreamID) }
+            }
+        }
+        return try InterviewEvidence(project: project, doc: contentDocument(scope.sourceID), scope: scope, stamp: cutStamp, playhead:playhead, waveforms:heard,
                               playbackStamps:media.playbackStamps,sourceSheet:speech)
     }
 
@@ -4858,7 +4924,7 @@ extension EditorModel {
     }
 
     func commitAgentEdit(_ next: Project, stamp: CutStamp, request: CutRequest,
-                         downloads: [MediaAsset] = [], connected: () -> Bool = { true }) async throws -> CutReceipt {
+                         downloads: [MediaAsset] = [], placement: StoredAgentPlacement? = nil, connected: () -> Bool = { true }) async throws -> CutReceipt {
         try await startCut()
         defer { cutInFlight = false }
         guard connected(), stamp.projectID == edits.projectID else { throw MCPToolError("scope_mismatch") }
@@ -4887,7 +4953,7 @@ extension EditorModel {
             let after = p
             let diff = try await Task.detached { try (CutRound.pack(old),CutRound.pack(after)) }.value
             state.rounds[result.id] = CutRound(id:result.id,newTimeline:false,title:timelineTitle,slot:slot,
-                parent:slot,before:diff.0,after:diff.1,guardRevision:result.after,guardPool:state.poolRevision,lastChange:state.sequence)
+                parent:slot,before:diff.0,after:diff.1,placement:placement,guardRevision:result.after,guardPool:state.poolRevision,lastChange:state.sequence)
         }
         let file = SavedDocument(project:p,library:original.library,edits:state)
         try await persistCut(file, from:original, check:{
@@ -5030,12 +5096,15 @@ extension EditorModel {
         let heard = Set(p.audioTracks.filter(p.isAudible).map(\.id))
         var found = false
         for clip in p.clips where clip.kind == .audio && heard.contains(clip.trackID) {
-            guard let asset = clip.assetID, let runtime = media.runtimes[asset], runtime.audioTrack != nil else {
+            guard let asset = clip.assetID, let file = media.runtimes[asset] else {
                 throw MCPToolError("主声未载入，请检查素材是否在线。")
+            }
+            guard let runtime = file.audioRuntime(clip.audioStreamID), runtime.audioTrack != nil else {
+                throw MCPToolError(ui("所选音轨已丢失，请在属性中重新选择。","The selected audio stream is unavailable. Choose a stream in Details."))
             }
             let span = runtime.audioRange
             let a = span.start.seconds, b = span.end.seconds
-            let source = clip.sourceStart, end = source + clip.duration
+            let source = clip.sourceStart, end = source + clip.sourceLength
             let slack = 1.0 / p.fps
             guard a.isFinite, b.isFinite, b > a, min(b,end) > max(a,source),
                   a <= source + slack, b >= end - slack else {

@@ -43,6 +43,7 @@ extension Project {
         captionStylePresets = pool.captionStylePresets
         sourceCaptions = pool.sourceCaptions
         transcriptSources = pool.transcriptSources
+        inactiveSourceAudioEditions = pool.inactiveSourceAudioEditions
         sourceBreaks = pool.sourceBreaks
     }
 }

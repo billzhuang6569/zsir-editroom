@@ -321,7 +321,7 @@ final class ColorFrameGrabber: FrameGrabber, @unchecked Sendable {
     private let orientation: CGImagePropertyOrientation
     private let color: SourceColor
     private let maximumSize: CGSize
-    private let queue = DispatchQueue(label: "editroom.grab", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "tancut.grab", qos: .userInitiated)
     private let lock = NSLock()
     private var generation = 0
 

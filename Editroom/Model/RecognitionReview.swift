@@ -21,6 +21,9 @@ struct RecognitionChange:Codable,Identifiable,Equatable {
     let anchor:String?
     let before:String
     let after:String
+    var gapRepair: Bool?
+    var repairCreatesTrack: Bool?
+    var audioStreamID: Int32?
     var locked = false
     var conflict:Bool { prior.contains { $0.protectedChange || $0.breakBefore == true || $0.breakAfter == true } }
     var keys:[String] { prior.isEmpty ? [anchor].compactMap { $0 } : prior.map(\.id) }
@@ -92,7 +95,20 @@ extension RecognitionPlan {
                   let track = draft.captions?.id else { report.skipped += 1;continue }
             found = true
             let old = source == nil ? (original.clip(clip.id)?.captionSheet ?? []) : (baseline?.cues ?? [])
-            if old.isEmpty {
+            if gapOnly {
+                let prior = source == nil ? old : (baseline?.cues ?? [])
+                let additions = rows.filter { cue in
+                    !prior.contains { min($0.until,cue.until)-max($0.from,cue.from) > 0.000001 }
+                }
+                let changes = groups([],additions,clip:clip,track:track,asset:asset,batch:batch)
+                pending += changes.map { change in
+                    var repair = change
+                    repair.gapRepair = true
+                    repair.repairCreatesTrack = source == nil && original.captions == nil
+                    repair.audioStreamID = clip.audioStreamID
+                    return repair
+                }
+            } else if old.isEmpty {
                 guard selected.isEmpty else { throw MCPToolError("stale_recognition") }
                 if let source {
                     if next.sourceCaptions == nil { next.sourceCaptions = [:] }
@@ -119,7 +135,7 @@ extension RecognitionPlan {
         }
         guard found else { throw MCPToolError(ui("未识别到可用语音，保留原稿。","No speech found. Original retained.")) }
         if !pending.isEmpty {
-            if let source,let baseline {
+            if !gapOnly,let source,let baseline {
                 if next.sourceCaptions == nil { next.sourceCaptions = [:] }
                 next.sourceCaptions?[source] = baseline
             }
@@ -133,23 +149,33 @@ extension RecognitionPlan {
 extension Project {
     /// Validate the captured occurrence and old text at decision time, including
     /// after reopening a document. Unrelated changes to neighbouring words are OK.
-    func pendingRecognition(source:UUID?, locked:Bool = false) -> [RecognitionChange] {
+    func pendingRecognition(source:UUID?, locked:Bool = false, baseline:SourceCaptions? = nil) -> [RecognitionChange] {
         let items = (recognitionReviews ?? []).filter { $0.source == source }
         guard !items.isEmpty else { return [] }
         var output:[RecognitionChange] = []
+        let heard = items.contains { $0.gapRepair == true } && source == nil ? Set(CaptionCoverage.audibleClips(in:self).map(\.id)) : []
         for (id,group) in Dictionary(grouping:items,by:\.clipID) {
             let c = clip(id)
-            let rows = source.flatMap { sourceCaptions?[$0]?.cues } ?? c?.captionSheet ?? []
+            let rows = source == nil ? (c?.captionSheet ?? []) :
+                (source.flatMap { sourceCaptions?[$0]?.cues } ?? baseline?.cues ?? [])
             let index = Dictionary(rows.enumerated().map { ($1.id,$0) },uniquingKeysWith:{ a,_ in a })
             guard let asset = asset(source ?? c?.assetID) else { continue }
             for var item in group {
                 guard asset.id == item.assetID,asset.path == item.path else { continue }
                 if source == nil {
-                    guard let c, c.captioned == true,!c.playsBackwards,captions?.id == item.track,
-                          c.start == item.start,c.duration == item.duration,c.sourceStart == item.sourceStart,
-                          c.speed == item.speed,c.ramp == item.ramp else { continue }
+                    guard let c,!c.playsBackwards,c.start == item.start,c.duration == item.duration,
+                          c.sourceStart == item.sourceStart,c.speed == item.speed,c.ramp == item.ramp else { continue }
+                    if item.gapRepair == true {
+                        guard heard.contains(id),c.audioStreamID == item.audioStreamID,captions?.retired != true,
+                              captions?.id == item.track || (captions == nil && item.repairCreatesTrack == true) else { continue }
+                    } else {
+                        guard c.captioned == true,captions?.id == item.track else { continue }
+                    }
                     item.locked = locked || captions?.locked == true || isLocked(c.trackID)
-                } else if asset.duration != item.duration { continue }
+                } else {
+                    guard asset.duration == item.duration,
+                          item.gapRepair != true || asset.audioStreamID == item.audioStreamID else { continue }
+                }
                 if let first = item.prior.first {
                     guard let i = index[first.id],rows[i...].starts(with:item.prior) else { continue }
                 } else {
@@ -164,8 +190,9 @@ extension Project {
 
     /// Validate the batch once, splice by stable cue keys and retain the untouched
     /// portions of each sheet. A batch commit is one undoable project mutation.
-    mutating func decideRecognition(_ item:RecognitionChange,accept:Bool,all:Bool,locked:Bool = false) -> Int {
-        let live = pendingRecognition(source:item.source,locked:locked)
+    mutating func decideRecognition(_ item:RecognitionChange,accept:Bool,all:Bool,locked:Bool = false,
+                                     baseline:SourceCaptions? = nil) -> Int {
+        let live = pendingRecognition(source:item.source,locked:locked,baseline:baseline)
         guard live.contains(where: { $0.id == item.id && $0.batch == item.batch }) else { return 0 }
         let group = live.filter {
             $0.batch == item.batch && $0.track == item.track && !$0.locked &&
@@ -182,13 +209,20 @@ extension Project {
             func revised(_ old:[SpeechCue]) -> [SpeechCue] {
                 (old.filter { !removed.contains($0.id) } + inserted).sorted { $0.from < $1.from }
             }
-            if let source = item.source,let old = sourceCaptions?[source] {
+            if let source = item.source {
+                let old = sourceCaptions?[source] ?? baseline ?? SourceCaptions(cues:[],partial:true)
                 var updated = old
                 updated.cues = revised(old.cues)
                 if updated.original == nil { updated.original = old.cues.flatMap(\.words) }
                 updated.recordChanges(since:old)
+                if sourceCaptions == nil { sourceCaptions = [:] }
                 sourceCaptions?[source] = updated
-            } else if item.source == nil,let i = index(of:id) {
+            } else if let i = index(of:id) {
+                if item.gapRepair == true {
+                    if captions == nil { captions = CaptionTrack(uid:item.track) }
+                    clips[i].captioned = true
+                    clips[i].waitingForCaptions = nil
+                }
                 let updated = revised(clips[i].captionSheet ?? [])
                 clips[i].captionSheet = updated
                 clips[i].captionTake = CaptionTake(id:UUID(),words:updated.flatMap(\.words))
@@ -213,7 +247,8 @@ extension EditorModel {
         if let cache = recognitionLookup,cache.stamp == cutStamp,cache.source == source,cache.locked == locked {
             return cache
         }
-        let list = project.pendingRecognition(source:source,locked:locked)
+        let fallback = source.flatMap { project.asset($0) }.map { sourceSheet($0).0 }
+        let list = project.pendingRecognition(source:source,locked:locked,baseline:fallback)
         var lookup:[String:Int] = [:]
         for (i,item) in list.enumerated() {
             for key in item.keys {
@@ -239,12 +274,26 @@ extension EditorModel {
     func resolvingRecognition(_ item:RecognitionChange,accept:Bool,all:Bool = false) throws -> (Project,Int) {
         guard !captionRecognitionActive,!translation.active else { throw MCPToolError("job_in_progress") }
         var next = project
-        let count = next.decideRecognition(item,accept:accept,all:all,locked:edits.subtitleLocks.contains(book.current.slot))
+        var baseline: SourceCaptions?
+        if item.gapRepair == true,accept {
+            if let source = item.source,let asset = project.asset(source) {
+                baseline = sourceSheet(asset).0
+                if project.sourceCaptions?[source] == nil { baseline?.partial = true }
+            } else if item.source == nil {
+                let ids = Set(recognitionChanges().filter { $0.batch == item.batch && (all || $0.id == item.id) }.map(\.clipID))
+                if project.captionedClips.contains(where: { ids.contains($0.id) && $0.captionSheet == nil }) {
+                    let rows = CaptionLayout.blocks(project,joined:false,transcript:contentTranscript)
+                    next.materialize(rows.filter { ids.contains($0.clipID) })
+                }
+            }
+        }
+        let count = next.decideRecognition(item,accept:accept,all:all,
+                                           locked:edits.subtitleLocks.contains(book.current.slot),baseline:baseline)
         guard count > 0 else {
             throw MCPToolError(ui("字幕已变化或锁定，请逐条核对。","Captions changed or locked. Review individual changes."))
         }
         if accept && item.source == nil {
-            next.previousCaptions = project.captionRevision(transcript:media.transcript)
+            next.previousCaptions = project.captionRevision(transcript: audioOccurrenceTranscript)
         }
         guard captionWriteAllowed(next) else { throw MCPToolError(captionRecognitionMessage) }
         return (next,count)
@@ -257,6 +306,7 @@ extension EditorModel {
             try edits.checkLocks(project,next,slot:book.current.slot)
             mutate { $0 = next }
             guard project.recognitionReviews == next.recognitionReviews else { return 0 }
+            if accept,item.gapRepair == true,item.source == nil { selectedCaptionTrack = project.captions?.id }
             if contentSession.document.assetID == item.source { refreshContent() }
             let skipped = all ? pending-count : 0
             captionRecognitionMessage = skipped > 0

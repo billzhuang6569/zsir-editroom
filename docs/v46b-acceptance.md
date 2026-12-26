@@ -1,4 +1,4 @@
-# zsir-editroom 46B · Mac Dev 验收记录
+# Tan Cut：探咔 46B · Mac Dev 验收记录
 
 2026-12-22 · 1.3.13-dev.46b（51） · Apple 芯片 · 供本机试剪
 
@@ -126,24 +126,24 @@
 
 | 内容 | 核对结果 |
 |---|---|
-| 安装位置 | [本机应用](../build/mac-dev-v46b/zsir-editroom.app) · [仅含应用的压缩包](../build/mac-dev-v46b/zsir-editroom-1.3.13-dev.46b-arm64.zip) · [SHA256SUMS](../build/mac-dev-v46b/SHA256SUMS)。46A 和普通 Dev 保留在各自目录 |
+| 安装位置 | [本机应用](../build/mac-dev-v46b/) · [仅含应用的压缩包](../build/mac-dev-v46b/) · [SHA256SUMS](../build/mac-dev-v46b/SHA256SUMS)。46A 和普通 Dev 保留在各自目录 |
 | 系统 | Apple 芯片，最低 macOS 14。实测主机为 M5 Max，macOS 27.3。系统离线识别需要 macOS 26 及对应语言资源。本机有中英文模型。本次对话和翻译走本机已登录的 Codex CLI，模型响应耗时另计 |
 | 安装包验证 | 临时签名，未公证。校验压缩文件、解压后的签名、资源、版本、可执行文件及与实测目录内容的一致性。压缩包 SHA-256 为 `01809931d8b231d5e1547edcbe29b194253532c195248d75ab6c2d2780bbe7cb` |
-| 源码范围 | 原生 Swift 仓库 zsir-editroom，分支 `codex/p1-feishu-highlight`，基点 `f7315d0`。原有工作区包含未提交内容。相对开发起始快照 [修改 69 项、新增 37 项](../build/mac-dev-v46b/实测/验证记录/变更文件.tsv)，含 Info.plist 和脚本。记录不含这份报告。未提交、未推送 |
+| 源码范围 | 原生 Swift 仓库 Tan Cut：探咔，分支 `codex/p1-feishu-highlight`，基点 `f7315d0`。原有工作区包含未提交内容。相对开发起始快照 [修改 69 项、新增 37 项](../build/mac-dev-v46b/实测/验证记录/变更文件.tsv)，含 Info.plist 和脚本。记录不含这份报告。未提交、未推送 |
 | 构建与检查 | 使用 Command Line Tools，Swift 5 语言模式。编译成功，有 33 条警告，涉及已弃用接口、并发捕获和未用变量。未跑完整 Xcode 工程或 Swift 6 严格模式。最终源码复算与构建输入清单一致，`git diff --check` 通过 |
 | 本机执行 | [11 项单独检查与兼容回归](../build/mac-dev-v46b/实测/验证记录/01-解压和回归.txt)、[46B 原生 203 项断言](../build/mac-dev-v46b/实测/验证记录/02-素材与字幕.txt)、内容面板中英文各 40 项通过。计数按日志行，不代表独立用户数。URLProtocol 模拟豆包和上传桥，仅验证请求、故障及清理逻辑 |
 | 测试隔离 | 要求静默后，所有复测使用无场景、禁止激活的入口。需要拖动事件时仅启用透明、屏外、不可聚焦的本地视图。每个测试音频渲染器在写首个样本前静音，不改系统音量或其余应用。按正常方式启动的剪辑器和导出文件保留音频。命令行成功启动不能替代最终应用的桌面交互实测 |
 | 资料 | [实测指南](../build/mac-dev-v46b/实测/实测指南.md)和媒体留在本机，压缩包不含访谈、录音、工程和密钥。指南内的图、视频、练习工程和长列表测量来自 46B 研发期间。最终包的主题、原生布局、CLI、采访复剪和导出均单独核对。临时提取用于本机识别的 WAV 已清理 |
 
-**怎么回退**　实测前先保存自己的工作，退出正在运行的旧 Dev。两版使用相同的 `com.billzhuang.zsir.editroom.dev`。首选附带的副本，避免两版同时改同一个工程。旧工程第一次升级保存前有独立的 46A 备份。需要回退时退出新包，复制升级前的备份到独立目录，文件名去掉 `.v46a-backup` 或带编号后缀，保留 `.room`，再用旧包打开。该副本只包含升级前的编辑。
+**怎么回退**　实测前先保存自己的工作，退出正在运行的旧 Dev。两版使用相同的开发包标识。首选附带的副本，避免两版同时改同一个工程。旧工程第一次升级保存前有独立的 46A 备份。需要回退时退出新包，复制升级前的备份到独立目录，文件名去掉 `.v46a-backup` 或带编号后缀，保留 `.room`，再用旧包打开。该副本只包含升级前的编辑。
 
-**复跑本地检查**　从 zsir-editroom 根目录执行。输出目录每次新建，保护正在使用的包。下面四个测试脚本默认用合成夹具和模拟服务，实际 Codex 请求另列。
+**复跑本地检查**　从 Tan Cut：探咔 根目录执行。输出目录每次新建，保护正在使用的包。下面四个测试脚本默认用合成夹具和模拟服务，实际 Codex 请求另列。
 
 ```sh
 set -eu
 out="$(mktemp -d)"
 bash scripts/build-mac-dev.sh "$out"
-app="$out/zsir-editroom.app"
+app="$out/Tan Cut.app"
 codesign --verify --deep --strict "$app"
 bash scripts/check-46a-units.sh
 bash scripts/check-content.sh "$app"

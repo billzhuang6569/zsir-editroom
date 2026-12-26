@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "zsir-edit-master v1 · 模型提交的选段内容，不能授予写权限",
+  "title": "tancut-edit-master v1 · 模型提交的选段内容，不能授予写权限",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "resultSetID", "blocks"],

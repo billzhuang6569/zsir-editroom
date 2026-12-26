@@ -316,7 +316,7 @@ extension SelfTest {
             }.preferredColorScheme(.dark).frame(width:1080,height:820)
             let probe = NSWindow(contentRect:NSRect(x:0,y:0,width:1080,height:820),styleMask:[.titled,.closable],backing:.buffered,defer:false)
             probe.isReleasedWhenClosed = false
-            probe.title = "Editroom · 选段拖放验收"
+            probe.title = "Tan Cut：探咔 · 选段拖放验收"
             probe.contentView = NSHostingView(rootView:root)
             probe.center()
             probe.makeKeyAndOrderFront(nil)

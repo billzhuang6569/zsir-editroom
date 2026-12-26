@@ -73,6 +73,8 @@ extension SelfTest {
     /// activate the user's window. Snapshot WebKit's remote layer separately.
     static func checkAgentWindow(_ url:URL,dir:URL) async throws {
         guard TestRuntime.background else { throw MCPToolError("Background only") }
+        try checkAgentLane()
+        try checkComposerSuggestion()
         try await checkComposerPlayback(url,dir:dir)
         let m = try await interviewFixture(url,transcript:agentTranscript)
         defer { m.stopInterviewPreview(); m.forgetSlot() }
@@ -81,6 +83,7 @@ extension SelfTest {
         let e = try m.interviewEvidence(scope:.timeline)
         let ids = ["c2","c5","c7"]
         let prompt = ui(agentPrompt,"Find the moments that directly praise Doubao Work.")
+        try checkAgentHeader(m)
         m.showAgentPanel(true)
         let root = ContentView(model:m)
         try await studioSnapshot(root,width:1420,height:1010,url:dir.appendingPathComponent("00-welcome.jpg"),dragSurface:true) { host in
@@ -161,6 +164,20 @@ extension SelfTest {
                 if let error = s.problem { throw MCPToolError(error) }
             }
 
+            let notes = [ui("适合开场，直接评价理解能力。","A direct assessment makes a clear opener."),
+                         ui("讲清使用场景。","Explains the use case."),
+                         ui("用节省时间的体会收尾。","Close with the time saved.")]
+            let quotes = try zip(ids,notes).map { id,note in
+                let words = try e.candidate(id).words
+                return try e.exactQuote(first:e.ids[words.lowerBound],last:e.ids[words.upperBound-1],reason:note)
+            }
+            try s.present(quotes,in:e,prompt:prompt)
+            try await settle(650)
+            try check(s.board?.rows.compactMap(\.reason) == notes && m.project == original,
+                      "exact quotes retain ordered reasons inside the response")
+            try await shot("00-reasons")
+            s.reset()
+            try await settle()
             try s.present(try ids.map(e.candidate),in:e,prompt:prompt)
             m.setView(pps:26,scrollX:0)
             try await settle(650)
@@ -398,10 +415,14 @@ extension SelfTest {
             try check(picker.query == nil && s.input == promptWithReference &&
                       AgentReferenceInsert.requested(AgentTurnContext(m,references:[ref]).instruction(s.input)),
                       "an existing @ token still binds after editing the sentence")
+            let peer = try wholeReferenceClient(in:dir)
+            defer { try? FileManager.default.removeItem(at:peer);s.offlineTestPeer = nil }
+            s.offlineTestPeer = peer
             try key(36)
-            try await settle(500)
-            try check(s.referenceInsert?.edit.start == 12.5 && m.project == original && s.dialog.launches == 0,
-                      "Return previews a whole-clip placement without starting a model or editing")
+            for _ in 0..<40 where s.referenceInsert == nil { try await settle(100) }
+            try check(s.referenceInsert?.edit.start == 12.5 && m.project == original && s.dialog.launches == 1 &&
+                      s.lastTools == ["get_context","prepare_edit"],
+                      "Return sends bound reference to isolated peer and previews the frozen playhead without editing")
             try await shot("10-insert")
             let revisionBefore = m.cutStamp.revision
             try await tap(button("agent.insertReference"))
@@ -486,7 +507,42 @@ extension SelfTest {
             try await idle(after:priorUndo)
             try check(m.project == placed,"undo removes exactly the repeated insert")
         }
+        try await checkNativeAgentProgress(m,dir:dir)
         try await checkAgentProgress(dir)
+    }
+
+    private static func checkAgentHeader(_ model:EditorModel) throws {
+        guard let asset = model.project.assets.first else { throw MCPToolError("Missing source fixture") }
+        let session = model.interview
+        let panel = InterviewPanel(model:model,session:session,compact:true,narrow:true)
+        let previousSelection = model.mediaSelection
+        let previousInput = session.input
+        defer { model.mediaSelection = previousSelection; session.input = previousInput }
+        model.mediaSelection = [asset.id]
+        try verifyStudio(panel.contextClue == ui("线索 · \(asset.name)","Clue · \(asset.name)"),
+                         "a media click supplies a secondary clue")
+        let ref = AgentReference(asset)
+        session.bind(ref)
+        session.input = ref.token
+        try verifyStudio(panel.contextClue == "@ " + ref.name,
+                         "an unsent @ mention takes visual precedence over the ordinary selection")
+    }
+
+    private static func checkNativeAgentProgress(_ model:EditorModel,dir:URL) async throws {
+        let progress = AssistantProgress(model:model,session:model.interview,translation:model.translation)
+        let active = model.captionRecognitionActive
+        let message = model.captionRecognitionMessage
+        defer { model.captionRecognitionActive = active; model.captionRecognitionMessage = message }
+        model.captionRecognitionActive = true
+        model.captionRecognitionMessage = ui("正在读取字幕","Reading captions")
+        try verifyStudio(progress.phase == model.captionRecognitionMessage,"native status uses the current caption operation")
+        let output = dir.appendingPathComponent("07-native-progress.jpg")
+        try await studioSnapshot(progress.background(Theme.panel),width:320,height:38,url:output) { host in
+            model.captionRecognitionMessage = ui("正在核对原话","Checking quotes")
+            try await Task.sleep(for:.milliseconds(100))
+            try verifyStudio(progress.phase == model.captionRecognitionMessage,"native status advances with the operation")
+            try studioFrame(host,output)
+        }
     }
 
     /// Only used by the opt-in CLI test, with the same synthetic eight-line

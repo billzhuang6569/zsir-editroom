@@ -1,4 +1,4 @@
-# zsir-editroom 开发总计划 · 本机 Agent 优先
+# Tan Cut：探咔 开发总计划 · 本机 Agent 优先
 
 2026-12-21 · 产品与工程评审稿，基于 Mac Dev v45 工作区。仅规划，未改应用。覆盖之前版本排序，沿用「项目是一套素材池、事件负责分类、顶部标签为多条时间线」。版本号 v46 代表下一次交付目标，之后按验收推进。
 
@@ -6,7 +6,7 @@
 
 **下一版只押一个可验证结果**：选一段有转写的长采访，让本机 CLI 找原话，剪出可试听短版，用第二句话只换其中一段，确认后新增时间线，能撤销，原版不变。第一轮不需要交出原始文件给模型。首选探测 Codex，Claude Code 作为用户可选的替代验证路径。外接 Agent 可读同一上下文。没有真实 CLI 参与的演示不算过关。
 
-- **[zsir-edit-master](04-zsir-edit-master.md)**：先把采访剪辑做深。Agent 按原话选留、保护前提与数字、解释改口和停顿。软件算准音画边界，用户对比听剪点，追改只影响指定内容。
+- **[tancut-edit-master](04-tancut-edit-master.md)**：先把采访剪辑做深。Agent 按原话选留、保护前提与数字、解释改口和停顿。软件算准音画边界，用户对比听剪点，追改只影响指定内容。
 - **文稿剪辑**：每句原话背后挂着音画位置。划两段、换顺序，播放就能听见组合效果。改错字只影响文字，点击剪除才动音画。
 - **素材库**：让 TanCool 的标签、时间备注和精选片段思路服务于找镜头。搜到「一句话发生在哪几秒」，直接听、看、选。先用本项目，跨库连接另做只读验证。
 - **多机位**：共享一张对轨表，每张成片保留自己的切镜记录。双击进母版对齐，每条 V 轨一角。Agent 能按限定区间切换并保持独立主声。
@@ -24,7 +24,7 @@
 | X1 → X3 | FCP 双向先行，其余按探针结果逐家推进 | 每家两方向分别签收。失败方向保留缺口和真实损失样本 |
 | 后续加固 | 第二运行器、外部 Agent 写入、通用版本恢复、飞书高亮、跨项目风格示例、Resolve 适配 | 共用已验收的上下文、提案、证据和回执，禁止平行剪辑逻辑 |
 
-[04 专业剪辑 Skill 设计](04-zsir-edit-master.md) · [01 本机 Agent 工作包与验收](01-agent.md) · [02 MD 与 AI 素材库](02-text-library.md) · [03 嵌套多机位与 XML 矩阵](03-multicam-xml.md)
+[04 专业剪辑 Skill 设计](04-tancut-edit-master.md) · [01 本机 Agent 工作包与验收](01-agent.md) · [02 MD 与 AI 素材库](02-text-library.md) · [03 嵌套多机位与 XML 矩阵](03-multicam-xml.md)
 
 ### v46 边界
 
@@ -32,12 +32,12 @@
 
 ## 复用清单与证据
 
-源码路径相对于各仓库；以下为检查结果，不代表完整实机验收。zsir-editroom 本地 f7315d0 加未提交 v45 变更。TanCool 采用本地 origin/main d994c03 的 git 对象，区别于在用的 Windows 分支。zsir-cut 采用本地 c6dafd0。未向评审模型提供原始仓库或客户媒体。
+源码路径相对于各仓库；以下为检查结果，不代表完整实机验收。Tan Cut：探咔 本地 f7315d0 加未提交 v45 变更。TanCool 采用本地 origin/main d994c03 的 git 对象，区别于在用的 Windows 分支。zsir-cut 采用本地 c6dafd0。未向评审模型提供原始仓库或客户媒体。
 
 | 来源 | 已有实现 | 迁移决定 |
 |---|---|---|
-| davinci-edit-master | 原话检索、v3 决策表、接缝试听、源映射、分批回读 | 提炼成一个共享 Skill，首版只做 Editroom 原生执行。借鉴算法和反例，保留 Resolve 专项边界 |
-| zsir-editroom | MagicAgent、MCPDraft、ContentSession、LibraryBook、多机位波形规划、字幕校正和交接入口 | 增量改造，保持 Swift 原生界面、播放引擎和项目保存。复用现有开源 ProseMirror，首批不新增运行时依赖 |
+| davinci-edit-master | 原话检索、v3 决策表、接缝试听、源映射、分批回读 | 提炼成一个共享 Skill，首版只做 Tan Cut 原生执行。借鉴算法和反例，保留 Resolve 专项边界 |
+| Tan Cut：探咔 | MagicAgent、MCPDraft、ContentSession、LibraryBook、多机位波形规划、字幕校正和交接入口 | 增量改造，保持 Swift 原生界面、播放引擎和项目保存。复用现有开源 ProseMirror，首批不新增运行时依赖 |
 | zsir-cut / packages/app-host/src | agent-management.ts、agents.ts、agent-context.ts、agent-events.ts、permissions.ts 及 test/agent-launch、agent-context、agents 等测试 | 移植能力探测、非交互调用、结构化上下文、按轮事件与权限测试。不要照搬取 timelines[0] 的做法，应按当前项目和 slot |
 | zsir-cut / packages/core/src | project/store.ts 的 findIdempotentWrite 和日志，session.ts 的审阅摘要、batch.ts，rational.ts、project/time-map.ts、projection.ts 的字幕投影 | 用作 Swift 行为参考和跨实现测试向量。先借去重与时间投影，通用批次和复杂历史后置 |
 | zsir-cut / packages/exporters/src | index.ts、otio.ts、xmeml.ts 和损失报告制度 | 借普通片段导出、预检和确定性样例。ADR-0013 将多机位排到二期，docs/rebuild/progress.md 仍将 R3/R5 列为未开始，不能宣称已有三家多机位往返 |
