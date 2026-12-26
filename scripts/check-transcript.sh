@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46c-65/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-68/zsir-editroom.app}"
 codesign --verify --deep --strict "$APP"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT

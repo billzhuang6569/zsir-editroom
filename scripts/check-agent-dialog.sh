@@ -3,7 +3,7 @@
 # a separate, explicitly supplied transcript is provided alongside --codex.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46b9-63/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-68/zsir-editroom.app}"
 if [[ $# -gt 0 ]]; then shift; fi
 seconds=90
 if [[ $# -eq 3 && "$1" == --codex && "$2" == --test-transcript && -f "$3" ]]; then

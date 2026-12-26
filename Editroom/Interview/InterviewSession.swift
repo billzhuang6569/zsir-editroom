@@ -249,7 +249,14 @@ final class InterviewSession: ObservableObject {
     /// Keep a manual collection confined to exactly the supplied text, even when
     /// the content pane is no longer focused. A new selection never expands it.
     func scope(on m: EditorModel) throws -> InterviewScope {
-        let current = wholeTimeline ? .timeline : try InterviewScope.current(m)
+        if wholeTimeline { return .timeline }
+        let current = try InterviewScope.current(m)
+        // Clicking the ruler clears the bin. Keep an unfinished source draft
+        // scoped to its original words until a new selection takes precedence.
+        if current == .timeline, placed == nil, let d = draft,
+           let asset = d.evidence.scope.sourceID, m.project.asset(asset) != nil {
+            return d.evidence.scope
+        }
         if let d = draft, case .excerpts(let picks) = d.evidence.scope, current.sourceID == picks.first?.assetID {
             switch current {
             case .words(let s) where s == picks.last: return .excerpts(picks)
@@ -258,6 +265,53 @@ final class InterviewSession: ObservableObject {
             }
         }
         return current
+    }
+
+    // A new conversation turn may reuse exact cuts, never an old approval.
+    // No matching evidence means a fresh turn, leaving the old card in history.
+    func conversationBase(in e:InterviewEvidence) -> CutDraft? {
+        guard let d = draft, d.evidence.scope == e.scope, d.evidence.stamp == e.stamp,
+              d.evidence.resultSet == e.resultSet else { return nil }
+        return d
+    }
+
+    func refreshDraftForConversation(_ e:InterviewEvidence,on m:EditorModel) {
+        guard let d = draft, let list = board, list.draftKey == d.key,
+              d.evidence.stamp != e.stamp, d.evidence.scope == e.scope,
+              m.interview === self, arrangement == nil, referenceInsert == nil,
+              let rebuilt = try? list.refreshedDraft(d,in:e),
+              (try? m.validateCut(rebuilt)) != nil,
+              let updated = try? AgentBoard(draft:rebuilt,retaining:list) else { return }
+        draft = rebuilt
+        previous = nil
+        previewedKey = nil
+        auditionDigest = nil
+        evidence = e
+        board = updated
+        items = updated.rows.map(\.candidate)
+    }
+
+    // A bin-based list can survive unrelated timeline edits. No pending
+    // placement, moved clip or changed transcript can inherit this refresh.
+    private func refreshSourceList(on m:EditorModel) {
+        guard let original = board, draft == nil, placed == nil, arrangement == nil, referenceInsert == nil,
+              original.evidence.stamp != m.cutStamp, original.sources.all.allSatisfy({ $0.scope.sourceID != nil }),
+              m.interview === self else { return }
+        do {
+            for ref in original.references { try ref.checked(in:m.project) }
+            let docs = try original.sources.all.map { old -> InterviewEvidence in
+                let fresh = try m.interviewEvidence(scope:old.scope)
+                guard fresh.files == old.files, fresh.transcriptRevision == old.transcriptRevision else { throw AgentBoard.stale }
+                return fresh
+            }
+            guard let e = docs.first else { return }
+            let next = try original.rebound(to:e,others:Array(docs.dropFirst()),shift:{ $0 })
+            board = next
+            evidence = e
+            items = next.rows.map(\.candidate)
+        } catch {
+            // A new search is still allowed. Old edits retain their revision checks.
+        }
     }
 
     private func capture(_ text:String,on m:EditorModel) throws -> AgentTurnContext {
@@ -346,6 +400,7 @@ final class InterviewSession: ObservableObject {
         }
         if ["试听","听听这版","再听一次","播放草稿","preview","preview draft","play draft","play it again"].contains(command.lowercased()) { try preview(on:m); return }
         if ["拒绝","不要这版","丢弃草稿","discard draft","reject"].contains(command.lowercased()) { reject(on:m); return }
+        refreshSourceList(on:m)
         let intent = StudioIntent(prompt)
         if AgentReplyCatalog.requested(prompt) || context.isMetadataQuestion(prompt) || (board != nil && Self.asksAboutList(prompt)) {
             let cli = try agent.requireCLI()
@@ -379,7 +434,6 @@ final class InterviewSession: ObservableObject {
         let skill = try InterviewSkill.load()
         let editingList = board != nil && draft == nil ? AgentArrangement(prompt,playhead:context.playhead,fps:context.fps) : nil
         let scoped = !context.references.isEmpty
-        let currentScope = try? self.scope(on:m)
         let useList = editingList != nil && (!scoped || board?.references == context.references)
         let sources:AgentSources
         if useList, let board {
@@ -387,18 +441,17 @@ final class InterviewSession: ObservableObject {
             sources = board.sources
         } else {
             let named = try context.scopes(on:m)
-            let scope = try named.first ?? self.scope(on:m)
+            let scope = try named.first ?? context.selection.get()
             if !InterviewIntent(prompt).queryOnly, !scoped { try m.requireInterviewSource(scope) }
             let first = try m.interviewEvidence(scope:scope)
             let extra = try named.dropFirst().map { try m.interviewEvidence(scope:$0) }
             sources = AgentSources(first,others:extra)
         }
         let e = sources.primary
+        if !sources.isMixed { refreshDraftForConversation(e,on:m) }
+        let base = sources.isMixed ? nil : conversationBase(in:e)
         let compatible = e.resultSet == evidence?.resultSet && e.stamp == evidence?.stamp && e.scope == evidence?.scope &&
             (board == nil || (board?.sources.resultIDs == sources.resultIDs && (useList || board?.references == context.references)))
-        if !compatible && draft != nil {
-            throw MCPToolError(ui("范围或文稿已变。请返回原范围，或丢弃旧草稿后重新选句。","The scope or transcript changed. Return to the original selection or discard the draft."))
-        }
         m.stopInterviewPreview(restoring:true)
         let pending = InterviewIntent(request)
         if compatible, selectionOnly, pending.needsChoices, let index = pending.targetIndex,
@@ -410,12 +463,12 @@ final class InterviewSession: ObservableObject {
         }
         // Confirmation is valid only as a stand-alone message above. A
         // trailing confirmation must not distract the revision planner.
-        let brief = draft == nil ? prompt : prompt.replacingOccurrences(
+        let brief = base == nil ? prompt : prompt.replacingOccurrences(
             of:#"[。！!，,；;]\s*(?:就这版|应用这版|应用到新时间线|use this version|apply this draft)[。！!.\s]*$"#,
             with:"",options:[.regularExpression,.caseInsensitive])
         let visible = compatible ? (board?.rows.map(\.candidate) ?? items) : []
         if editingList != nil && (!compatible || !useList || visible.isEmpty) { throw AgentBoard.stale }
-        let turn = InterviewTurn(evidence:e,prompt:brief,base:draft,visible:visible,others:sources.additional,
+        let turn = InterviewTurn(evidence:e,prompt:brief,base:base,visible:visible,others:sources.additional,
                                  orderOnly:useList,countLimit:useList ? nil : AgentArrangement.count(brief),references:context.references)
         let id = UUID()
         token = id
@@ -447,8 +500,7 @@ final class InterviewSession: ObservableObject {
                                          tools:tools,recovery:recovery) {
             [weak self, weak m] name,args in
             guard let self, self.token == id, let m, m.cutStamp == e.stamp,
-                  m.interview === self, self.board?.order == order,
-                  scoped || useList || (try? self.scope(on:m)) == currentScope else {
+                  m.interview === self, self.board?.order == order else {
                 throw MCPToolError(ui("选区已变，本次检索已停止。","Selection changed. Search stopped."))
             }
             var answer = try turn.call(name,args)
@@ -479,8 +531,7 @@ final class InterviewSession: ObservableObject {
         }
         guard token == id else { throw CancellationError() }
         try sources.validate(on:m)
-        guard m.interview === self, board?.order == order,
-              scoped || useList || (try? self.scope(on:m)) == currentScope else {
+        guard m.interview === self, board?.order == order else {
             throw MCPToolError(ui("选区或转写已变，本轮结果未应用。请在当前范围重试。","The selection or transcript changed. Try again in the current range."))
         }
         firstResult = result.firstResult
@@ -520,13 +571,13 @@ final class InterviewSession: ObservableObject {
         evidence = e
         // A search page is evidence for the model. It never becomes a user selection.
         items = turn.selected
-        if turn.intent.needsChoices, let existing = draft {
+        if turn.intent.needsChoices, let existing = base {
             items.removeAll { c in existing.recipe.blocks.contains(where:{ $0.candidateID == c.id }) }
         }
         if turn.produced, var proposal = turn.draft {
             try m.validateCut(proposal)
-            if intent.bilingualDraft || draft?.translatedLanguage != nil {
-                let language = intent.targetLanguage ?? draft?.translatedLanguage ?? "en"
+            if intent.bilingualDraft || base?.translatedLanguage != nil {
+                let language = intent.targetLanguage ?? base?.translatedLanguage ?? "en"
                 let job = CaptionTranslation()
                 translationJob = job
                 defer { translationJob = nil }
@@ -890,6 +941,10 @@ extension InterviewSession {
 
     func present(_ selected: [SpeechCandidate], in e: InterviewEvidence, prompt: String? = nil, others:[InterviewEvidence] = [], references:[AgentReference] = []) throws {
         let next = try AgentBoard(evidence:e,selected:selected,others:others,references:references)
+        if draft != nil && (next.sources.isMixed || conversationBase(in:e) == nil) {
+            // Only retire the working copy once the replacement list is valid.
+            draft = nil; previous = nil; previewedKey = nil; auditionDigest = nil; proposedBy = nil
+        }
         if let prompt {
             request = prompt
             promptText = prompt

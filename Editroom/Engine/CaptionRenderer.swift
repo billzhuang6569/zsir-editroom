@@ -148,6 +148,29 @@ enum CaptionRenderer {
                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
     }
 
+    /// This is visual wrapping only. It never changes caption times or word indices.
+    static func balancedSeam(_ words:[String],line:NSAttributedString,width:CGFloat) -> Int? {
+        guard (2...80).contains(words.count), !line.string.contains("\n") else { return nil }
+        let safe = CaptionLanguage.safeSeams(words)
+        let tokens = words.map { Transcript.Word(start:0,end:1,text:$0) }
+        var offset = 0, best: Int?, cost = CGFloat.infinity
+        for i in 1..<words.count {
+            offset += words[i-1].utf16.count
+            let stop = offset
+            if CaptionText.needsSpace(between:words[i-1],and:words[i]) { offset += 1 }
+            guard safe.contains(i), offset < line.length, stop > 0 else { continue }
+            let a = line.attributedSubstring(from:NSRange(location:0,length:stop)).size().width
+            let b = line.attributedSubstring(from:NSRange(location:offset,length:line.length-offset)).size().width
+            guard max(a,b) <= width-1 else { continue }
+            let joint = CaptionLanguage.Joint(tokens,i)
+            let penalty:CGFloat = joint.depends || joint.unfinished ? 1 : joint.weak ? 0.45 : 0
+            let reward:CGFloat = CaptionText.endsClause(words[i-1]) || joint.launch || joint.predicateStart ? 0.15 : 0
+            let score = abs(a-b)/max(width,1) + penalty - reward
+            if score < cost { cost = score; best = i }
+        }
+        return best
+    }
+
     /// The words in the style's font, the lit one in the highlight colour, with any outline, spacing or shadow.
     /// Words yet to be said are drawn clear, so the ones showing never move as the rest arrive.
     private static func draw(_ layer: CaptionLayer, output: CGSize) -> Drawn? {
@@ -167,10 +190,13 @@ enum CaptionRenderer {
         // A little wider than a plain space: an outline eats into the gap.
         let gap = pt * 0.06
         let base = font(pt)
+        var wrapBefore:Int?
         func text(fill: Bool) -> NSAttributedString {
             let s = NSMutableAttributedString()
             for (i, w) in words.enumerated() {
-                if i > 0, CaptionText.needsSpace(between: words[i - 1], and: w) {
+                if wrapBefore == i {
+                    s.append(NSAttributedString(string:"\n",attributes:[.font:base]))
+                } else if i > 0, CaptionText.needsSpace(between: words[i - 1], and: w) {
                     var attrs: [NSAttributedString.Key: Any] = [.font: base]
                     if tracking == nil { attrs[.kern] = gap }
                     s.append(NSAttributedString(string: " ", attributes: attrs))
@@ -200,14 +226,23 @@ enum CaptionRenderer {
             }
             return s
         }
-        let fill = text(fill: true)
+        var fill = text(fill: true)
         let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
         func measure(_ width: CGFloat) -> CGRect {
             fill.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: opts)
         }
         var bounds = measure(output.width * 0.86)
+        let single = measure(.greatestFiniteMagnitude).height
+        if bounds.height > single*1.5, bounds.height < single*2.5,
+           let seam = balancedSeam(words,line:fill,width:output.width*0.86) {
+            wrapBefore = seam
+            fill = text(fill:true)
+            let paired = measure(output.width*0.86)
+            if paired.height <= bounds.height+0.5 { bounds = paired }
+            else { wrapBefore = nil; fill = text(fill:true) }
+        }
         // Wrapped: as narrow as keeps the same number of lines, so they come out even, not one word left alone below.
-        if bounds.height > measure(.greatestFiniteMagnitude).height * 1.5 {
+        if wrapBefore == nil && bounds.height > single * 1.5 {
             var lo: CGFloat = 0, hi = output.width * 0.86
             for _ in 0..<10 {
                 let mid = (lo + hi) / 2

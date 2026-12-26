@@ -27,6 +27,14 @@ struct TimelinePanel: View {
             }
         }
         .background(Theme.bg)
+        .simultaneousGesture(TapGesture().onEnded {
+            // Toolbar and header buttons do not normally accept keyboard focus.
+            if let canvas = model.timelineCanvas, let window = canvas.window,
+               window.firstResponder is AssistantTextView {
+                window.makeFirstResponder(canvas)
+                model.focusArea(.timeline)
+            }
+        })
     }
 }
 

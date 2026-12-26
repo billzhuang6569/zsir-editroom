@@ -46,6 +46,15 @@ final class AgentMentionController:ObservableObject {
         self.editor = editor
         self.session = session
     }
+    func focusInput() {
+        guard let field else { return }
+        field.window?.makeFirstResponder(field)
+    }
+    func returnToEditor() {
+        guard let field, let window = field.window, window.firstResponder === field,
+              !field.hasMarkedText(), let canvas = editor?.timelineCanvas, canvas.window === window else { return }
+        window.makeFirstResponder(canvas)
+    }
     func open() {
         guard let field,!field.hasMarkedText() else { return }
         if query != nil { close(); return }

@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 struct DoubaoASRConfiguration: Equatable {
     var apiKey: String
@@ -36,26 +35,26 @@ enum DoubaoASRError: LocalizedError {
     case requestFailed(String)
     case timedOut
     case invalidTaskID
-    case keychainFailure
+    case settingsFailure
     case uploadFailed(String)
     case localFileTooLarge
 
     var errorDescription: String? {
         switch self {
-        case .missingAPIKey: return ui("请先在「设置 → 助手」中连接豆包。","Connect Doubao in Settings → Assistant.")
-        case .keyAccess: return ui("剪辑室未能读取豆包密钥。请允许访问钥匙串后重试，或选择本机识别。","Allow Editroom to access the saved Doubao key and retry, or transcribe on this Mac.")
+        case .missingAPIKey: return ui("请先在「设置 → 语音转写」中连接豆包。","Connect Doubao in Settings → Transcription.")
+        case .keyAccess: return ui("剪辑室未能读取豆包密钥。请在设置中重新保存密钥，或选择本机识别。","Save the Doubao key again in Settings, or transcribe on this Mac.")
         case .localFileNeedsPublicURL: return ui("请选择「豆包识别」直接识别本地音频，或提供可以访问的 HTTPS 音频链接。","Choose Doubao for local audio or supply an accessible HTTPS audio link.")
         case .requestFailed(let message),.uploadFailed(let message): return message
         case .timedOut: return ui("豆包暂时没有响应，请稍后重试。","Doubao did not respond in time. Try again later.")
         case .invalidTaskID: return ui("找不到这次识别任务，请重新识别。","Transcription not found. Please start again.")
-        case .keychainFailure: return ui("无法保存豆包密钥，请检查钥匙串权限。","Could not save the Doubao key. Check Keychain permissions.")
+        case .settingsFailure: return ui("无法修改本机密钥文件，请检查文件权限。","Could not update the local key file. Check file permissions.")
         case .localFileTooLarge: return ui("音频超过 100 MB，请分段识别。","Audio is over 100 MB. Split it into smaller parts.")
         }
     }
 
     static func response(_ http:Int, status:String?) -> DoubaoASRError {
         if status == "45000010" || http == 401 {
-            return .requestFailed(ui("豆包密钥无效，请在「设置 → 助手」中更新。","Update the Doubao key in Settings → Assistant."))
+            return .requestFailed(ui("豆包密钥无效，请在「设置 → 语音转写」中更新。","Update the Doubao key in Settings → Transcription."))
         }
         if status == "45000030" || http == 403 {
             return .requestFailed(ui("豆包未授权这项识别服务，请检查账号权限或选择本机识别。","Access to this Doubao service was denied. Check the account or transcribe on this Mac."))
@@ -72,50 +71,6 @@ enum DoubaoASRError: LocalizedError {
 /// but it must return an HTTPS URL that the recording-file API can fetch. The API key never goes to it.
 protocol DoubaoASRAudioUploadBridge: Sendable {
     func upload(localFile: URL) async throws -> URL
-}
-
-/// Keychain-backed storage. API keys never enter project files, logs or MCP responses.
-enum DoubaoAPIKeyStore {
-    static let service = "com.billzhuang.zsir-editroom.doubao-asr"
-    static let account = "api-key"
-
-    /// Opening a picker is not authorization to read the stored API secret.
-    /// Check only for a matching entry. Self-tests never query this keychain.
-    static func configured() -> Bool {
-        guard !CommandLine.arguments.contains("--selftest") else { return false }
-        let query:[String:Any] = [kSecClass as String:kSecClassGenericPassword,
-            kSecAttrService as String:service,kSecAttrAccount as String:account,
-            kSecReturnAttributes as String:true,kSecMatchLimit as String:kSecMatchLimitOne]
-        return SecItemCopyMatching(query as CFDictionary,nil) == errSecSuccess
-    }
-    static func read() -> String? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service, kSecAttrAccount as String: account,
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func save(_ key: String) throws {
-        let data = Data(key.utf8)
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service, kSecAttrAccount as String: account,
-                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let attributes: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            var create = query
-            attributes.forEach { create[$0.key] = $0.value }
-            guard SecItemAdd(create as CFDictionary, nil) == errSecSuccess else { throw DoubaoASRError.keychainFailure }
-        } else if status != errSecSuccess {
-            throw DoubaoASRError.keychainFailure
-        }
-    }
-
-    static func remove() { SecItemDelete([kSecClass as String: kSecClassGenericPassword,
-                                          kSecAttrService as String: service, kSecAttrAccount as String: account] as CFDictionary) }
 }
 
 /// The asynchronous recording-file API. This layer deliberately accepts a public audio URL. The Mac-only

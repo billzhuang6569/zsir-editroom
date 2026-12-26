@@ -20,6 +20,10 @@ final class AssistantTextView:NSTextView {
     }
     override func keyDown(with event:NSEvent) {
         if !hasMarkedText(), mentions?.handle(event) == true { return }
+        if event.keyCode == 53, !hasMarkedText() {
+            mentions?.returnToEditor()
+            return
+        }
         if event.keyCode == 36 || event.keyCode == 76 {
             if hasMarkedText() { super.keyDown(with:event); return }
             if event.modifierFlags.contains(.shift) { insertNewlineIgnoringFieldEditor(nil); return }
@@ -101,7 +105,11 @@ struct AssistantComposer:NSViewRepresentable {
         v.setAccessibilityLabel(ui("剪辑指令","Editing request"))
         let handler = context.coordinator
         v.focusChanged = { [weak handler] on in
-            DispatchQueue.main.async { [weak handler] in handler?.parent.focused = on }
+            DispatchQueue.main.async { [weak handler,weak v] in
+                guard let v, (v.window?.firstResponder === v) == on else { return }
+                handler?.parent.focused = on
+                if !on { v.mentions?.close() }
+            }
         }
         scroll.documentView = v
         return scroll
@@ -120,12 +128,8 @@ struct AssistantComposer:NSViewRepresentable {
             let handler = context.coordinator
             DispatchQueue.main.async { [weak v,weak handler] in if let v { handler?.resize(v) } }
         }
-        if focused, v.window?.firstResponder !== v {
-            DispatchQueue.main.async { [weak v] in
-                guard let v,v.window?.isKeyWindow == true else { return }
-                v.window?.makeFirstResponder(v)
-            }
-        }
+        // Focus is observed for drawing only. SwiftUI can update between
+        // resignFirstResponder and its deferred binding write.
     }
     static func dismantleNSView(_ scroll:NSScrollView,coordinator:Coordinator) {
         if let v = scroll.documentView as? AssistantTextView {
