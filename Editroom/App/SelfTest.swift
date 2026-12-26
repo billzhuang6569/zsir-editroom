@@ -4,12 +4,29 @@ import Foundation
 import AVFoundation
 import VideoToolbox
 
-/// Headless engine check: `Editroom --selftest <mediaDir> <outDir>`.
+/// Headless engine check: `Tan Cut：探咔 --selftest <mediaDir> <outDir>`.
 /// Imports every file in mediaDir, builds a small multi-track edit, and exports MP4 + WAV.
 @MainActor
 enum SelfTest {
     nonisolated static func runIfRequested() {
         let args = CommandLine.arguments
+        if args.contains("--selftest"), let i = args.firstIndex(of:"--audio70"), i+1 < args.count {
+            Task { @MainActor in
+                guard TestRuntime.background, TestRuntime.silent else { exit(2) }
+                let fixture = URL(fileURLWithPath:args[i+1])
+                do {
+                    guard await AudioEngine70Tests.run(fixture) else { exit(1) }
+                    try checkCoverage70()
+                    try await verifyAudioIntegration70(fixture)
+                    let frames = ProcessInfo.processInfo.environment["EDITROOM_TEST_AUDIO"].map { URL(fileURLWithPath:$0) }
+                    try await verifyAudioSource70(fixture, snapshotDirectory:frames)
+                    TestRuntime.verify()
+                    log("AUDIO & CAPTIONS 70 PASS")
+                    exit(0)
+                } catch { log("AUDIO & CAPTIONS 70 FAIL \(error)"); exit(1) }
+            }
+            return
+        }
         if args.contains("--selftest"), let i = args.firstIndex(of:"--agent-dialog"), i+1 < args.count {
             Task { @MainActor in
                 do {
@@ -143,7 +160,7 @@ enum SelfTest {
             }
             return
         }
-        // `Editroom --enhance-check <file>`: Voice Isolation's versions of a real recording, measured against it (level and
+        // `Tan Cut：探咔 --enhance-check <file>`: Voice Isolation's versions of a real recording, measured against it (level and
         // tone), for tuning by numbers as well as by ear.
         if let i = args.firstIndex(of: "--enhance-check"), args.count > i + 1 {
             let file = URL(fileURLWithPath: args[i + 1])
@@ -155,7 +172,7 @@ enum SelfTest {
             }
             return
         }
-        // `Editroom --loop-probe <file>`: plays a 3-second timeline of that one file with Loop on, ticking as the viewer
+        // `Tan Cut：探咔 --loop-probe <file>`: plays a 3-second timeline of that one file with Loop on, ticking as the viewer
         // does, and reports every time the playhead goes backwards (once per loop is right; more is flicker).
         if let i = args.firstIndex(of: "--loop-probe"), args.count > i + 1 {
             let file = URL(fileURLWithPath: args[i + 1])
@@ -250,7 +267,7 @@ enum SelfTest {
     @MainActor
     private static func checkMultiReverse() -> Bool {
         var p = Project()
-        let asset = MediaAsset(path: "/tmp/editroom-selftest/reverse.mov", name: "reverse.mov", kind: .video,
+        let asset = MediaAsset(path: "/tmp/tancut-selftest/reverse.mov", name: "reverse.mov", kind: .video,
                                duration: 10, width: 1920, height: 1080, fps: 30, hasAudio: true)
         p.assets = [asset]
         for (start, duration) in [(2.0, 3.0), (6.0, 1.0)] {
@@ -1034,7 +1051,7 @@ enum SelfTest {
         // Half size, in the top-right quarter of the frame.
         solid.transform = ClipTransform(scale: 0.5, x: 0.25, y: -0.25)
         var text = Clip(trackID: v2, kind: .text, start: 0.5, duration: 2)
-        text.text.string = "Editroom"
+        text.text.string = "Tan Cut：探咔"
         text.fadeIn = 0.5
         text.fadeOut = 0.5
         text.fadeOutCurve = .smooth
@@ -1935,7 +1952,7 @@ enum SelfTest {
         // A project's files aren't drawn as missing while they load; a file that's really gone is, once looked for.
         do {
             var p = Project()
-            let gone = MediaAsset(path: "/tmp/editroom-no-such-file.mov", name: "Gone.mov", kind: .video, duration: 5, width: 1920, height: 1080, fps: 30, hasAudio: true)
+            let gone = MediaAsset(path: "/tmp/tancut-no-such-file.mov", name: "Gone.mov", kind: .video, duration: 5, width: 1920, height: 1080, fps: 30, hasAudio: true)
             p.assets = [gone]
             p.clips = [Clip(trackID: p.videoTracks[0].id, kind: .video, assetID: gone.id, start: 0, duration: 2)]
             let m = EditorModel()
@@ -2947,7 +2964,7 @@ enum SelfTest {
         do {
             var src = Project()
             let v3 = src.addTrack(.video)
-            let asset = MediaAsset(path: "/tmp/editroom-selftest/shared.mov", name: "shared.mov", kind: .video, duration: 10,
+            let asset = MediaAsset(path: "/tmp/tancut-selftest/shared.mov", name: "shared.mov", kind: .video, duration: 10,
                                    width: 1920, height: 1080, fps: 30, hasAudio: true)
             src.assets = [asset]
             let link = UUID()
@@ -3678,10 +3695,10 @@ enum SelfTest {
             [mcp_servers.other]
             command = "other"
 
-            [mcp_servers.zsir-editroom]
+            [mcp_servers.\(TanCut.legacyServer)]
             command = "old"
 
-            [mcp_servers.zsir-editroom.env]
+            [mcp_servers.\(TanCut.legacyServer).env]
             A = "1"
 
             [features]
@@ -3702,13 +3719,13 @@ enum SelfTest {
                 let sections = on.components(separatedBy: "\n").filter { $0.hasPrefix("[") }
                 let codexOK = c.codexConnected && on.contains("command = \"other\"") && on.contains("js_repl = false")
                     && !on.contains("\"old\"") && !on.contains("A = \"1\"")
-                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.zsir-editroom]"]
+                    && sections == ["[mcp_servers.other]", "[features]", "[mcp_servers.tancut]"]
                 try c.disconnectCodex()
                 let off = try String(contentsOf: config, encoding: .utf8)
                 let offOK = !c.codexConnected && off.contains("[mcp_servers.other]") && off.contains("[features]")
-                let backupOK = fm.fileExists(atPath: fake.appendingPathComponent(".codex/config.toml.before-zsir-editroom").path)
+                let backupOK = fm.fileExists(atPath: fake.appendingPathComponent(".codex/config.toml.before-tancut").path)
 
-                // Antigravity: Editroom's entry in and out, its other servers and settings left alone.
+                // Antigravity: Tan Cut：探咔's entry in and out, its other servers and settings left alone.
                 let agy = fake.appendingPathComponent(".gemini/config/mcp_config.json")
                 try fm.createDirectory(at: agy.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(#"{"mcpServers":{"other":{"url":"https://x/mcp"}},"keep":1}"#.utf8).write(to: agy)
@@ -3717,8 +3734,8 @@ enum SelfTest {
                 let agyServers = agyOn?["mcpServers"] as? [String: Any]
                 try c.setAntigravity(on: false)
                 let agyOff = ((try? JSONSerialization.jsonObject(with: Data(contentsOf: agy))) as? [String: Any])?["mcpServers"] as? [String: Any]
-                let antigravityOK = agyServers?["zsir-editroom"] != nil && agyServers?["other"] != nil && agyOn?["keep"] as? Int == 1
-                    && agyOff?["zsir-editroom"] == nil && agyOff?["other"] != nil && !c.antigravityConnected
+                let antigravityOK = agyServers?["tancut"] != nil && agyServers?["other"] != nil && agyOn?["keep"] as? Int == 1
+                    && agyOff?["tancut"] == nil && agyOff?["other"] != nil && !c.antigravityConnected
 
                 let mcpb = try c.makeClaudeExtension()
                 let unzip = Process()
@@ -3729,9 +3746,9 @@ enum SelfTest {
                 let manifest = (try? Data(contentsOf: out.appendingPathComponent("manifest.json")))
                     .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
                 let server = manifest["server"] as? [String: Any]
-                let launcher = out.appendingPathComponent("server/zsir-editroom-mcp")
+                let launcher = out.appendingPathComponent("server/tancut-mcp")
                 let script = (try? String(contentsOf: launcher, encoding: .utf8)) ?? ""
-                let claudeOK = manifest["name"] as? String == "zsir-editroom" && manifest["manifest_version"] as? String == "0.3"
+                let claudeOK = manifest["name"] as? String == "tancut" && manifest["manifest_version"] as? String == "0.3"
                     && server?["type"] as? String == "binary" && (manifest["tools"] as? [Any])?.count == MCPTools.definitions.count
                     && script.contains("--mcp") && fm.isExecutableFile(atPath: launcher.path)
                     && fm.fileExists(atPath: out.appendingPathComponent("icon.png").path)
@@ -3758,7 +3775,7 @@ enum SelfTest {
                     probe.waitUntilExit()
                     return String(data: data, encoding: .utf8) ?? ""
                 }.value
-                let launchOK = reply.contains("\"zsir-editroom\"")
+                let launchOK = reply.contains("\"tancut\"")
                 good = codexOK && offOK && backupOK && claudeOK && launchOK && antigravityOK
                 detail = "codex=\(codexOK) off=\(offOK) backup=\(backupOK) claude=\(claudeOK) launcher=\(launchOK) antigravity=\(antigravityOK)"
             } catch {
@@ -3793,7 +3810,7 @@ enum SelfTest {
                 Thread.sleep(forTimeInterval: MCPServer.toolWait + 2)
                 let (h, hTime) = await hello.value
                 let (t, tTime) = await tool.value
-                let helloOK = h.contains("\"zsir-editroom\"") && hTime < MCPServer.handshakeWait + 2
+                let helloOK = h.contains("\"tancut\"") && hTime < MCPServer.handshakeWait + 2
                 let toolOK = t.contains("busy") && tTime < MCPServer.toolWait + 2
                 good = helloOK && toolOK
                 detail = String(format: "hello=%@ (%.1fs) tool=%@ (%.1fs)", helloOK.description, hTime, toolOK.description, tTime)
@@ -4222,7 +4239,7 @@ enum SelfTest {
                 var ta = Clip(trackID: sa1, kind: .audio, assetID: talk.id, start: 0, duration: 10); ta.linkID = link
                 var broll = Clip(trackID: sv1, kind: .video, assetID: a.id, start: 10, duration: 3); broll.linkID = UUID()
                 sp.clips = [tv, ta, broll]
-                let cutPlan = LocalSpeech.plan(project: sp, only: nil) { $0 == talk.id ? said : Transcript(words: [], language: "") }
+                let cutPlan = LocalSpeech.plan(project: sp, only: nil) { id, _ in id == talk.id ? said : Transcript(words: [], language: "") }
                 var sq = cutPlan.plan?.base ?? sp
                 for task in cutPlan.plan?.tasks ?? [] { task.edit.apply(&sq, 1) }
                 let vids = sq.clips.filter { $0.trackID == sv1 }.sorted { $0.start < $1.start }
@@ -4500,7 +4517,7 @@ extension SelfTest {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 720),
                               styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "Editroom · 标题栏验收"
+        window.title = "Tan Cut：探咔 · 标题栏验收"
         window.isReleasedWhenClosed = false
         window.toolbarStyle = .unified
         window.appearance = NSAppearance(named: .darkAqua)

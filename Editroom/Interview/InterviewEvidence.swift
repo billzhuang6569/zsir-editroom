@@ -2,7 +2,7 @@ import Foundation
 
 struct CutTime {
     let rate: ZsirFrameRate
-    init(_ fps: Double) { rate = .forEditroomFPS(fps) }
+    init(_ fps: Double) { rate = .forTimelineFPS(fps) }
     var fps: Double { Double(rate.numerator) / Double(rate.denominator) }
 
     func cap(_ ms: Int) throws -> Int {
@@ -33,7 +33,7 @@ struct CutStamp: Codable, Equatable {
     static let fixture = Self(projectID: "test", slot: "t", revision: 0, poolRevision: 0, generation: 0)
 }
 
-enum InterviewScope: Equatable {
+enum InterviewScope: Codable, Equatable {
     case timeline
     case asset(UUID)
     case range(Double, Double)
@@ -77,16 +77,27 @@ struct SpeechCandidate: Identifiable, Equatable {
     let text: String
     let start: Double
     let end: Double
+    let reason: String?
     var duration: Double { end - start }
+
+    init(id: String, occurrence: String, words: Range<Int>, text: String, start: Double, end: Double, reason: String? = nil) {
+        self.id = id
+        self.occurrence = occurrence
+        self.words = words
+        self.text = text
+        self.start = start
+        self.end = end
+        self.reason = reason
+    }
 }
 
 struct InterviewEvidence {
-    let project: Project
+    var project: Project
     let playhead: Double
     let doc: ContentDocument
     let speech: SourceCaptions?
     let scope: InterviewScope
-    let stamp: CutStamp
+    var stamp: CutStamp
     let time: CutTime
     let ids: [String]
     let positions: [String: Int]
@@ -230,10 +241,43 @@ struct InterviewEvidence {
         text.folding(options: [.caseInsensitive,.widthInsensitive,.diacriticInsensitive], locale: Locale(identifier:"zh_CN"))
             .filter { $0.isLetter || $0.isNumber }
     }
-    func candidate(_ id: String) throws -> SpeechCandidate {
-        guard let c = candidates.first(where: { $0.id == id }) else { throw MCPToolError("unknown_candidate：请从本次候选中选择。") }
+    func candidate(_ id: String) throws -> SpeechCandidate { try candidate(id,reason:nil) }
+
+    func candidate(_ id: String, reason: String?) throws -> SpeechCandidate {
+        if id.hasPrefix("p.") {
+            let parts = id.split(separator:".",omittingEmptySubsequences:false)
+            guard parts.count == 3 else { throw AgentBoard.stale }
+            return try exactQuote(first:String(parts[1]),last:String(parts[2]),reason:reason)
+        }
+        guard reason == nil, let c = candidates.first(where: { $0.id == id }) else { throw MCPToolError("unknown_candidate：请从本次候选中选择。") }
         return c
     }
+    func exactQuote(first: String, last: String, reason: String? = nil) throws -> SpeechCandidate {
+        guard let a = positions[first], let b = positions[last], a <= b,
+              passages.contains(where:{ $0.contains(a) && $0.contains(b) }) else {
+            throw MCPToolError("词范围无效。首尾必须来自同一转写范围，并按原话顺序排列。")
+        }
+        let range = a..<(b+1)
+        let firstWord = doc.words[a], lastWord = doc.words[b]
+        guard zip(doc.words[range],doc.words[range].dropFirst()).allSatisfy({
+            $0.owner == $1.owner && $0.start <= $1.start && $0.end <= $1.end
+        }) else { throw MCPToolError("一段原话必须来自同一个连续的素材片段。") }
+        let text = doc.text(range)
+        guard !CaptionText.isPunctuationOnly(text), time.frame(lastWord.end,.up) > time.frame(firstWord.start,.down) else {
+            throw MCPToolError("词范围必须包含可用的原话。")
+        }
+        // A boundary inside another spoken token cannot be represented as a
+        // clean quote. Shared fractional frames at adjacent edges are allowed.
+        if (a > 0 && doc.words[a-1].owner == firstWord.owner && doc.words[a-1].end > firstWord.start + 0.000001)
+            || (b+1 < doc.words.count && doc.words[b+1].owner == lastWord.owner && doc.words[b+1].start < lastWord.end - 0.000001) {
+            throw MCPToolError("边界与相邻词的时间重叠。请选完整的词。")
+        }
+        let occurrence = doc.assetID.map { "src_" + $0.uuidString } ??
+            ("occ_" + firstWord.owner.prefix(while:{ $0 != "/" }))
+        return .init(id:"p.\(first).\(last)",occurrence:occurrence,words:range,text:text,
+                     start:firstWord.start,end:lastWord.end,reason:reason)
+    }
+
     func whole(_ choices: [String]) throws -> [CutBlock] {
         try choices.enumerated().map { i, id in
             let c = try candidate(id)
@@ -268,7 +312,7 @@ extension InterviewEvidence {
             else {
                 guard let c = source[String(w.owner.prefix(while:{ $0 != "/" }))], c.speed == 1,
                       !c.isReversed, c.ramp == nil, let id = c.assetID else { continue }
-                asset = id; delta = c.sourceStart - c.start
+                asset = waveforms[c.id] == nil ? id : c.id; delta = c.sourceStart - c.start
             }
             guard let wf = waveforms[asset], wf.peaksPerSecond >= 50, wf.peaksPerSecond <= 10000 else { continue }
             let a = time.frame(max(spoken + 0.065,w.end-0.21),.up)

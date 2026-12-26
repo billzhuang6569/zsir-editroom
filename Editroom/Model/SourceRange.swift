@@ -151,6 +151,8 @@ final class SourceBrowser: ObservableObject {
     @Published private(set) var target: MediaAsset?
     @Published var range = SourceRange(grid: .init(duration: 1, rate: 30))
     @Published private(set) var playing = false
+    @Published private(set) var auditionStreamID: Int32?
+    private(set) var auditionAssetID: UUID?
     @Published var message = ""
     var pointer: Double?
     private var pages: [Key: Page] = [:]
@@ -159,6 +161,7 @@ final class SourceBrowser: ObservableObject {
     private var scan: Task<Void, Never>?
     private var player: AVPlayer?
     private var observer: Any?
+    private var completion: NSObjectProtocol?
     private var playbackID = UUID()
     private weak var boundRuntime: MediaRuntime?
     var frozen: (token: String, payloads: [DragPayload], ids: [UUID], stamp: CutStamp)?
@@ -192,11 +195,14 @@ final class SourceBrowser: ObservableObject {
               let rt = model.media.runtimes[asset.id] else { close(); return }
         let stamp = model.cutStamp
         let key = Key(library: stamp.projectID, slot: stamp.slot, asset: asset.id)
-        if active == key && boundRuntime === rt { return }
+        if active == key && boundRuntime === rt && target?.audioStreamID == asset.audioStreamID { return }
         close()
         let saved = current(asset,stamp,model.media)
-        let rate = asset.kind == .audio ? (rt.audioRate > 0 ? rt.audioRate : 48000) : asset.fps
-        range = saved ?? SourceRange(grid: SourceGrid(duration: asset.duration, rate: rate))
+        let audioRate = rt.audioRuntime(asset.audioStreamID)?.audioRate ?? 0
+        let rate = asset.kind == .audio ? (audioRate > 0 ? audioRate : 48000) : asset.fps
+        let grid = SourceGrid(duration: asset.duration, rate: rate)
+        range = saved ?? SourceRange(grid: grid)
+        if asset.kind == .audio && range.grid.unit != grid.unit { range.remap(to: grid) }
         page = Page(range: range, path: asset.url.path, file: model.media.playbackStamps[asset.id], duration: asset.duration, rate: asset.fps)
         message = ""
         active = key
@@ -216,6 +222,10 @@ final class SourceBrowser: ObservableObject {
         playbackID = UUID()
         if let observer { player?.removeTimeObserver(observer) }
         observer = nil
+        if let completion { NotificationCenter.default.removeObserver(completion) }
+        completion = nil
+        auditionAssetID = nil
+        if auditionStreamID != nil { auditionStreamID = nil }
         player?.pause()
         player = nil
         if playing { playing = false }
@@ -238,12 +248,15 @@ final class SourceBrowser: ObservableObject {
         }
     }
     func toggle(_ model: EditorModel) {
-        if playing { stop(); return }
+        if playing || auditionStreamID != nil { stop(); return }
         guard let asset = target, let rt = boundRuntime, rt === model.media.runtimes[asset.id] else { return }
         model.pause()
+        model.stopInterviewPreview()
         let start = range.time >= range.upper - range.grid.unit.seconds * 0.25 ? range.lower : range.time
-        let player = AVPlayer(playerItem: AVPlayerItem(asset: rt.asset))
-        if TestRuntime.silent { player.isMuted = true }
+        let sound = SourceAudioPlayback.item(rt, streamID: asset.audioStreamID, duration: asset.duration)
+        if asset.kind == .audio && sound == nil { return }
+        let player = AVPlayer(playerItem: sound ?? AVPlayerItem(asset: rt.asset))
+        if TestRuntime.silent || sound == nil { player.isMuted = true }
         player.actionAtItemEnd = .pause
         let ticket = UUID()
         self.player = player
@@ -253,12 +266,54 @@ final class SourceBrowser: ObservableObject {
         observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self,weak model,weak player] t in
             MainActor.assumeIsolated {
                 guard let self, let model, let player, self.playbackID == ticket else { return }
-                guard player.status != .failed, t.seconds.isFinite, t.seconds + 0.001 < self.range.upper else { self.stop(); return }
+                guard player.status != .failed, player.currentItem?.status != .failed,
+                      t.seconds.isFinite, t.seconds + 0.001 < self.range.upper else { self.stop(); return }
                 self.range.cursor = self.range.grid.index(t.seconds)
                 if self.range.time > self.range.offset + self.range.span { self.range.reveal() }
                 self.show(model)
             }
         }
         player.play()
+    }
+
+    /// Compare a track without changing the source range or making a project edit.
+    @discardableResult
+    func audition(_ model: EditorModel, asset: MediaAsset, streamID: Int32,
+                  range requested: Range<Double>) -> Bool {
+        guard let runtime = model.media.runtimes[asset.id], let sound = runtime.audioRuntime(streamID),
+              let item = SourceAudioPlayback.item(runtime, streamID: streamID, duration: asset.duration) else { return false }
+        let start = max(0, requested.lowerBound, sound.audioRange.start.seconds)
+        let end = min(start + 3, requested.upperBound, asset.duration, sound.audioRange.end.seconds)
+        guard end > start else { return false }
+        stop()
+        model.pause()
+        model.stopInterviewPreview()
+        model.contentSession.stop()
+        let player = AVPlayer(playerItem: item)
+        if TestRuntime.silent { player.isMuted = true }
+        player.actionAtItemEnd = .pause
+        self.player = player
+        auditionAssetID = asset.id
+        auditionStreamID = streamID
+        let ticket = playbackID
+        completion = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
+                                                             object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.playbackID == ticket { self?.stop() }
+            }
+        }
+        item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600_000)
+        observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 24), queue: .main) { [weak self, weak player] time in
+            MainActor.assumeIsolated {
+                guard let self, self.playbackID == ticket else { return }
+                if player?.currentItem?.status == .failed || time.seconds + 0.01 >= end { self.stop() }
+            }
+        }
+        player.seek(to: CMTime(seconds: start, preferredTimescale: 600_000), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.play()
+        DispatchQueue.main.asyncAfter(deadline: .now() + (end - start + 2)) { [weak self] in
+            if self?.playbackID == ticket { self?.stop() }
+        }
+        return true
     }
 }

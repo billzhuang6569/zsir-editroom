@@ -54,7 +54,21 @@ enum CutRoute {
 @MainActor
 final class InterviewBridge {
     // External clients never share the built-in assistant's proposed cut or confirmation.
-    private var turns: [String:InterviewTurn] = [:]
+    private final class ClientTurn {
+        let reads:AgentDiscoveryReads
+        let initialResultSetID:String?
+        var draftTurn:InterviewTurn?
+        var deliveredTurn:InterviewTurn?
+        var delivery:AgentDelivery?
+
+        init(_ reads:AgentDiscoveryReads,initialResultSetID:String?,delivery:AgentDelivery?) {
+            self.reads = reads
+            self.initialResultSetID = initialResultSetID
+            self.delivery = delivery
+        }
+    }
+
+    private var turns: [String:ClientTurn] = [:]
     private var order: [String] = []
     private var reviewing: (client:String, version:String, id:String)?
     private var jobs: [[String:Any]] = []
@@ -104,7 +118,7 @@ final class InterviewBridge {
         return data
     }
 
-    private func store(_ turn: InterviewTurn, for author: String) {
+    private func store(_ turn: ClientTurn, for author: String) {
         order.removeAll { $0 == author }
         order.append(author)
         if order.count > 8 { turns[order.removeFirst()] = nil }
@@ -112,9 +126,38 @@ final class InterviewBridge {
     }
 
     func complete(_ key: String, range: Range<Double>) {
-        guard let review = reviewing, key == review.id, let turn = turns[review.client],
+        guard let review = reviewing, key == review.id, let turn = turns[review.client]?.draftTurn,
               review.version == turn.draft?.key else { return }
         turn.recordPlayback(range)
+    }
+
+    /// The same wire names also have long-standing direct library/transcript APIs.
+    static func usesDiscovery(_ name:String,_ args:[String:Any]) -> Bool {
+        switch name {
+        case "list_media": return args["event_id"] == nil && ["query","offset","limit"].contains { args[$0] != nil }
+        case "get_content","search_content":
+            return ["candidateID","resultSetID","scope","sourceIDs","assetOffset"].contains { args[$0] != nil }
+        default: return false
+        }
+    }
+
+    private func readArguments(_ args:[String:Any],selection:Result<InterviewScope,Error>) throws -> [String:Any] {
+        var input = args
+        guard input["source"] == nil,input["usage"] == nil else { throw MCPToolError("conflicting_read_scope") }
+        if input["scope"] as? String == "range" {
+            switch try? selection.get() {
+            case .range,.words,.excerpts: input["scope"] = "current"
+            default: throw MCPToolError("scope_mismatch：当前没有可用的范围。")
+            }
+        }
+        if input["scope"] as? String == "assets",input["sourceIDs"] == nil,
+           case .asset = try? selection.get() { input["scope"] = "current" }
+        return input
+    }
+
+    private func discovery(on m:EditorModel,context:AgentTurnContext,by author:String) -> AgentDiscovery {
+        let active = m.interview.presentingClient == author ? m.interview.activeDelivery : turns[author]?.delivery
+        return AgentDiscovery(on:m,context:context,messages:[],active:active)
     }
 
     func call(_ name: String, _ a: [String:Any], on m: EditorModel, by author: String,
@@ -132,6 +175,26 @@ final class InterviewBridge {
             }
         }
         if name == "get_context" {
+            let context = AgentTurnContext(m)
+            let selected = context.nativeSelection
+            let evidence = (try? selected.get()).flatMap { try? m.interviewEvidence(scope:$0) }
+            let previous = turns[author]
+            let prior = previous?.reads.discovery.context
+            let discovery = discovery(on:m,context:context,by:author)
+            let client:ClientTurn
+            if let previous, let prior, prior.stamp == stamp, prior.selectedSourceIDs == context.selectedSourceIDs,
+               (try? prior.nativeSelection.get()) == (try? selected.get()),previous.initialResultSetID == evidence?.resultSet {
+                client = previous
+            } else {
+                let turn = evidence.map { InterviewTurn(evidence:$0,prompt:"剪一版",external:true) }
+                client = ClientTurn(AgentDiscoveryReads(discovery:discovery,initial:turn,external:true),
+                                    initialResultSetID:evidence?.resultSet,delivery:previous?.delivery)
+            }
+            if m.interview.presentingClient == author, let list = m.interview.board, let shown = client.deliveredTurn {
+                shown.reflectDisplay(list.rows.map(\.candidate))
+            }
+            let read = try client.reads.call(name,readArguments(a,selection:selected),on:m,discovery:discovery)
+            store(client,for:author)
             var out: [String:Any] = [
                 "status":"ok","error":NSNull(),"warnings":[String](),"projectID":stamp.projectID,"timelineSlot":stamp.slot,
                 "revision":stamp.revision,"timelineRevision":stamp.revision,"poolRevision":stamp.poolRevision,
@@ -144,40 +207,50 @@ final class InterviewBridge {
                 let id = CutRequest(author:author,tool:"",operation:operation,fingerprint:"").key
                 if let hit = m.edits.results[id] { out["receipt"] = Self.report(hit,on:m,replay:true) }
             }
-            do {
-                let scope = try InterviewScope.current(m)
-                let e = try m.interviewEvidence(scope:scope)
-                let t: InterviewTurn
-                if let prev = turns[author], prev.evidence.stamp == stamp, prev.evidence.resultSet == e.resultSet {
-                    t = prev
-                } else { t = InterviewTurn(evidence:e,prompt:"剪一版",external:true); store(t,for:author) }
-                if m.interview.presentingClient == author, let list = m.interview.board,
-                   list.evidence.resultSet == e.resultSet {
-                    t.reflectDisplay(list.rows.map(\.candidate))
-                }
-                out.merge(try t.call(name,a)) { _,new in new }
-            } catch {
-                turns[author] = nil
-                out["warnings"] = [InterviewSession.message(error)]
-                out["scope"] = "no_transcript"
+            out.merge(read) { _,new in new }
+            out.merge(context.context) { _,new in new }
+            if let reason = read["transcriptUnavailable"] as? String {
+                out["warnings"] = [reason]
+                if client.reads.scope == .current { out["scope"] = "no_transcript" }
             }
+            if var overview = out["discovery"] as? [String:Any] {
+                overview["previousSearches"] = client.reads.searches.map(\.data)
+                out["discovery"] = overview
+            }
+            if let turn = client.draftTurn, let draft = turn.draft { out["draft"] = turn.summary(draft) }
             return out
         }
-        guard let t = turns[author] else { throw MCPToolError("请先 get_context，读取有可用文稿的范围。") }
-        try m.validateCutStamp(t.evidence.stamp)
-        if name == "present_segments" {
-            return try m.interview.presentFromClient(author,turn:t,args:a,on:m)
+        guard let client = turns[author] else { throw MCPToolError("请先 get_context。") }
+        let context = client.reads.discovery.context
+        try m.validateCutStamp(context.stamp)
+        if AgentDiscoveryReads.tools.contains(name) {
+            let metadata = discovery(on:m,context:context,by:author)
+            return try client.reads.call(name,readArguments(a,selection:context.nativeSelection),on:m,discovery:metadata)
         }
-        if name == "search_segments", let requested = a["scope"] as? String {
-            let actual: String
-            switch t.evidence.scope { case .timeline: actual = "timeline"; case .asset: actual = "assets"; default: actual = "range" }
-            guard actual == requested else { throw MCPToolError("scope_mismatch：当前范围是 \(actual)，请核对选区。") }
+        if name == "present_segments" {
+            guard let resultSetID = a["resultSetID"] as? String, let turn = client.reads.turn(forResultSetID:resultSetID) else {
+                throw AgentBoard.stale
+            }
+            var out = try m.interview.presentFromClient(author,turn:turn,args:a,on:m)
+            client.deliveredTurn = turn
+            client.delivery = m.interview.activeDelivery
+            out["listID"] = client.delivery?.listID.uuidString
+            return out
         }
         if name == "create_cut_draft" {
             guard a["targetTimelineSlot"] as? String == stamp.slot, a["baseRevision"] as? Int == stamp.revision,
-                  a["resultSetID"] as? String == t.evidence.resultSet else { throw MCPToolError("stale：请重新检索并绑定当前目标。") }
+                  let resultSetID = a["resultSetID"] as? String, let turn = client.reads.turn(forResultSetID:resultSetID) else {
+                throw MCPToolError("stale：请重新检索并绑定当前目标。")
+            }
             _ = try InterviewSkill.load()
-        } else if name != "search_segments" {
+            try turn.sources.validate(on:m)
+            let out = try turn.call(name,a)
+            client.draftTurn = turn
+            return out
+        }
+        guard let t = client.draftTurn else { throw MCPToolError("请先生成草稿。") }
+        try t.sources.validate(on:m)
+        do {
             guard let d = t.draft, a["draftID"] as? String == d.id, a["draftVersion"] as? Int == d.version,
                   a["digest"] as? String == d.plan.digest else {
                 throw MCPToolError("stale：草稿已更新。当前版本 \(t.draft?.version ?? 0)，请刷新 get_context。")
@@ -227,10 +300,13 @@ extension MCPTools {
             if let bound = draft.boundStamp { try model.validateCutStamp(bound) }
             return try await dispatchTool(name,args,model:model,client:client,draft:draft,connected:connected)
         }
-        let caller = client?.registration ?? client?.id ?? "Editroom"
+        let caller = client?.registration ?? client?.id ?? "Tan Cut：探咔"
         let stamp = model.cutStamp
         switch route {
         case .interview:
+            let result = try await model.externalInterviews.call(name,args,on:model,by:caller,connected:connected)
+            return try InterviewBridge.json(result)
+        case .read where InterviewBridge.usesDiscovery(name,args):
             let result = try await model.externalInterviews.call(name,args,on:model,by:caller,connected:connected)
             return try InterviewBridge.json(result)
         case .job:

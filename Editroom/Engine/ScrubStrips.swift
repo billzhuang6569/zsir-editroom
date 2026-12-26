@@ -8,7 +8,7 @@ import ImageIO
 final class ScrubStrips {
     private weak var source: MediaRuntime?
     private let frames = NSCache<NSNumber, NSData>()
-    private let queue = DispatchQueue(label: "editroom.hover-cache", qos: .utility)
+    private let queue = DispatchQueue(label: "tancut.hover-cache", qos: .utility)
 
     init() {
         frames.totalCostLimit = 48 * 1024 * 1024

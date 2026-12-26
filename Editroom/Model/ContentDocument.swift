@@ -29,7 +29,7 @@ struct ContentDocument {
     static let blocks = ["paragraph", "h1", "h2", "h3", "quote", "list"]
     static let inline = ["bold", "italic", "strike", "highlight"]
 
-    init(_ p: Project, assetID: UUID?, sourceSheet:SourceCaptions? = nil, transcript: (MediaAsset) -> Transcript?) {
+    init(_ p: Project, assetID: UUID?, sourceSheet:SourceCaptions? = nil, streamSheet:((Clip) -> SourceCaptions?)? = nil, transcript: (MediaAsset) -> Transcript?) {
         self.assetID = assetID
         var count = 0, para = 0, sentences = 0
         var speaker:String?
@@ -109,11 +109,13 @@ struct ContentDocument {
                 else if c.kind == .audio && c.captioned != true {
                     // A draft without a caption track can still use the source
                     // manuscript. Never refresh an existing occurrence in place.
-                    if let id = c.assetID,let sheet = p.sourceCaptions?[id] {
+                    let legacy = c.audioStreamID == p.asset(c.assetID)?.audioStreamID ? c.assetID.flatMap { p.sourceCaptions?[$0] } : nil
+                    if let sheet = streamSheet?(c) ?? legacy {
                         // The manuscript also includes deliberately hidden source speech.
                         copy.clips[i].captionSheet = sheet.cues.filter { $0.until > c.sourceStart && $0.from < c.sourceStart+c.sourceLength }
-                    } else if mix, let asset = p.asset(c.assetID), transcript(asset) == nil {
-                        partialSource = true
+                    } else if mix, var asset = p.asset(c.assetID) {
+                        asset.audioStreamID = c.audioStreamID
+                        if transcript(asset) == nil { partialSource = true }
                     }
                     copy.clips[i].captioned = true
                 }
@@ -262,6 +264,7 @@ struct ContentEdit {
     let duration: Double
     let clips: [Clip]
     let sourceClipIDs: Set<UUID>
+    let partClipIDs: [[UUID]]
     let savedCues:[UUID:[SpeechCue]]
     let ripple: Bool
     let splits: [CaptionSplit]
@@ -275,6 +278,10 @@ struct ContentEdit {
         // breath. The ghost and the final write must both use that exact cut.
         var frames: Range<Int>? = nil
         var savedCues:[SpeechCue]? = nil
+        // A past Agent card must keep the sound the user auditioned.
+        enum CapturedSound { case stream(Int32?) }
+        var capturedSound:CapturedSound?
+        var preserveClipIDs = false
 
         func duration(in destination: Project) -> Double {
             let (a,b) = ContentEdit.bounds(source ?? destination,selection:selection,frames:frames)
@@ -300,12 +307,19 @@ struct ContentEdit {
         var sourceIDs = Set<UUID>()
         var cues:[UUID:[SpeechCue]] = [:]
         var copies: [Clip] = []
+        var partIDs: [[UUID]] = []
         var cuts: [CaptionSplit] = []
         var tracks: [CaptionTrack] = []
         var length = 0.0
         for part in parts {
-            let fragment = try Self.excerpt(part.source ?? p, selection:part.selection, at:t + length,
-                                            video:video, audio:audio, frames:part.frames ?? frames)
+            var fragment = try Self.excerpt(part.source ?? p, selection:part.selection, at:t + length,
+                                            video:video, audio:audio, frames:part.frames ?? frames, preserveClipIDs:part.preserveClipIDs)
+            if case .stream(let stream) = part.capturedSound {
+                for i in fragment.clips.indices where fragment.clips[i].kind == .audio {
+                    fragment.clips[i].audioStreamID = stream
+                }
+            }
+            partIDs.append(fragment.clips.map(\.id))
             if part.selection.assetID != nil {
                 sourceIDs.formUnion(fragment.clips.map(\.id))
                 if let saved = part.savedCues, !saved.isEmpty {
@@ -340,10 +354,17 @@ struct ContentEdit {
             cuts += fragment.splits
             length += fragment.duration
         }
+        if parts.contains(where: \.preserveClipIDs) {
+            let ids = Set(copies.map(\.id))
+            guard ids.count == copies.count, ids.isDisjoint(with:p.clips.map(\.id)) else {
+                throw MCPToolError(ui("移动的片段仍与现有片段重叠，请核对这组剪辑。","The move still refers to an existing clip. Review the placement."))
+            }
+        }
         duration = length
         sourceClipIDs = sourceIDs
         savedCues = cues
         clips = copies
+        partClipIDs = partIDs
         splits = cuts
         copiedTracks = tracks
         ripple = p.clips.contains { $0.start < t + length - 1e-7 && $0.end > t + 1e-7 }
@@ -357,7 +378,7 @@ struct ContentEdit {
     }
 
     private static func excerpt(_ p: Project, selection s: ContentSelection, at t: Double, video: UUID?,
-                                audio: UUID?, frames: Range<Int>?) throws -> (duration:Double, clips:[Clip], splits:[CaptionSplit]) {
+                                audio: UUID?, frames: Range<Int>?, preserveClipIDs: Bool) throws -> (duration:Double, clips:[Clip], splits:[CaptionSplit]) {
         guard s.start.isFinite, s.end.isFinite, s.length > 0 else {
             throw MCPToolError(ui("选段或插入位置无效。","Check the selection and insertion point."))
         }
@@ -381,7 +402,7 @@ struct ContentEdit {
                       (au == TrackToken.newAudio && !p.audioTracks.contains(where: \.solo)) ||
                       p.audioTracks.contains(where: { $0.id == au && p.isAudible($0) && !$0.locked })
                 else { throw MCPToolError(ui("请选择可听且未锁定的音频轨道。","Choose an audible, unlocked audio track.")) }
-                let sound = Clip(trackID: au, kind: .audio, assetID: id, start: t, duration: len,
+                let sound = Clip(trackID: au, kind: .audio, assetID: id, audioStreamID:asset.audioStreamID, start: t, duration: len,
                                  sourceStart: a, linkID: asset.kind == .video ? pair : nil)
                 added.append(sound)
             }
@@ -391,15 +412,16 @@ struct ContentEdit {
             for c in p.clips where c.start < b - 1e-7 && c.end > a + 1e-7 {
                 guard !p.isLocked(c.trackID) else { throw MCPToolError(ui("选段含锁定轨道，请先解锁后再复制。","Unlock the selected tracks before copying.")) }
                 var copy = c
-                copy.id = UUID()
-                if let link = c.linkID {
+                if !preserveClipIDs { copy.id = UUID() }
+                if !preserveClipIDs, let link = c.linkID {
                     let new = links[link] ?? UUID()
                     links[link] = new
                     copy.linkID = new
                 }
-                if c.start <= a { copy.transitionIn = nil }
-                if c.start < a { copy.fadeIn = 0; copy.trimHead(to: a) }
-                if c.end > b { copy.fadeOut = 0; copy.trimTail(to: b) }
+                if !preserveClipIDs && c.start <= a { copy.transitionIn = nil }
+                let tolerance = preserveClipIDs ? 1e-7 : 0
+                if c.start < a - tolerance { copy.fadeIn = 0; copy.trimHead(to: a) }
+                if c.end > b + tolerance { copy.fadeOut = 0; copy.trimTail(to: b) }
                 copy.start = t + (copy.start - a)
                 added.append(copy)
                 for split in p.captionSplits ?? [] where split.clipID == c.id &&

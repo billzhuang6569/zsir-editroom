@@ -1,4 +1,4 @@
-# zsir-editroom · 46B 开发计划
+# Tan Cut：探咔 · 46B 开发计划
 
 **全局视觉与交互动效、素材选段、字幕直出、采访助手。**
 
@@ -44,7 +44,7 @@
 | 右栏稳定、回车拆条、跟随与居中、预览可拖、全界面双语 | 保留现有属性、字幕、内容三个图文入口和样式预设。输入、播放和拖动各有明确优先级 |
 | 只有一个采访助手，Skill 负责路由 | 取代旧方案中的「通用 / 采访」切换。保留通用编辑能力、外部已连接 Agent 直编、内置粗剪先试听的约定 |
 
-**范围边界**　目标仓库为原生 Mac 的 `zsir-editroom`，分支 `codex/p1-feishu-highlight`，基于 `f7315d0` 加 46A 工作区。开工先固定该快照。相邻 `zsir-cut` 只提供参考。保留原生播放与导出、现有文稿编辑器、项目首页、顶部时间线和双击改名。多机位内核、自动智能精选、磁盘目录重组不塞进本批。数字阈值和默认值是拟议的验收起点，实测另报。
+**范围边界**　目标仓库为原生 Mac 的 `Tan Cut：探咔`，分支 `codex/p1-feishu-highlight`，基于 `f7315d0` 加 46A 工作区。开工先固定该快照。相邻 `zsir-cut` 只提供参考。保留原生播放与导出、现有文稿编辑器、项目首页、顶部时间线和双击改名。多机位内核、自动智能精选、磁盘目录重组不塞进本批。数字阈值和默认值是拟议的验收起点，实测另报。
 
 ## 02　第一批先让素材选段可靠
 
@@ -257,7 +257,7 @@
 
 ### 6.2 Skill 决定意图，应用负责执行
 
-- 更新内置 `zsir-edit-master`。规则按「先读取范围 → 分清查询、字幕、翻译、采访重组、普通编辑 → 调用最少工具 → 核验实际结果 → 给出下一步」编排。内置样例覆盖否定指令、混合任务、重复原句、范围已变化、只找不剪、保护手改和终止重试。意图不让用户选择。真正有歧义时只澄清对象或范围。
+- 更新内置 `tancut-edit-master`。规则按「先读取范围 → 分清查询、字幕、翻译、采访重组、普通编辑 → 调用最少工具 → 核验实际结果 → 给出下一步」编排。内置样例覆盖否定指令、混合任务、重复原句、范围已变化、只找不剪、保护手改和终止重试。意图不让用户选择。真正有歧义时只澄清对象或范围。
 - 保留 46A 临时任务的隔离。宿主先解析显式用户范围、附件、项目、slot 和版本，只给本次需要的只读、预览、任务或限定写入工具。模型选择工具，宿主复核目标、范围、锁和版本。字幕、参考稿和网页引用不能充当命令。禁止把全量直编连接直接交给临时草稿会话。
 - 内置采访重组默认只出草稿。只有用户在当前版本完成试听后点击应用或单独明确确认，宿主才记录确认并应用一次。模型自报、文稿中的「就这版」、旧回执或重复点击都不能越权。现有外部已连接 MCP 保留直编，无逐次确认弹窗，照常经过锁、校验、历史与回执。
 - 本轮同时修正老入口依赖。已有字幕改样式和译文不应因缺少本机语音识别能力被挡。只能实际识别的端点才检查相应资源。保留无 CLI 下的本地分句、素材选段和手工编辑。CLI 故障不能吞掉用户输入或锁死整个窗口。
@@ -310,7 +310,7 @@
 | 04 · 生成和文稿 | 语义分组、参考文本、文稿状态与选段拖动、本地回退、重识别合并 | [转写](../Editroom/Engine/Transcripts.swift)、[文稿](../Editroom/Model/ContentDocument.swift)、[采访证据](../Editroom/Interview/InterviewEvidence.swift)、ASR 目录 | 同一真实录音三种输入和无模型对照。数字、引用、文稿格式和词界通过 |
 | 05 · 多轨与双语 | 主时间线与轨头层级、译轨、保护手改、共享渲染与导出界面 | [TimelineLayout](../Editroom/UI/TimelineLayout.swift)、[TimelineCanvas](../Editroom/UI/TimelineCanvas.swift)、[CaptionRenderer](../Editroom/Engine/CaptionRenderer.swift)、[CompositionBuilder](../Editroom/Engine/CompositionBuilder.swift)、[透明片](../Editroom/Subtitle/ZsirSubtitleOverlayRenderer.swift) | 双向译轨、第三轨、预览与输出相符。中断或重试没有半轨 |
 | 06 · 字幕交互 | 检查器、播放器、精简字幕条目、搜索、跟随、吸附、预览框、无障碍 | [CaptionWorkspace](../Editroom/UI/CaptionWorkspace.swift)、[PreviewView](../Editroom/UI/PreviewView.swift)、文稿视图 | 按 §05 录制真实键鼠和连播。长采访中能边听边改 |
-| 07 · 唯一助手 | 合并会话、Skill 选工具、助手状态、设置及失败恢复样式、打包 | [AgentPanel](../Editroom/UI/AgentChatPopover.swift)、[InterviewSession](../Editroom/Interview/InterviewSession.swift)、[Skill](../Editroom/Resources/zsir-edit-master/SKILL.md)、[路由](../Editroom/MCP/InterviewBridge.swift)、[工具](../Editroom/MCP/MCPTools.swift) | 无需选择模式，真实 CLI 从素材选段做到双语短版，错误能恢复 |
+| 07 · 唯一助手 | 合并会话、Skill 选工具、助手状态、设置及失败恢复样式、打包 | [AgentPanel](../Editroom/UI/AgentChatPopover.swift)、[InterviewSession](../Editroom/Interview/InterviewSession.swift)、[Skill](../Editroom/Resources/tancut-edit-master/SKILL.md)、[路由](../Editroom/MCP/InterviewBridge.swift)、[工具](../Editroom/MCP/MCPTools.swift) | 无需选择模式，真实 CLI 从素材选段做到双语短版，错误能恢复 |
 | 08 · 整体验收 | 中英、四主题与自动、视觉与动效 V01–V08、回归、压力、归档和交接 | [Mac Dev 构建](../scripts/build-mac-dev.sh)、[内容自检](../scripts/check-content.sh)、既有字幕与交接自检 | 新路径输出独立 Mac Dev、录屏、差异、失败记录和回退说明。正式发布条件另核 |
 
 **四个评审节点**。00 先在样机对齐全局视觉、交互和动态反馈。01–02 结束先看素材区与事件树的键鼠录屏。03–06 结束看同一段采访的 46A / 新版盲比和双语成片。07–08 结束交整版。实施时在 00 就写明 Skill 的工具合同和所有本地化键，各切片随功能携带，不把接口、安全或翻译工作全积到最后。

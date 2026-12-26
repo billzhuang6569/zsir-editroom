@@ -134,7 +134,7 @@ final class Workspace: ObservableObject {
     }
 
     /// Files opened from Finder or dropped on the Dock icon. Projects open in tabs; media goes into the tab in
-    /// front, or, for files that opened Editroom, into a new tab unless the one in front is empty.
+    /// front, or, for files that opened Tan Cut：探咔, into a new tab unless the one in front is empty.
     func openFromOutside(_ urls: [URL], atLaunch: Bool) {
         Task {
             // What the tab in front had open is reopened first, so it's known whether it's empty.
@@ -176,7 +176,7 @@ final class Workspace: ObservableObject {
 
     // MARK: Quitting
 
-    /// Each tab with unsaved changes that need saving asks, in front, before Editroom quits.
+    /// Each tab with unsaved changes that need saving asks, in front, before Tan Cut：探咔 quits.
     func confirmQuit() -> Bool {
         for model in [active] + projects.filter({ $0 !== active }) {
             if !EditorModel.autosaves, model.isDirty { activate(model) }

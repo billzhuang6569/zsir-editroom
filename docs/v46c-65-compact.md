@@ -1,6 +1,6 @@
 # Mac Dev 46C · Build 65 字幕界面
 
-[上一版验收](v46c-64-acceptance.md) · [设计规范](../DESIGN.md) · [Issue #2](https://github.com/billzhuang6569/zsir-editroom/issues/2)
+[上一版验收](v46c-64-acceptance.md) · [设计规范](../DESIGN.md) · [Issue #2](https://github.com/billzhuang6569/tancut/issues/2)
 
 ## 修改理由
 
@@ -23,7 +23,7 @@
 ```bash
 OUT="$(mktemp -d)"
 bash scripts/build-mac-dev.sh "$OUT"
-APP="$OUT/zsir-editroom.app"
+APP="$OUT/Tan Cut.app"
 bash scripts/check-inline-workspace.sh "$APP"
 bash scripts/check-transcript.sh "$APP"
 bash scripts/check-46b.sh "$APP"

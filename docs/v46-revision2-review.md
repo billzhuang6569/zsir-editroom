@@ -1,4 +1,4 @@
-# zsir-editroom v46 · 修订 2 工程审查
+# Tan Cut：探咔 v46 · 修订 2 工程审查
 
 2026-12-22 ｜ 对照 [原稿](v46-development-design.md) 与本机 codex/p1-feishu-highlight 工作区（f7315d0 加 v45 未提交改动）。原稿 SHA-256 为 `24614b48c2ff2bee3ada6c25769c2910084d84ad861c4e75c5dd3316f672e644`。静态审查及算例，未运行 CLI 剪辑、ASR 或 NLE。保留原稿，修正进入[执行计划](v46-execution-plan.md)。
 

@@ -4,7 +4,7 @@
 
 ## 范围与结论
 
-交付宿主是带界面的 **zsir-editroom**。以本机 `codex/p1-feishu-highlight` 的 `f7315d0` 加 v45 工作区为基线。保留原先未提交的文件。未改相邻 zsir-cut 的协议、代码或验收工具。不要只检出基线提交复现。
+交付宿主是带界面的 **Tan Cut：探咔**。以本机 `codex/p1-feishu-highlight` 的 `f7315d0` 加 v45 工作区为基线。保留原先未提交的文件。未改相邻 zsir-cut 的协议、代码或验收工具。不要只检出基线提交复现。
 
 - 新入口在右上角星光按钮的 **采访剪辑**。选文稿、单份素材、时间线范围或整条时间线，助手只在明确的范围内选带时间锚点的原话。先听草稿，可以回听原声、锁段、换一句、删整段、加回来。用户明确发「就这版」或按「应用到新时间线」才写成新标签页。原线保留，保存重开支持撤销和重做。
 - 已连接的外部 Agent 保持直编。内置采访模式只启用验过的 Codex CLI。通用入口独立。用户话术、转写片段会进入 CLI 模型请求，音画由本机读取和剪辑。未把原音视频交给模型，未发起豆包临时上传。
@@ -15,10 +15,10 @@
 | 项 | 结果 |
 |---|---|
 | 设备 | Apple M5 Max，macOS 27.3。Apple Swift 6.3，语言模式 5，Command Line Tools 构建。 |
-| 包 | `build/mac-dev-v46a/zsir-editroom.app`，版本 `1.3.13-dev.46a`，构建 50，arm64，最低 macOS 14，本机 ad hoc 签名。 |
-| 归档 | 同级 `zsir-editroom-Mac-Dev-46A-arm64.zip` 只含应用，`SHA256SUMS` 在旁。解压到新目录后核对所有文件、签名、Info.plist、图标、FFmpeg 与许可说明、剪辑规则及 schema。 |
+| 包 | `build/mac-dev-v46a/Tan Cut.app`，版本 `1.3.13-dev.46a`，构建 50，arm64，最低 macOS 14，本机 ad hoc 签名。 |
+| 归档 | 同级 开发版压缩包 只含应用，`SHA256SUMS` 在旁。解压到新目录后核对所有文件、签名、Info.plist、图标、FFmpeg 与许可说明、剪辑规则及 schema。 |
 | 运行器 | Codex CLI 0.177.4，当前登录，逐次新建任务。CLI 选用账号默认模型，未拿到可核实的模型标识与费用，耗时不作为计价依据。 |
-| 规则 | `zsir-edit-master` 46A.1，包内三份资源合并的 SHA-256 前 12 位为 `5ca660690407`。启动核对摘要。 |
+| 规则 | `tancut-edit-master` 46A.1，包内三份资源合并的 SHA-256 前 12 位为 `5ca660690407`。启动核对摘要。 |
 | 测试素材 | 第一段为 7 分 56 秒真实录制，第二段为 5 分 30 秒带旁白的 HEVC 视频，来自授权的 Downloads。使用现有 Apple 本机语音识别逻辑获取词级记录。工程与明文提示词保留在本机实测目录，归档不含素材。 |
 | ZIP SHA-256 | `9b2c909b3f741678ea6204a0179d11def66edf66a174065eafbff8e9df5051d3` |
 | 主程序 SHA-256 | `c189e9adad55789f1b4819e520d2ad80e6f7954ca2adc499694f2a103dd9132c` |
@@ -84,19 +84,19 @@ E1 的 10 次是同一合成采访任务的独立重复。素材包含合成普�
 
 ## 复测入口
 
-从 zsir-editroom 根目录执行。使用一次性目录保留既有的实测包。离线部分需要本机可用的 Swift、支持 lavfi 与 libx264 的 ffmpeg、macOS 图形会话。脚本不改真实工程或 Agent 注册。
+从 Tan Cut：探咔 根目录执行。使用一次性目录保留既有的实测包。离线部分需要本机可用的 Swift、支持 lavfi 与 libx264 的 ffmpeg、macOS 图形会话。脚本不改真实工程或 Agent 注册。
 
 ~~~sh
 OUT="$(mktemp -d)"
 bash scripts/build-mac-dev.sh "$OUT"
 bash scripts/check-46a-units.sh
-bash scripts/check-46a.sh "$OUT/zsir-editroom.app"
+bash scripts/check-46a.sh "$OUT/Tan Cut.app"
 ~~~
 
 以下是独立的真实模型测试。需要已登录、可联网的 Codex CLI 和系统 Tingting 语音。完整一次有 10 次定位、10 组三轮对话，消耗账号额度。CI 不默认执行。
 
 ~~~sh
-bash scripts/check-46a.sh "$OUT/zsir-editroom.app" --a0 --codex --ten
+bash scripts/check-46a.sh "$OUT/Tan Cut.app" --a0 --codex --ten
 ~~~
 
 真实采访实验沿用应用的 `--selftest --interview-check --flow` 入口。`--transcript` 读本机已有词级记录，`--prompts` 每行一条，`--expect-flow` 约束三次候选或用段顺序。加 `--flow-window` 走实际 SwiftUI 工作台及播放器。测试模式没有外部写连接。真实样本的原路径、词表、书签和录屏只在本机，不进 git。
@@ -104,7 +104,7 @@ bash scripts/check-46a.sh "$OUT/zsir-editroom.app" --a0 --codex --ten
 ~~~sh
 QA="$(mktemp -d)"
 mkdir -p "$QA/shots" "$QA/frames"
-"$OUT/zsir-editroom.app/Contents/MacOS/zsir-editroom" --selftest --interview-check \
+"$OUT/Tan Cut.app/Contents/MacOS/tancut" --selftest --interview-check \
   --flow "$VIDEO" --transcript "$WORD_JSON" --prompts "$THREE_LINES" --flow-window \
   --expect-flow 'c15,c16|c15,c16|c15,c32' --sample "$QA/source.room" \
   --review-room "$QA/review.room" --export-movie "$QA/preview.mp4" \

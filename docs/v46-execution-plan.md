@@ -1,4 +1,4 @@
-# zsir-editroom v46 开发计划 · 让本机 Agent 剪出第一版
+# Tan Cut：探咔 v46 开发计划 · 让本机 Agent 剪出第一版
 
 2026-12-22 · 立项时的计划。46A Mac Dev 的交付和限制见 [Codex 剪辑实测记录](v46a-acceptance.md)。立项基线为 `codex/p1-feishu-highlight` 的 `f7315d0` 加本机 Mac Dev v45 变更。只拉该提交会缺文件。参见[修订 2 审查](v46-revision2-review.md)、[原稿](v46-development-design.md)、[产品图解](v46-explained.html)。
 
@@ -56,12 +56,12 @@
 
 内置采访助手由宿主保管当前预览的项目、草稿版本和摘要。输入框的用户原话或应用按钮生成一次对应操作；模型输出、素材台词、历史里的「就这版」均不能触发。多个草稿、没有有效预览或指代不明时，让用户选中要听的版本。对话中的「直接剪一版」先生成可试听稿。原稿旧通用 Magic 编辑保留独立入口，不得被采访任务误路由。
 
-## 4. 本机执行器与 zsir-edit-master
+## 4. 本机执行器与 tancut-edit-master
 
 **职责拆分**。Skill 教模型怎么取舍，MCP 返回可定位的原话与编辑能力，Swift 负责校验、算帧、试听、写入和撤销。外部客户端能否载入 Skill 单独验证，连接成功不等于会剪。
 
-1. **打包与加载**。新增 `Editroom/Resources/zsir-edit-master/`，含 SKILL.md、清单、引用、版本化 schema 与样例。Xcode 和 [Mac Dev 脚本](../scripts/build-mac-dev.sh) 都要复制并核对清单，现有脚本只单独复制 ContentEditor.html。每次任务固定包版本与摘要。内置运行器使用独立临时工作目录、最小配置和任务专属连接，沿用本机已登录 CLI，不改全局配置。外部通过 prompts/resources 提供同版规则。缺包、坏摘要或版本不兼容时禁用该采访工作流，普通手剪保持可用。
-2. **怎么判断剪法**。首段指令只写范围、禁区、引用入口和输出结构。按任务取访谈规则、选段 schema、追改或听审规则。先辨问题、回答和说话人，保留否定、前提、数字单位及指代。优先选完整重说，再处理明确口误。句内、句间、强调分别处理，120/600 ms 只作试听起点。无可靠证据给候选。参考[剪辑经验与样例](agent-first/04-zsir-edit-master.md)，舍弃旧的外部审批设计。
+1. **打包与加载**。新增 `Editroom/Resources/tancut-edit-master/`，含 SKILL.md、清单、引用、版本化 schema 与样例。Xcode 和 [Mac Dev 脚本](../scripts/build-mac-dev.sh) 都要复制并核对清单，现有脚本只单独复制 ContentEditor.html。每次任务固定包版本与摘要。内置运行器使用独立临时工作目录、最小配置和任务专属连接，沿用本机已登录 CLI，不改全局配置。外部通过 prompts/resources 提供同版规则。缺包、坏摘要或版本不兼容时禁用该采访工作流，普通手剪保持可用。
+2. **怎么判断剪法**。首段指令只写范围、禁区、引用入口和输出结构。按任务取访谈规则、选段 schema、追改或听审规则。先辨问题、回答和说话人，保留否定、前提、数字单位及指代。优先选完整重说，再处理明确口误。句内、句间、强调分别处理，120/600 ms 只作试听起点。无可靠证据给候选。参考[剪辑经验与样例](agent-first/04-tancut-edit-master.md)，舍弃旧的外部审批设计。
 3. **可验证的学习**。例句「只有成本下降，嗯，我们才能降价百分之十」。可以提议去「嗯」，不能把条件剪掉或把十换成十五。硬保护由宿主持有，近义改写留给人判断。用户本稿的否决和锁定沿用到下一轮，不自动推广到其他项目。
 4. **运行状态**。按 runID、sequence、toolCallID 归并事件。处理半包、重复、乱序和独立 stderr。首事件 30 秒、空闲 120 秒，取消先失效任务再收进程，迟到事件丢弃。非零、failure、停止、缺有效 proposalReady 一律不展示为已完成。已确认的外部直编另查回执，不能因随后断线重复执行。
 5. **A0 实验**。同一合成采访重复两次同句，用户输入不变，仅切换受控引用中的第一次 / 第二次。分别比对客户端真实调用、返回 occurrenceID 和模型选择。临时配置放相反的无害规则，验证没有继承无关指令。缺包测试、只查不改测试、冷启动读取 10 次至少成功 9 次。记录实际 CLI、模型、包摘要、所读引用、脱敏事件与结果。报告登录问题或模型未知，不能伪造成功。
@@ -162,7 +162,7 @@
 ~~~sh
 OUT="$(mktemp -d)"
 bash scripts/build-mac-dev.sh "$OUT"
-bash scripts/check-content.sh "$OUT/zsir-editroom.app" --content-window
+bash scripts/check-content.sh "$OUT/Tan Cut.app" --content-window
 ~~~
 
 切片 00 新增离线自检入口并记下调用方法，后续接现有 ASR、handoff、NLE readback、sidecar、字幕和适配器自检。CI 只跑合成与离线项目，真实 CLI、网络、授权采访、FCP 分机记录。打包前核对 Info.plist、Skill 实际资源、签名和启动，保留 v45。UI 变更附前后截图和 Mac 实机验收。报告只收脱敏摘要，不入库真实素材、凭据、临时 URL 或原始会话。

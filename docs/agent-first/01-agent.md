@@ -4,7 +4,7 @@
 
 ## 专业剪辑入口
 
-v46 的采访任务采用 [zsir-edit-master](04-zsir-edit-master.md)。一个 CLI 负责理解用户，一个 Skill 负责指导选择，一个原生内核计算和执行。通用对话、只读查词、方案与应用分开验收。下表沿用 A0–A5 编号，S1–S6 是同一迭代的专业剪辑验收项。CLI 运行器适配和 Editroom / Resolve 剪辑宿主适配相互独立。
+v46 的采访任务采用 [tancut-edit-master](04-tancut-edit-master.md)。一个 CLI 负责理解用户，一个 Skill 负责指导选择，一个原生内核计算和执行。通用对话、只读查词、方案与应用分开验收。下表沿用 A0–A5 编号，S1–S6 是同一迭代的专业剪辑验收项。CLI 运行器适配和 Tan Cut / Resolve 剪辑宿主适配相互独立。
 
 ## 一次验收会话
 

@@ -6,7 +6,7 @@
 
 ## 1．从 46A 代码找到的问题
 
-基线是 `zsir-editroom` 的 `codex/p1-feishu-highlight`，`f7315d0` 加当前工作区，含未提交文件。单独签出提交缺少 46A 功能。相邻 `zsir-cut` 仅作为经验来源。行号对应本次阅读。
+基线是 `Tan Cut：探咔` 的 `codex/p1-feishu-highlight`，`f7315d0` 加当前工作区，含未提交文件。单独签出提交缺少 46A 功能。相邻 `zsir-cut` 仅作为经验来源。行号对应本次阅读。
 
 | 风险 | 代码证据 | 对方案的影响 |
 |---|---|---|
@@ -21,7 +21,7 @@
 | 中 · 事件很难找 | [EventBar 控件](../Editroom/UI/LibraryControls.swift#L162) 在[素材区顶部](../Editroom/UI/LibraryView.swift#L236) 作为下拉。[事件成员](../Editroom/Model/LibraryBook.swift#L12) 已在项目内，[归类](../Editroom/Model/EditorModel.swift#L4326) 是单归属。[文件夹](../Editroom/Model/MediaFolders.swift#L4) 镜像磁盘 | 事件树换入口，数据照旧。树叶不能假装能展开。新建空事件不应暗中移走当前选择 |
 | 中 · 切页跳宽和跟随失效 | [右栏](../Editroom/UI/ContentView.swift#L9) 有四份宽度，内容还可展开至 620。[字幕列表](../Editroom/UI/CaptionWorkspace.swift#L118) 手滚会关 follow，只有播放中且行变化才居中 | 所有面板共享一份宽度。区分偏好、临时浏览和编辑保护，主动定位事件独立于播放帧 |
 | 中 · 面板与路由绑定 | [双模式](../Editroom/UI/AgentChatPopover.swift#L71) 和 [切换取消](../Editroom/UI/AgentChatPopover.swift#L116) 会混合导航和任务生命周期。[Skill 加载](../Editroom/Interview/InterviewRun.swift#L16) 固定三份文件和摘要，[消息](../Editroom/Interview/InterviewSession.swift#L88) 限制 16,000 字节 | 统一会话与任务，扩展内置 Skill 清单，宿主保留授权和工具隔离。长稿走附件引用，不把全文塞进聊天框 |
-| 中 · 中英混排跨层存在 | [字幕](../Editroom/UI/CaptionWorkspace.swift#L30) 用中文，[设置](../Editroom/UI/SettingsView.swift#L185) 和 [命令](../Editroom/App/Shortcuts.swift#L164) 有英文，[技能](../Editroom/Resources/zsir-edit-master/SKILL.md) 要求中文。[Dev 打包](../scripts/build-mac-dev.sh#L50) 单独拷贝资源 | 主菜单、错误、提示、默认名、文稿 Web 视图和助手都按界面语言取文案。开发包和 Xcode 都要验资源 |
+| 中 · 中英混排跨层存在 | [字幕](../Editroom/UI/CaptionWorkspace.swift#L30) 用中文，[设置](../Editroom/UI/SettingsView.swift#L185) 和 [命令](../Editroom/App/Shortcuts.swift#L164) 有英文，[技能](../Editroom/Resources/tancut-edit-master/SKILL.md) 要求中文。[Dev 打包](../scripts/build-mac-dev.sh#L50) 单独拷贝资源 | 主菜单、错误、提示、默认名、文稿 Web 视图和助手都按界面语言取文案。开发包和 Xcode 都要验资源 |
 
 ### 46A 原生截图复核
 
@@ -84,7 +84,7 @@
 
 ## 4．Orca × Fable 5.2 方案互审（第一、二轮）
 
-2026-12-22，通过 `orca-cli` 在当前 zsir-editroom 工作区调用，模型记录为 `claude-fable-5-2`。同一次会话 `015b7d0e-59ff-4480-89c2-2413cb127132` 进行了两个已完成的回合。第一轮独立给方案，第二轮读本方九点提纲并复核新增素材要求、数据与安全边界。以下是压缩后的结论与取舍。复审针对方案提纲，未对成品做验收。
+2026-12-22，通过 `orca-cli` 在当前 Tan Cut：探咔 工作区调用，模型记录为 `claude-fable-5-2`。同一次会话 `015b7d0e-59ff-4480-89c2-2413cb127132` 进行了两个已完成的回合。第一轮独立给方案，第二轮读本方九点提纲并复核新增素材要求、数据与安全边界。以下是压缩后的结论与取舍。复审针对方案提纲，未对成品做验收。
 
 | 复审提出的风险 | 计划落点与取舍 |
 |---|---|

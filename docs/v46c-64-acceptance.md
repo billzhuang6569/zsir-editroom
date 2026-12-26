@@ -1,6 +1,6 @@
 # Mac Dev 46C · Build 64 字幕验收
 
-[Issue #2](https://github.com/billzhuang6569/zsir-editroom/issues/2) · [开发设计与验收条件](timeline-transcript-design.md) · [已合并的文档 PR](https://github.com/billzhuang6569/zsir-editroom/pull/3)
+[Issue #2](https://github.com/billzhuang6569/tancut/issues/2) · [开发设计与验收条件](timeline-transcript-design.md) · [已合并的文档 PR](https://github.com/billzhuang6569/tancut/pull/3)
 
 文档基线为 `b2cd47c`。本次应用由 `codex/2-timeline-transcript` 的本地工作区构建。Apple Silicon，macOS 14 及以上，本地临时签名。供实测，Issue 继续开放。
 
@@ -57,7 +57,7 @@
 ```bash
 OUT="$(mktemp -d)"
 bash scripts/build-mac-dev.sh "$OUT"
-APP="$OUT/zsir-editroom.app"
+APP="$OUT/Tan Cut.app"
 bash scripts/check-46a-units.sh
 bash scripts/check-transcript.sh "$APP"
 bash scripts/check-inline-workspace.sh "$APP"

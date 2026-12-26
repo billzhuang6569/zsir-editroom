@@ -1,8 +1,8 @@
 import AppKit
 
 /// Files another app promises rather than hands over: Photos (whose library apps can't read), Mail attachments, some
-/// browsers. Dropped on Editroom, they're written as copies into the project's "From Photos" folder, beside the
-/// project file, so they travel with it. An unsaved project has no folder yet: they're held in Editroom's own folder
+/// browsers. Dropped on Tan Cut：探咔, they're written as copies into the project's "From Photos" folder, beside the
+/// project file, so they travel with it. An unsaved project has no folder yet: they're held in Tan Cut：探咔's own folder
 /// until the first save moves them beside it, and held copies no project uses are cleared away.
 extension EditorModel {
     /// Self-tests point this at a throwaway folder, never the real one.
@@ -11,8 +11,7 @@ extension EditorModel {
     /// Where copies wait while the project isn't saved.
     static var heldMediaFolder: URL {
         if let t = heldMediaFolderForTests { return t }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/zsir-editroom/From Photos", isDirectory: true)
+        return TanCut.supportDirectory().appendingPathComponent("From Photos",isDirectory:true)
     }
 
     /// Where promised files go now: beside the project once it's saved.

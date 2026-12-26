@@ -1,5 +1,5 @@
 {
-  "name": "editroom-content-editor",
+  "name": "tancut-content-editor",
   "private": true,
   "scripts": {
     "build": "node build.mjs"

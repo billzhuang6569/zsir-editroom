@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// A project browser that lives in the editor window. It intentionally stays small for the first
-/// slice so the Editroom workspace remains the primary interaction surface.
+/// slice so the Tan Cut：探咔 workspace remains the primary interaction surface.
 struct HomeView: View {
     @ObservedObject var workspace: Workspace
     @ObservedObject private var themes = ThemeStore.shared

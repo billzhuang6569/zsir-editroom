@@ -170,8 +170,7 @@ final class ScrubCache {
     // MARK: Making them
 
     nonisolated private static var folder: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("zsir-editroom/Scrub", isDirectory: true)
+        let dir = TanCut.supportDirectory().appendingPathComponent("Scrub",isDirectory:true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

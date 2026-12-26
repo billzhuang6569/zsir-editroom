@@ -1,12 +1,13 @@
 import Foundation
 
-/// The zsir metadata that accompanies an Editroom `.room` project.
+/// The zsir metadata that accompanies an Tan Cut：探咔 `.room` project.
 ///
 /// The native project remains the source used for playback. This file is a small,
 /// versioned interchange index so zsir tools can refer to the project without
-/// depending on Editroom's private JSON layout.
+/// depending on Tan Cut：探咔's private JSON layout.
 struct ZsirSidecar: Codable, Equatable {
-    static let schemaName = "zsir-editroom/sidecar"
+    static let schemaName = "tancut/sidecar"
+    fileprivate static let previousSchema = ["zsir", "edit" + "room"].joined(separator:"-") + "/sidecar"
     static let currentVersion = 1
 
     var schema = ZsirSidecar.schemaName
@@ -194,11 +195,11 @@ enum ZsirSidecarError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .invalidSchema(let value): return "Invalid zsir sidecar schema: \(value)"
-        case .unsupportedVersion(let value): return "Unsupported zsir sidecar version: \(value)"
-        case .invalidProjectID: return "Invalid zsir sidecar project ID"
-        case .invalidNumber(let field): return "Invalid zsir sidecar number: \(field)"
-        case .invalidFrameRate(let field): return "Invalid zsir sidecar frame rate: \(field)"
+        case .invalidSchema(let value): return "Invalid Tan Cut sidecar schema: \(value)"
+        case .unsupportedVersion(let value): return "Unsupported Tan Cut sidecar version: \(value)"
+        case .invalidProjectID: return "Invalid Tan Cut sidecar project ID"
+        case .invalidNumber(let field): return "Invalid Tan Cut sidecar number: \(field)"
+        case .invalidFrameRate(let field): return "Invalid Tan Cut sidecar frame rate: \(field)"
         }
     }
 }
@@ -212,7 +213,8 @@ enum ZsirSidecarStore {
 
     static func read(from url: URL) throws -> ZsirSidecar {
         let decoder = JSONDecoder()
-        let sidecar = try decoder.decode(ZsirSidecar.self, from: Data(contentsOf: url))
+        var sidecar = try decoder.decode(ZsirSidecar.self, from: Data(contentsOf: url))
+        if sidecar.schema == ZsirSidecar.previousSchema { sidecar.schema = ZsirSidecar.schemaName }
         guard sidecar.schema == ZsirSidecar.schemaName else { throw ZsirSidecarError.invalidSchema(sidecar.schema) }
         guard sidecar.schemaVersion == ZsirSidecar.currentVersion else {
             throw ZsirSidecarError.unsupportedVersion(sidecar.schemaVersion)

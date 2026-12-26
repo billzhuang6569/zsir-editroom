@@ -3,9 +3,9 @@
 # --codex or --matrix. Real media comparison is opt-in and always runs separately.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/build/mac-dev-v46c-68/zsir-editroom.app"
+APP="$ROOT/build/mac-dev-v46c-72/Tan Cut.app"
 if [[ $# -gt 0 && "${1:-}" != --* ]]; then APP="$1"; shift; fi
-BIN="$APP/Contents/MacOS/zsir-editroom"
+BIN="$APP/Contents/MacOS/tancut"
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/46b-studio.XXXXXX")"
 ROUNDS=0
 THEMES=0
@@ -26,15 +26,15 @@ echo "46B output $OUT"
 trap 'code=$?; if [[ "$KEEP" = 0 && "$code" = 0 ]]; then rm -rf "$OUT"; fi' EXIT
 test -x "$BIN"
 codesign --verify --deep --strict "$APP"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")" = "68"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "1.3.24-dev.46c"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")" = "72"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "1.3.27-dev.46c"
 cmp "$ROOT/Editroom/Resources/ContentEditor.html" "$APP/Contents/Resources/ContentEditor.html"
 cmp "$ROOT/Editroom/Resources/AgentConversation.html" "$APP/Contents/Resources/AgentConversation.html"
 cmp "$ROOT/WebContent/AffectUI-LICENSE.txt" "$APP/Contents/Resources/Notices/AffectUI-LICENSE.txt"
 cmp "$ROOT/WebContent/AI-Elements-LICENSE.txt" "$APP/Contents/Resources/Notices/AI-Elements-LICENSE.txt"
 cmp "$ROOT/Editroom/Resources/Base.mp4" "$APP/Contents/Resources/Base.mp4"
 for name in SKILL.md interview.md studio.md selection-v1.schema.json; do
-    cmp "$ROOT/Editroom/Resources/zsir-edit-master/$name" "$APP/Contents/Resources/zsir-edit-master/$name"
+    cmp "$ROOT/Editroom/Resources/tancut-edit-master/$name" "$APP/Contents/Resources/tancut-edit-master/$name"
 done
 for utility in ffmpeg ffprobe python3; do command -v "$utility" >/dev/null; done
 ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=size=640x360:rate=30' -f lavfi -i 'sine=frequency=220:sample_rate=48000' \

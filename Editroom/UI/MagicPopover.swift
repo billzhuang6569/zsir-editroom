@@ -54,7 +54,7 @@ struct MagicPopover: View {
                 }
             } else if kind == .claude, connections.states[.claude] == .waiting {
                 Centered(logo: AppLogo(kind: kind, size: 32), chip: AnyView(AIChip(ai: ai, addModel: addModel)), note: "Uses your \(kind == .gemini ? "Google" : kind.name) plan", title: "Finish in the Claude app",
-                         text: "Claude is asking whether to add Editroom. Click Install there and this updates by itself.") {
+                         text: "Claude is asking whether to add Tan Cut：探咔. Click Install there and this updates by itself.") {
                     HStack(spacing: 8) {
                         PillButton(title: "Cancel", prominent: false) { connections.cancelWaiting() }
                         PillButton(title: "Open Claude again", prominent: false) { connections.reopenClaude() }
@@ -1171,7 +1171,7 @@ enum LocalMagic {
                 }
                 state.busy = false
                 state.status = nil
-                let outcome = LocalSpeech.plan(project: model.project, only: only.isEmpty ? nil : only) { model.media.transcript($0) }
+                let outcome = LocalSpeech.plan(project: model.project, only: only.isEmpty ? nil : only) { model.media.transcript($0,audioStreamID:$1) }
                 if CommandLine.arguments.contains("--magic-local") {
                     FileHandle.standardError.write("MAGIC LOCAL speech: \(outcome.said) (\(outcome.plan?.tasks.count ?? 0) edits)\n".data(using: .utf8)!)
                 }
@@ -1216,7 +1216,7 @@ enum LocalMagic {
                 }
                 state.busy = false
                 state.status = nil
-                let outcome = LocalCaptions.plan(request: request, pointers: pointers, project: model.project) { model.media.transcript($0.id) }
+                let outcome = LocalCaptions.plan(request: request, pointers: pointers, project: model.project) { model.media.transcript($0.id,audioStreamID:$0.audioStreamID) }
                 if CommandLine.arguments.contains("--magic-local") {
                     FileHandle.standardError.write("MAGIC LOCAL captions: \(outcome.said) (\(outcome.plan?.tasks.count ?? 0) edits)\n".data(using: .utf8)!)
                 }
@@ -1323,7 +1323,7 @@ enum LocalMagic {
                 state.busy = false
                 state.status = nil
                 MagicThinking.current?.end()
-                let a = EditroomAlert()
+                let a = TanCutAlert()
                 a.messageText = "Local couldn't read that"
                 a.informativeText = (error as? LocalBrain.Failure)?.message ?? error.localizedDescription
                 a.runModal()

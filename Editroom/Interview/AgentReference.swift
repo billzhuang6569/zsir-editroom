@@ -3,7 +3,7 @@ import Foundation
 /// An @ token is bound at pick time. Neither the displayed name nor the
 /// ordinary editor selection is ever used to look up the object on send.
 struct AgentReference: Identifiable, Equatable {
-    enum Key: Hashable { case clip(UUID), asset(UUID) }
+    enum Key: Codable, Hashable { case clip(UUID), asset(UUID) }
     let id: Key
     let assetID: UUID
     let name: String
@@ -16,10 +16,12 @@ struct AgentReference: Identifiable, Equatable {
     private let height:Int
     private let fps:Double
     private let sourceURL:URL
+    private let sourceStream:Int32?
 
     init(_ asset: MediaAsset, clip: Clip? = nil, track: String? = nil, suffix: String = "") {
         self.assetID = asset.id
         sourceURL = asset.url
+        sourceStream = asset.audioStreamID
         width = asset.width
         height = asset.height
         fps = asset.fps
@@ -35,6 +37,11 @@ struct AgentReference: Identifiable, Equatable {
         self.token = "@【" + label + short + suffix + "】"
     }
 
+    var previewAudioStreamID: Int32? {
+        guard let clip else { return sourceStream }
+        return clip.audioStreamID
+    }
+
     func previewTime(_ fraction:Double) -> Double {
         let t = max(0,min(0.999,fraction))
         guard let clip else { return duration * t }
@@ -44,7 +51,7 @@ struct AgentReference: Identifiable, Equatable {
 
     func checked(in project:Project) throws {
         guard let a = project.asset(assetID), a.name == name, a.url == sourceURL, a.width == width,
-              a.height == height, a.fps == fps else { throw Self.stale }
+              a.height == height, a.fps == fps, clip != nil || a.audioStreamID == sourceStream else { throw Self.stale }
         if let clip {
             let tracks = clip.kind == .video ? project.videoTracks : project.audioTracks
             guard project.clip(clip.id) == clip, let index = tracks.firstIndex(where:{ $0.id == clip.trackID }),
@@ -158,6 +165,9 @@ struct AgentReferenceCatalog {
 struct AgentTurnContext {
     let stamp:CutStamp
     let selection:Result<InterviewScope,Error>
+    let nativeSelection:Result<InterviewScope,Error>
+    let selectedSourceIDs:[UUID]
+    let selectedClipIDs:Set<UUID>
     let timeline:String
     let fps:Double
     let duration:Double
@@ -167,6 +177,9 @@ struct AgentTurnContext {
     var frame:Int { Int((playhead*fps).rounded()) }
     @MainActor init(_ editor:EditorModel, references:[AgentReference] = []) {
         stamp = editor.cutStamp
+        nativeSelection = Result { try InterviewScope.current(editor) }
+        selectedSourceIDs = editor.project.assets.filter { editor.mediaSelection.contains($0.id) }.map(\.id)
+        selectedClipIDs = editor.selection
         selection = Result { try editor.interview.scope(on:editor) }
         timeline = editor.timelineTitle
         fps = editor.project.fps
@@ -256,6 +269,7 @@ struct AgentSources {
     var isMixed:Bool { !additional.isEmpty }
     var resultIDs:[String] { all.map(\.resultSet) }
     var count:Int { all.reduce(0) { $0+$1.candidates.count } }
+    var wordCount:Int { all.reduce(0) { $0 + $1.passages.reduce(0) { $0 + $1.count } } }
     func document(_ c:SpeechCandidate) -> InterviewEvidence {
         guard isMixed, let key = c.id.split(separator:".").first, let i = Int(key.dropFirst()), i > 0, i <= all.count else { return primary }
         return all[i-1]
@@ -266,16 +280,27 @@ struct AgentSources {
     }
     func alias(_ c:SpeechCandidate,_ index:Int) -> SpeechCandidate {
         guard isMixed else { return c }
-        return .init(id:"r\(index+1)."+c.id,occurrence:c.occurrence,words:c.words,text:c.text,start:c.start,end:c.end)
+        return .init(id:"r\(index+1)."+c.id,occurrence:c.occurrence,words:c.words,text:c.text,start:c.start,end:c.end,reason:c.reason)
     }
-    func candidate(_ id:String) throws -> SpeechCandidate {
-        guard isMixed else { return try primary.candidate(id) }
-        let parts = id.split(separator:".")
+    func candidate(_ id:String) throws -> SpeechCandidate { try candidate(id,reason:nil) }
+
+    func candidate(_ id:String, reason:String?) throws -> SpeechCandidate {
+        guard isMixed else { return try primary.candidate(id,reason:reason) }
+        let parts = id.split(separator:".",maxSplits:1)
         guard parts.count == 2, let index = Int(parts[0].dropFirst()), index > 0, index <= all.count else { throw AgentBoard.stale }
-        let c = try alias(all[index-1].candidate(String(parts[1])),index-1)
+        let c = try alias(all[index-1].candidate(String(parts[1]),reason:reason),index-1)
         guard c.id == id else { throw AgentBoard.stale }
         return c
     }
+
+    func exactQuote(first:String,last:String,reason:String? = nil) throws -> SpeechCandidate {
+        let documents = all.enumerated().filter { _,document in document.positions[first] != nil }
+        guard documents.count == 1, let (index,document) = documents.first else {
+            throw MCPToolError("首词必须来自本轮结果集中的唯一转写位置。")
+        }
+        return try alias(document.exactQuote(first:first,last:last,reason:reason),index)
+    }
+
     @MainActor func validate(on m:EditorModel) throws {
         try m.validateCutStamp(primary.stamp)
         for e in all {

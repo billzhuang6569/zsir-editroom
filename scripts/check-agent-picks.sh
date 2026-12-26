@@ -2,17 +2,17 @@
 # No foreground windows or speaker output. Only --codex uses the signed-in CLI.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46c-68/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-72/Tan Cut.app}"
 if [[ $# -gt 0 ]]; then shift; fi
 if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --codex ) ]]; then
     echo "Usage: check-agent-picks.sh [app [--codex]]" >&2
     exit 2
 fi
-BIN="$APP/Contents/MacOS/zsir-editroom"
+BIN="$APP/Contents/MacOS/tancut"
 codesign --verify --deep --strict "$APP"
 cmp "$ROOT/Editroom/Resources/AgentConversation.html" "$APP/Contents/Resources/AgentConversation.html"
 for name in SKILL.md interview.md studio.md selection-v1.schema.json; do
-    cmp "$ROOT/Editroom/Resources/zsir-edit-master/$name" "$APP/Contents/Resources/zsir-edit-master/$name"
+    cmp "$ROOT/Editroom/Resources/tancut-edit-master/$name" "$APP/Contents/Resources/tancut-edit-master/$name"
 done
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT

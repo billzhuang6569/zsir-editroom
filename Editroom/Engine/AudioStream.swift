@@ -17,7 +17,7 @@ import os
 /// loop goes round, so looping is gapless too.
 final class AudioStream: @unchecked Sendable {
     let synchronizer = AVSampleBufferRenderSynchronizer()
-    private let queue = DispatchQueue(label: "editroom.audio-stream", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "tancut.audio-stream", qos: .userInteractive)
     private var timer: DispatchSourceTimer?
     private var timerRunning = false
 
@@ -772,7 +772,7 @@ final class AudioStream: @unchecked Sendable {
         let limit = customLimit ?? (synchronizer.currentTime() + latency + Self.ahead)
         for lane in lanes.values {
             // A renderer that has failed (the output turned it down): a fresh one in its place, picking up just
-            // ahead of what's heard, rather than silence until Editroom is opened again.
+            // ahead of what's heard, rather than silence until Tan Cut：探咔 is opened again.
             if lane.renderer.status == .failed {
                 let volume = lane.renderer.volume
                 synchronizer.removeRenderer(lane.renderer, at: .invalid)
@@ -923,7 +923,7 @@ final class AudioStream: @unchecked Sendable {
 /// Keeps CoreAudio's default output device IOProc and external USB/Thunderbolt speaker DSPs
 /// (such as Apple Studio Display, HDMI monitors, and USB DACs) awake while actively editing so
 /// pressing Play after pausing for several seconds never clips the opening frames of audio.
-/// Automatically shuts down when Editroom resigns active, when the Mac/display sleeps, or after
+/// Automatically shuts down when Tan Cut：探咔 resigns active, when the Mac/display sleeps, or after
 /// 3 minutes of paused inactivity so macOS system sleep and Bluetooth handoff work normally.
 final class AudioKeepAlive: @unchecked Sendable {
     static let shared = AudioKeepAlive()
@@ -942,7 +942,7 @@ final class AudioKeepAlive: @unchecked Sendable {
     private static let idleTimeout: TimeInterval = 180
     private static let warmDuration: TimeInterval = 0.35
 
-    private let queue = DispatchQueue(label: "editroom.audio-keepalive", qos: .utility)
+    private let queue = DispatchQueue(label: "tancut.audio-keepalive", qos: .utility)
     private let statusLock = OSAllocatedUnfairLock(initialState: Status())
     private let renderState: UnsafeMutablePointer<RenderState>
 
@@ -1021,7 +1021,7 @@ final class AudioKeepAlive: @unchecked Sendable {
     }
 
     /// Signals active editing with audio (pause, scrub, seek, load, play): keeps the output device awake
-    /// while Editroom is in the foreground and resets the idle auto-stop timer.
+    /// while Tan Cut：探咔 is in the foreground and resets the idle auto-stop timer.
     func touch() {
         queue.async {
             self.armed = true

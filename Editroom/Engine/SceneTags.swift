@@ -265,8 +265,7 @@ final class SceneTagStore: ObservableObject {
     // MARK: On disk
 
     nonisolated static var folder: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("zsir-editroom/Scenes", isDirectory: true)
+        let dir = TanCut.supportDirectory().appendingPathComponent("Scenes",isDirectory:true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// Magic with an AI: Claude (through Claude Code) or ChatGPT (through Codex, which the ChatGPT app
-/// ships) works out the edit in the background on a hidden draft of the project, using Editroom's
+/// ships) works out the edit in the background on a hidden draft of the project, using Tan Cut：探咔's
 /// agent tools and the person's own Claude or ChatGPT plan. Nothing moves while it thinks; when it's
 /// done, the Magic swarm plays its edits onto the timeline as one undo step.
 @MainActor
@@ -237,7 +237,7 @@ final class MagicAgent: ObservableObject {
         let hasEdit = !onTimeline.isEmpty
         var lines: [String] = []
         lines.append("""
-        You're the editor in Editroom, the video editor open on this Mac. Use only the editroom tools, and don't stop \
+        You're the editor in Tan Cut：探咔, the video editor open on this Mac. Use only the tancut tools, and don't stop \
         to ask anything: nobody can answer until you've finished. If what they wrote isn't about the video (a \
         question, a chat), just answer it in a sentence or two: don't look at the media or change anything.
         """)
@@ -261,7 +261,7 @@ final class MagicAgent: ObservableObject {
             lines.append("The timeline is empty: build the video from the library.")
         }
         lines.append("""
-        Use what's in the library (list_media) and Editroom's own titles, transitions, colour and sound levels. \
+        Use what's in the library (list_media) and Tan Cut：探咔's own titles, transitions, colour and sound levels. \
         The one thing you can add is music or sound you find online, with download_media (see below). If what \
         they asked for needs something else the library doesn't have (a logo, more footage), do the best you can \
         without it, and say what was missing at the end.
@@ -472,7 +472,7 @@ final class MagicAgent: ObservableObject {
             let ready = await serverReady()
             guard current == runID, !stopped else { return }
             guard ready else {
-                alert("Couldn't start Magic", "Editroom couldn't open its connection for \(kind.name).")
+                alert("Couldn't start Magic", "Tan Cut：探咔 couldn't open its connection for \(kind.name).")
                 return done()
             }
             let signedIn = await signIn(kind, cli)
@@ -522,7 +522,7 @@ final class MagicAgent: ObservableObject {
         startedServer = false
     }
 
-    /// Magic needs Editroom's connection even when other apps aren't allowed in (AI Agents off).
+    /// Magic needs Tan Cut：探咔's connection even when other apps aren't allowed in (AI Agents off).
     private func serverReady() async -> Bool {
         let server = MCPServer.shared
         if !server.running {
@@ -537,7 +537,7 @@ final class MagicAgent: ObservableObject {
     private func signIn(_ kind: Kind, _ cli: URL) async -> Bool {
         if await signedIn(kind, cli) { return true }
         if kind == .gemini { askToSignInToAntigravity(); return false }
-        let ask = EditroomAlert()
+        let ask = TanCutAlert()
         ask.messageText = "Sign in to \(kind.name)"
         ask.informativeText = kind == .claude
             ? "Magic uses Claude through Claude Code on this Mac, with your Claude plan. It needs signing in once, in your browser."
@@ -571,7 +571,7 @@ final class MagicAgent: ObservableObject {
 
     /// Antigravity's CLI uses the Antigravity app's Google sign-in: that's where it's done, not here.
     private func askToSignInToAntigravity() {
-        let ask = EditroomAlert()
+        let ask = TanCutAlert()
         ask.messageText = "Sign in to Antigravity"
         ask.informativeText = "Magic uses Gemini through Antigravity, with your Google plan. Open Antigravity, sign in there, then try again."
         ask.addButton(withTitle: "Open Antigravity")
@@ -609,7 +609,7 @@ final class MagicAgent: ObservableObject {
     private func launch(_ kind: Kind, _ cli: URL, url: String, brief: String) {
         let fm = FileManager.default
         // An empty folder of its own, so the AI reads no project's settings or notes.
-        let folder = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/zsir-editroom/Magic", isDirectory: true)
+        let folder = TanCut.supportDirectory().appendingPathComponent("Magic",isDirectory:true)
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let p = Process()
@@ -617,19 +617,19 @@ final class MagicAgent: ObservableObject {
         p.currentDirectoryURL = folder
         switch kind {
         case .claude:
-            let config = #"{"mcpServers":{"zsir-editroom":{"type":"http","url":"\#(url)"}}}"#
+            let config = #"{"mcpServers":{"tancut":{"type":"http","url":"\#(url)"}}}"#
             p.arguments = [
                 "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
                 "--mcp-config", config, "--strict-mcp-config",
                 // Its own mode, whatever the person's Claude Code settings start in ("plan" never edits, issue #20):
                 // the tools allowed below run, and anything else is turned down without asking.
                 "--permission-mode", "dontAsk",
-                // Editroom's tools, and web search and reading pages (to find music). None of Claude
+                // Tan Cut：探咔's tools, and web search and reading pages (to find music). None of Claude
                 // Code's others: no files, no shell.
                 "--tools", "WebSearch,WebFetch",
-                "--allowedTools", "mcp__zsir-editroom", "WebSearch", "WebFetch",
-                "--disallowedTools", "mcp__zsir-editroom__auto_edit", "mcp__zsir-editroom__import_media", "mcp__zsir-editroom__save_project",
-                "mcp__zsir-editroom__export",
+                "--allowedTools", "mcp__tancut", "WebSearch", "WebFetch",
+                "--disallowedTools", "mcp__tancut__auto_edit", "mcp__tancut__import_media", "mcp__tancut__save_project",
+                "mcp__tancut__export",
             ]
             if !model(for: kind).isEmpty { p.arguments! += ["--model", model(for: kind)] }
             if !effort(for: kind).isEmpty { p.arguments! += ["--effort", effort(for: kind)] }
@@ -639,9 +639,9 @@ final class MagicAgent: ObservableObject {
                 "--search",
                 "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config",
                 "-s", "read-only", "-C", folder.path,
-                "-c", "mcp_servers.zsir-editroom.url=\"\(url)\"",
-                "-c", "mcp_servers.zsir-editroom.tool_timeout_sec=300",
-                "-c", "mcp_servers.zsir-editroom.startup_timeout_sec=30",
+                "-c", "mcp_servers.tancut.url=\"\(url)\"",
+                "-c", "mcp_servers.tancut.tool_timeout_sec=300",
+                "-c", "mcp_servers.tancut.startup_timeout_sec=30",
                 "-c", "approval_policy=\"never\"",
             ]
             if !model(for: kind).isEmpty { p.arguments! += ["-m", model(for: kind)] }
@@ -649,18 +649,18 @@ final class MagicAgent: ObservableObject {
             p.arguments! += ["-"]
         case .gemini:
             // Its own folder, with the draft as the only server it may use (a name of its own, so the
-            // person's own "editroom" connection, to the open project, isn't the one picked).
+            // person's own "tancut" connection, to the open project, isn't the one picked).
             let own = folder.appendingPathComponent("antigravity", isDirectory: true)
             try? fm.createDirectory(at: own.appendingPathComponent(".agents"), withIntermediateDirectories: true)
-            let config = #"{"mcpServers":{"zsir-editroom_magic":{"url":"\#(url)"}}}"#
+            let config = #"{"mcpServers":{"tancut":{"url":"\#(url)"}}}"#
             try? Data(config.utf8).write(to: own.appendingPathComponent(".agents/mcp_config.json"))
             p.currentDirectoryURL = own
             p.arguments = [
                 // The brief is the prompt itself: it doesn't read standard input.
-                "-p", brief + "\n\nEditroom's tools are the zsir-editroom_magic MCP server.",
+                "-p", brief + "\n\nTan Cut：探咔's tools are the tancut MCP server.",
                 "--output-format", "stream-json",
-                // Editroom's tools run; anything else that needs permission (the shell, writing files) is turned down.
-                "--settings", #"{"permissions":{"allow":["mcp(zsir-editroom_magic/*)"]}}"#,
+                // Tan Cut：探咔's tools run; anything else that needs permission (the shell, writing files) is turned down.
+                "--settings", #"{"permissions":{"allow":["mcp(tancut/*)"]}}"#,
             ]
             let m = model(for: kind), e = effort(for: kind)
             if !m.isEmpty { p.arguments! += ["--model", e.isEmpty ? m : "\(m)-\(e)"] }
@@ -731,7 +731,7 @@ final class MagicAgent: ObservableObject {
         case "assistant":
             guard let content = (json["message"] as? [String: Any])?["content"] as? [[String: Any]] else { return }
             if let tool = content.last(where: { $0["type"] as? String == "tool_use" })?["name"] as? String {
-                toolCalled(tool.replacingOccurrences(of: "mcp__zsir-editroom__", with: ""))
+                toolCalled(tool.replacingOccurrences(of: "mcp__tancut__", with: ""))
             }
             if let text = content.last(where: { $0["type"] as? String == "text" })?["text"] as? String, !text.isEmpty {
                 lastMessage = text
@@ -784,7 +784,7 @@ final class MagicAgent: ObservableObject {
     private func toolCalled(_ tool: String) {
         guard let kind = agent else { return }
         log("MAGIC AI tool \(tool)")
-        chat?.record(tool.replacingOccurrences(of: "mcp__zsir-editroom__", with: ""))
+        chat?.record(tool.replacingOccurrences(of: "mcp__tancut__", with: ""))
         status = "\(kind.name) is " + Self.doing(tool)
     }
 
@@ -848,7 +848,7 @@ final class MagicAgent: ObservableObject {
     /// Signs in again, in the browser, with the same program Magic runs, and asks again.
     private func signInAgain(_ kind: Kind) {
         if kind == .gemini { chat?.interrupt(failed: true); return askToSignInToAntigravity() }
-        let ask = EditroomAlert()
+        let ask = TanCutAlert()
         ask.messageText = "Sign in to \(kind.name) again"
         ask.informativeText = kind == .claude
             ? "Claude Code's sign-in on this Mac has expired. Sign in again in your browser, and Magic will try your request again."
@@ -936,7 +936,7 @@ final class MagicAgent: ObservableObject {
 
     private func alert(_ title: String, _ text: String) {
         chat?.interrupt(failed: true)
-        let a = EditroomAlert()
+        let a = TanCutAlert()
         a.messageText = title
         a.informativeText = text
         a.runModal()

@@ -2,6 +2,14 @@ import Foundation
 
 enum RecognitionScope:Equatable {
     case timeline, clips(Set<UUID>), cues(Set<String>), source(UUID)
+    case gap(source:UUID?, range:Range<Double>)
+
+    var sourceID: UUID? {
+        switch self {
+        case .source(let id), .gap(.some(let id),_): return id
+        default: return nil
+        }
+    }
 }
 
 struct RecognitionResult {
@@ -22,13 +30,19 @@ struct RecognitionPlan {
     var source:UUID?
     var selected:[UUID:Set<String>] = [:]
     var skipped = 0
+    var gapOnly = false
 
     static func make(_ scope:RecognitionScope, in project:Project, rows:[CaptionBlock] = []) throws -> Self {
         let changed = MCPToolError(ui("选择已变化，请重新选择。","The selection has changed. Select again."))
         let muted = MCPToolError(ui("没有可识别的声音，请检查静音、独听和锁定状态。","No available audio. Check mute, solo and locks."))
-        if case .source(let id) = scope {
-            guard let asset = project.asset(id),asset.duration > 0,asset.kind == .audio || asset.hasAudio else { throw muted }
+        if let id = scope.sourceID {
+            guard let asset = project.asset(id),asset.duration.isFinite,asset.duration > 0,
+                  asset.kind == .audio || asset.hasAudio else { throw muted }
             let p = SourceCaptions(cues:[],partial:false).projection(asset)
+            if case .gap(_,let range) = scope {
+                guard valid(range, duration:asset.duration) else { throw changed }
+                return Self(input:p,targets:[id],ranges:[range],source:id,gapOnly:true)
+            }
             return Self(input:p,targets:[id],ranges:[0..<asset.duration],source:id)
         }
         guard project.captions?.locked != true else {
@@ -61,7 +75,13 @@ struct RecognitionPlan {
                 plan.ranges.append(row.start..<end)
             }
             plan.targets = Set(plan.selected.keys)
-        case .source: throw changed
+        case .gap(nil,let range):
+            guard valid(range,duration:project.duration),project.captions?.retired != true else { throw changed }
+            plan.gapOnly = true
+            plan.ranges = [range]
+            plan.targets = available.intersection(CaptionCoverage.audibleClips(in:project)
+                .filter { range.overlaps($0.start..<$0.end) }.map(\.id))
+        case .source, .gap: throw changed
         }
         guard !plan.targets.isEmpty, !plan.ranges.isEmpty else { throw muted }
         var merged:[Range<Double>] = []
@@ -72,6 +92,11 @@ struct RecognitionPlan {
         }
         plan.ranges = merged
         return plan
+    }
+
+    private static func valid(_ range:Range<Double>,duration:Double) -> Bool {
+        range.lowerBound.isFinite && range.upperBound.isFinite && range.lowerBound >= 0 &&
+            range.upperBound <= duration && !range.isEmpty
     }
 
     /// Map each independent local recognition result back without including any
@@ -91,7 +116,8 @@ struct RecognitionPlan {
     func draft(_ words:[Transcript.Word],reference:CaptionReference) throws -> Project {
         var p = input
         if p.captions == nil { p.captions = CaptionTrack() }
-        guard p.applyMix(words,targets:targets) > 0 else {
+        let speech = gapOnly ? words.filter { CaptionCoverage.speechText($0.text) } : words
+        guard p.applyMix(speech,targets:targets) > 0 else {
             throw MCPToolError(ui("未识别到可用语音，保留原稿。","No speech found. Original retained."))
         }
         p.prepareSheets(targets,reference:reference,old:Project())

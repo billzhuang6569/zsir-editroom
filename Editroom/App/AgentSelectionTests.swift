@@ -48,6 +48,83 @@ extension SelfTest {
         try verifyStudio(m.project == base,"older-answer placement can be undone without editing its source media")
     }
 
+    private static func checkWordRangeDelivery(_ url:URL) async throws {
+        // The second and third words span a sentence boundary but are a
+        // continuous cut from one timeline occurrence.
+        let transcript = Transcript(words:[
+            .init(start:0.3,end:0.7,text:"素材"),
+            .init(start:0.8,end:1.3,text:"保留。"),
+            .init(start:1.5,end:2.0,text:"继续"),
+            .init(start:2.2,end:2.8,text:"核对。"),
+            .init(start:4.0,end:4.5,text:"下一段。")
+        ],language:"zh")
+        let m = try await interviewFixture(url,transcript:transcript)
+        defer { m.stopInterviewPreview(); m.forgetSlot() }
+        let e = try m.interviewEvidence(scope:.timeline), base = m.project
+        let s = m.interview
+        guard let first = e.doc.words.firstIndex(where:{ $0.text.contains("保留") }),
+              let last = e.doc.words.firstIndex(where:{ $0.text == "继续" }),
+              let later = e.doc.words.firstIndex(where:{ $0.text.contains("下一段") }),
+              e.candidates.contains(where:{ $0.words.contains(first) && !$0.words.contains(last) }) else {
+            throw MCPToolError("Expected a word range crossing the sentence boundary")
+        }
+        let reason = "保留解释和紧接的动作"
+        let quote = try e.exactQuote(first:e.ids[first],last:e.ids[last],reason:reason)
+        let second = try e.exactQuote(first:e.ids[later],last:e.ids[later],reason:"接到下一段")
+        let expected = 24..<60
+        try s.present([quote,second],in:e,prompt:"选出并标记这两段")
+        guard let board = s.board else { throw AgentBoard.stale }
+        try verifyStudio(board.rows[0].frames == [expected] && board.rows[0].text == e.doc.text(first..<(last+1)) &&
+                         board.rows[0].reason == reason && m.project == base && m.interviewMonitor == nil,
+                         "cross-candidate card owns the exact source frames, quote and reason without editing or playing")
+
+        try s.listen(board.order[0],on:m)
+        try verifyStudio(s.listening == board.order[0] &&
+                         m.interviewMonitor?.project.clips.contains(where:{ $0.kind == .video &&
+                            abs($0.sourceStart-0.8) < 0.00001 && abs($0.duration-1.2) < 0.00001 }) == true,
+                         "word-range audition starts and ends at the displayed clip boundaries")
+        m.stopInterviewPreview()
+
+        let reversed = [second,quote]
+        let arrangement = try s.preparedArrangement(.init(at:base.duration,breaths:false),ordered:reversed,list:board,on:m)
+        let staged = arrangement.edit.clips.filter { $0.kind == .video }.sorted { $0.start < $1.start }
+        try verifyStudio(staged.map { e.time.frame($0.sourceStart,.toNearestOrAwayFromZero) } == [120,24] &&
+                         arrangement.prepared.rows.map(\.reason) == reversed.map(\.reason) && m.project == base,
+                         "prearrangement preserves exact word ranges and reasons in requested order without writing")
+        let saved = try StoredAgentPlacement(source:arrangement.prepared,order:arrangement.prepared.order,
+                                              baseline:base,edit:arrangement.edit,partCounts:arrangement.partCounts,prior:nil)
+        let decoded = try JSONDecoder().decode(StoredAgentPlacement.self,from:JSONEncoder().encode(saved))
+        let savedCandidates = try decoded.rows.map { try board.sources.candidate($0.candidateID,reason:$0.reason) }
+        let recovered = try AgentBoard(evidence:e,selected:savedCandidates).retainingFrames(decoded.rows)
+        try verifyStudio(recovered.order == arrangement.prepared.order &&
+                         recovered.rows.map(\.reason) == reversed.map(\.reason) &&
+                         recovered.rows.map(\.frames) == arrangement.prepared.rows.map(\.frames),
+                         "the placement record round-trips word-range anchors, reasons and source frames")
+        let (breaths,_) = try board.arranged(board.order,breaths:true)
+        try verifyStudio(breaths.rows.map(\.candidate) == [quote,second],
+                         "word-range cards can use the existing breath compiler without expanding to candidate sentences")
+
+        let owner = s.messageID
+        s.beginMessage("只看另一段",context:AgentTurnContext(m))
+        try s.present([second],in:e,prompt:s.promptText)
+        guard let history = s.delivery(for:owner) else { throw AgentBoard.stale }
+        let recalled = try history.restored(on:m)
+        try verifyStudio(recalled.rows.map(\.frames) == board.rows.map(\.frames) &&
+                         recalled.rows.map(\.reason) == board.rows.map(\.reason) &&
+                         Set(recalled.order).isDisjoint(with:board.order),
+                         "history restores word ranges and reasons with fresh interaction identifiers")
+
+        for _ in 0..<2 {
+            try await s.copyDelivery([board.order[0]],owner:owner,on:m,at:m.project.duration)
+        }
+        let copies = m.project.clips.filter { $0.kind == .video && $0.start >= base.duration }.sorted { $0.start < $1.start }
+        try verifyStudio(copies.count == 2 && copies.allSatisfy {
+            e.time.frame($0.sourceStart,.toNearestOrAwayFromZero) == expected.lowerBound &&
+                e.time.frame($0.duration,.toNearestOrAwayFromZero) == expected.count
+        } && s.delivery(for:owner)?.rows[0].reason == reason,
+                         "repeated history placement pulls the same exact source frames twice")
+    }
+
     static func agentListContract() throws {
         let e = try frameFixture((0..<38).map { ($0 * 60, 45, "第\($0 + 1)句完整的原话。") })
         let t = InterviewTurn(evidence:e,prompt:"帮我把直接夸赞豆包工作的内容剪辑出来")
@@ -132,6 +209,7 @@ extension SelfTest {
         defer { m.stopInterviewPreview(); m.forgetSlot() }
         if !CommandLine.arguments.contains("--codex") {
             try await checkTurnDeliveries(url)
+            try await checkWordRangeDelivery(url)
         }
         let original = m.project, s = m.interview, before = m.cutStamp
         defer { s.dialog.close() }

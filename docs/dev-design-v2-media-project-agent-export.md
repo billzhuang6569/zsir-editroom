@@ -1,4 +1,4 @@
-# zsir-editroom 开发设计 v2
+# Tan Cut：探咔 开发设计 v2
 
 状态：待互审的实施基线  ·  2026-12-20
 
@@ -6,7 +6,7 @@
 
 ## 1. 产品结论
 
-zsir-editroom 仍然是剪辑师的预操作台和跨软件中转站。剪辑师在这里完成素材理解、转写、字幕、粗剪、审阅和交接检查，最终剪辑、调色、混音、包装和交付继续在 Final Cut Pro、DaVinci Resolve 或 Premiere Pro 完成。
+Tan Cut：探咔 仍然是剪辑师的预操作台和跨软件中转站。剪辑师在这里完成素材理解、转写、字幕、粗剪、审阅和交接检查，最终剪辑、调色、混音、包装和交付继续在 Final Cut Pro、DaVinci Resolve 或 Premiere Pro 完成。
 
 前端体验是第一优先级。Editroom 的主时间线、预览、素材拖放、检查器、快捷键、缩放、滚动、选择和反馈方式冻结为基线。新能力必须嵌入已有面板或沿用已有交互语言。关闭 zsir 功能时，应用应接近上游 Editroom 的行为。
 
@@ -45,7 +45,7 @@ zsir-editroom 仍然是剪辑师的预操作台和跨软件中转站。剪辑师
 | 字幕样式预设 | Project | Cue 保存样式引用，必要时保存局部覆盖 |
 | Agent 计划、批准和回执 | Project revision | 记录目标 Timeline 和修订向量 |
 
-`.room` 继续保存 Editroom 可直接打开的兼容 Timeline 快照。zsir sidecar v2 保存 MediaPool、Event、Timeline 索引、字幕母稿和 Agent 索引。两者都带 `generation`、`schema_version` 和内容 checksum。保存采用临时文件、校验、fsync、原子 rename，再写入 manifest。加载时若代际号不一致，优先保留最近完整的一组并提示恢复，不能静默拼接。旧版 Editroom 看到 v2 门禁时只读打开并要求用户使用 zsir-editroom 保存，防止 sidecar 关系被旧版覆盖。
+`.room` 继续保存 Editroom 可直接打开的兼容 Timeline 快照。zsir sidecar v2 保存 MediaPool、Event、Timeline 索引、字幕母稿和 Agent 索引。两者都带 `generation`、`schema_version` 和内容 checksum。保存采用临时文件、校验、fsync、原子 rename，再写入 manifest。加载时若代际号不一致，优先保留最近完整的一组并提示恢复，不能静默拼接。旧版 Editroom 看到 v2 门禁时只读打开并要求用户使用 Tan Cut：探咔 保存，防止 sidecar 关系被旧版覆盖。
 
 `FrameTime` 是唯一权威时间。投影给现有引擎的 `Double` 只读生成，保存时不从 `Double` 回量化。Timeline 只在明确的编辑动作或目标格式量化时更新 `FrameTime`，因此重复保存不会累积误差。
 
@@ -221,7 +221,7 @@ MediaPool 新增确定性的两级指纹。
 
 ### 5.1 交互方式
 
-zsir-editroom 不采用“点击 Magic 后发布后台任务”的单向流程。AgentRuntime 是可随时呼出的右侧工作区，用户可以持续对话、查看工具调用、批准动作和继续剪辑。
+Tan Cut：探咔 不采用“点击 Magic 后发布后台任务”的单向流程。AgentRuntime 是可随时呼出的右侧工作区，用户可以持续对话、查看工具调用、批准动作和继续剪辑。
 
 建议快捷键为 `Command + Shift + A` 呼出或隐藏。快捷键如果与 Editroom 上游冲突，使用现有 Settings 的应用级可配置替代键，不能覆盖已有剪辑快捷键。
 
@@ -285,7 +285,7 @@ AgentRuntime 的受控自动模式默认关闭，只对当前会话有效。它�
 
 Agent 会话原始 transcript 可以保留用于诊断，但必须脱敏。API Key、bearer token、完整环境变量和临时 URL 不能进入 transcript、卡片、日志或崩溃报告。
 
-CLI 只通过受控 MCP 和 zsir-editroom 的核心动作读写工程。shell 工具不开放，文件写入、上传或启动外部应用都通过应用许可闸和核心动作完成。外部 CLI 的自然语言结果和工具结果都归档到 AgentRuntime 会话，但工程真相仍是修订和交接清单。
+CLI 只通过受控 MCP 和 Tan Cut：探咔 的核心动作读写工程。shell 工具不开放，文件写入、上传或启动外部应用都通过应用许可闸和核心动作完成。外部 CLI 的自然语言结果和工具结果都归档到 AgentRuntime 会话，但工程真相仍是修订和交接清单。
 
 ### 5.4 AgentRuntime 的第一批场景
 
@@ -545,7 +545,7 @@ Resolve 的 FCPXML 导入已在当前验收记录中完成，Resolve 的 OTIO �
 
 用户打开应用可以看到项目卡片，也可以继续恢复上次的 Editroom 标签页。打开项目后，左侧是 Event 和 MediaPool，中间仍是熟悉的 Editroom 预览与时间线，右侧在 Inspector 与 AgentRuntime 之间切换。字幕工作台是左侧的一级入口，用户无需调用 Agent 就能搜索、断句、校对、锁定、改样式和生成透明字幕。用户可以按 `Command +` 放大缩略图，按回车命名素材或 Event，拖动素材设置入点出点并放入 Timeline。Agent 在右侧展示它正在看的帧、使用的工具、将要做的剪辑和需要批准的决定。导出时，用户通过软件图标卡片选择 FCP、Resolve 或 Premiere，先读懂格式和损失，再生成可验证的交接包。
 
-这套形态让 zsir-editroom 保留 Editroom 的剪辑手感，同时把 zsir-cut 的素材理解、Agent、字幕和跨 NLE 交接能力放到同一个可追溯工作台里。
+这套形态让 Tan Cut：探咔 保留 Editroom 的剪辑手感，同时把 zsir-cut 的素材理解、Agent、字幕和跨 NLE 交接能力放到同一个可追溯工作台里。
 
 ## 13. 当前未验证项
 

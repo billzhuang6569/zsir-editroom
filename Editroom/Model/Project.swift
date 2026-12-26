@@ -196,6 +196,8 @@ struct Clip: Identifiable, Codable, Hashable {
     var trackID: UUID
     var kind: ClipKind
     var assetID: UUID?
+    /// Source stream for this audio instance. Older projects use the first decodable stream.
+    var audioStreamID: Int32?
     var start: Double
     var duration: Double
     var sourceStart: Double = 0
@@ -585,6 +587,8 @@ struct MediaAsset: Identifiable, Codable, Hashable {
     var height: Int
     var fps: Double
     var hasAudio: Bool
+    /// Default stream for new placements and source preview. Existing clips keep their own choice.
+    var audioStreamID: Int32?
     /// Finds the file again after it's renamed or moved on its drive.
     var bookmark: Data?
 
@@ -677,6 +681,8 @@ struct Project: Codable, Equatable {
     var sourceCaptions: [UUID:SourceCaptions]?
     /// Only the identity is shared. The complete revision lives in sourceCaptions.
     var transcriptSources: [UUID:TranscriptSource]?
+    /// Manuscripts for source streams that aren't active in the browser.
+    var inactiveSourceAudioEditions: [UUID:[Int32:SourceAudioEdition]]?
     /// Timeline-only dismissal keyed to a specific pair of source and accepted versions.
     var ignoredSourceReviews: [String:String]?
     /// Words fixed or left out on captions, by file.
@@ -1401,6 +1407,11 @@ extension Project {
                 let kept = notes.filter { live.contains($0.key) }
                 sourceBreaks = kept.isEmpty ? nil : kept
             }
+        }
+        if let editions = inactiveSourceAudioEditions {
+            let live = Set(assets.map(\.id))
+            let kept = editions.filter { live.contains($0.key) && !$0.value.isEmpty }
+            inactiveSourceAudioEditions = kept.isEmpty ? nil : kept
         }
         if let sources = transcriptSources {
             let live = Set(assets.map(\.id))

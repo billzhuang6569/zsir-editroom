@@ -24,7 +24,7 @@ struct DoubaoASRConfiguration: Equatable {
             let context = try JSONSerialization.data(withJSONObject:["hotwords":hotwords.map { ["word":$0] }])
             options["corpus"] = ["context":String(decoding:context,as:UTF8.self)]
         }
-        return try JSONSerialization.data(withJSONObject:["user":["uid":"zsir-editroom"],"audio":input,"request":options])
+        return try JSONSerialization.data(withJSONObject:["user":["uid":"tancut"],"audio":input,"request":options])
     }
 }
 
@@ -42,7 +42,7 @@ enum DoubaoASRError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingAPIKey: return ui("请先在「设置 → 语音转写」中连接豆包。","Connect Doubao in Settings → Transcription.")
-        case .keyAccess: return ui("剪辑室未能读取豆包密钥。请在设置中重新保存密钥，或选择本机识别。","Save the Doubao key again in Settings, or transcribe on this Mac.")
+        case .keyAccess: return ui("Tan Cut：探咔未能读取豆包密钥。请在设置中重新保存密钥，或选择本机识别。","Save the Doubao key again in Settings, or transcribe on this Mac.")
         case .localFileNeedsPublicURL: return ui("请选择「豆包识别」直接识别本地音频，或提供可以访问的 HTTPS 音频链接。","Choose Doubao for local audio or supply an accessible HTTPS audio link.")
         case .requestFailed(let message),.uploadFailed(let message): return message
         case .timedOut: return ui("豆包暂时没有响应，请稍后重试。","Doubao did not respond in time. Try again later.")

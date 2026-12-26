@@ -64,9 +64,12 @@ enum TestRuntime {
 }
 
 @main
-enum EditroomLauncher {
+enum TanCutLauncher {
     @MainActor static func main() {
-        guard TestRuntime.background else { EditroomApp.main(); return }
+        if !TestRuntime.silent, !CommandLine.arguments.contains("--format-check") {
+            TanCut.restoreLegacyPreferences()
+        }
+        guard TestRuntime.background else { TanCutApp.main(); return }
         let app = NSApplication.shared
         guard app.activationPolicy() == .prohibited || app.setActivationPolicy(.prohibited) else {
             fputs("Background mode unavailable. Check stopped.\n",stderr)

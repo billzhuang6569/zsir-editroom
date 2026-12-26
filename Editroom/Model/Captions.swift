@@ -276,7 +276,7 @@ extension Project {
     }
 
     // Snapshots preserve manual corrections even across a successful retry followed by Save / Open.
-    func captionRevision(transcript: (UUID) -> Transcript?) -> CaptionRevision {
+    func captionRevision(transcript: (Clip) -> Transcript?) -> CaptionRevision {
         var result = CaptionRevision(clips: [:], assets: [:], fixes: captionFixes, splits: captionSplits)
         result.track = captions
         let linked = Set(captionedClips.filter { $0.usesSourceCaptions == true }.map(\.id))
@@ -290,7 +290,7 @@ extension Project {
             }
             guard let id = c.assetID else { continue }
             result.assets[c.id] = id
-            result.clips[c.id] = c.captionTake ?? CaptionTake(id: id, words: transcript(id)?.words ?? [])
+            result.clips[c.id] = c.captionTake ?? CaptionTake(id: id, words: transcript(c)?.words ?? [])
         }
         return result
     }
@@ -490,8 +490,9 @@ enum CaptionLayout {
         }
         var seen: [String: [(UUID, Double, Double)]] = [:]
         for clip in clips.sorted(by: { priority($0) < priority($1) }) {
-            guard let asset = project.asset(clip.assetID),
-                  let original = clip.captionTake?.words ?? transcript(asset)?.words else { continue }
+            guard var asset = project.asset(clip.assetID) else { continue }
+            asset.audioStreamID = clip.audioStreamID
+            guard let original = clip.captionTake?.words ?? transcript(asset)?.words else { continue }
             let words = original.filter { word in
                 guard word.start.isFinite, word.end.isFinite, word.end > word.start else { return false }
                 let mid = (word.start + word.end) / 2

@@ -4,7 +4,7 @@
 # three synthetic messages to that service and can use its credits.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46c-68/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-72/Tan Cut.app}"
 MODE="${2:-offline}"
 case "$MODE" in
   offline|--pickers|--codex|--claude) ;;
@@ -12,7 +12,7 @@ case "$MODE" in
 esac
 [[ $# -le 2 ]] || exit 2
 codesign --verify --deep --strict "$APP"
-BIN="$APP/Contents/MacOS/zsir-editroom"
+BIN="$APP/Contents/MacOS/tancut"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 ffmpeg -nostdin -v error -f lavfi -i 'testsrc2=size=480x270:rate=30' \

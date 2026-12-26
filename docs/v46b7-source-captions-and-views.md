@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.18-dev.46b7 · Build 61 · Apple 芯片 · macOS 14 起
 
-[开发包](../build/mac-dev-v46b7-61/zsir-editroom-1.3.18-dev.46b7-61-arm64.zip) · [SHA-256](../build/mac-dev-v46b7-61/SHA256SUMS) · [差异悬浮窗](../build/mac-dev-v46b7-61/实测/素材差异.jpg) · [Codex 三轮对话](../build/mac-dev-v46b7-61/实测/Codex三轮对话.jpg) · [区间卡片](../build/mac-dev-v46b7-61/实测/区间卡片.jpg)
+[开发包](../build/mac-dev-v46b7-61/) · [SHA-256](../build/mac-dev-v46b7-61/SHA256SUMS) · [差异悬浮窗](../build/mac-dev-v46b7-61/实测/素材差异.jpg) · [Codex 三轮对话](../build/mac-dev-v46b7-61/实测/Codex三轮对话.jpg) · [区间卡片](../build/mac-dev-v46b7-61/实测/区间卡片.jpg)
 
 ## 一分钟试用
 
@@ -46,7 +46,7 @@ Mac Dev 1.3.18-dev.46b7 · Build 61 · Apple 芯片 · macOS 14 起
 
 每轮先取 `get_context`，按这次的时间线、播放头、@ 引用和可用工具处理。模型可在说明文字中给出内置组件的类型与参数。例如这一条只展示三个图层。
 
-~~~editroom
+~~~tancut
 {"kind":"source","ref":"s1","startMs":1000,"endMs":6000,"layers":["video","audio","captions"]}
 ~~~
 
@@ -94,7 +94,7 @@ Mac Dev 1.3.18-dev.46b7 · Build 61 · Apple 芯片 · macOS 14 起
 python3 scripts/design-system.py --check
 bash scripts/check-inline-workspace.sh
 bash scripts/check-46b.sh --themes
-bash scripts/check-inline-workspace.sh build/mac-dev-v46b7-61/zsir-editroom.app --codex
+bash scripts/check-inline-workspace.sh "build/mac-dev-v46b7-61/Tan Cut.app" --codex
 ```
 
 [验收记录](../build/mac-dev-v46b7-61/实测/验收记录.txt) · [改动文件](../build/mac-dev-v46b7-61/实测/改动文件.txt)

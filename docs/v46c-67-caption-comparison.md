@@ -7,7 +7,7 @@
 先在已授权的环境中准备两份同源转写，目录需有 local.json 和 doubao.json（SpeechComparison 的输出）。以下步骤不再向语音服务发送音频。用未使用过的输出目录避免覆盖已有结果。
 
 ```sh
-BIN=build/mac-dev-v46c-67/zsir-editroom.app/Contents/MacOS/zsir-editroom
+BIN="build/mac-dev-v46c-67/Tan Cut.app/Contents/MacOS/tancut"
 "$BIN" --selftest --studio-check "$VIDEO" "$NEW_DIR" --caption-compare "$TAKES" -editorLanguage zh
 ```
 

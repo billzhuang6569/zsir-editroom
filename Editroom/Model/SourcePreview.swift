@@ -34,7 +34,7 @@ final class SourcePreviewState: ObservableObject {
     private var pending: (Request, CGImage)?
     private var direction = 0
     private let strips = ScrubStrips()
-    private let renderQueue = DispatchQueue(label: "editroom.source-preview", qos: .userInteractive)
+    private let renderQueue = DispatchQueue(label: "tancut.source-preview", qos: .userInteractive)
 
     /// Publish the same picture and its own source time to the tile and the viewer together.
     func hover(_ asset: MediaAsset, at time: Double, media: MediaStore, owner: UUID,

@@ -1,10 +1,10 @@
 # 三家 NLE 导入回读验收
 
-这份清单用于验证 zsir-editroom 生成的交接文件能被 Final Cut Pro、DaVinci Resolve 和 Premiere Pro 导入，并且能通过稳定 ID 回读到原时间线。验收时使用一份包含视频、音频、链接片段、变速、字幕和至少一个标题的短工程。源媒体放在本机可读路径，交接文件和回读报告放在工程旁边的独立目录。
+这份清单用于验证 Tan Cut：探咔 生成的交接文件能被 Final Cut Pro、DaVinci Resolve 和 Premiere Pro 导入，并且能通过稳定 ID 回读到原时间线。验收时使用一份包含视频、音频、链接片段、变速、字幕和至少一个标题的短工程。源媒体放在本机可读路径，交接文件和回读报告放在工程旁边的独立目录。
 
 ## 统一准备
 
-1. 在 zsir-editroom 打开测试工程并保存。
+1. 在 Tan Cut：探咔 打开测试工程并保存。
 2. 通过 MCP 调用 `get_project` 和 `plan_handoff`，保存返回的 JSON。
 3. 分别调用 `export_handoff`。
    - Final Cut Pro 使用 `.fcpxml`
@@ -45,13 +45,13 @@
 
 ## timeline-master 对齐
 
-本项目借鉴本机 `timeline-master` Skill 的验收边界和处理顺序。它要求先 `inspect` 媒体与时间结构，再按目标软件选择 FCPXML 版本，保留原媒体路径和有理数时间，最后分别记录静态合法、媒体在线、应用导入和回读证据。Skill 的结论也适用于 zsir-editroom，单个工程的导入成功不能扩展成三家软件通用无损保证。
+本项目借鉴本机 `timeline-master` Skill 的验收边界和处理顺序。它要求先 `inspect` 媒体与时间结构，再按目标软件选择 FCPXML 版本，保留原媒体路径和有理数时间，最后分别记录静态合法、媒体在线、应用导入和回读证据。Skill 的结论也适用于 Tan Cut：探咔，单个工程的导入成功不能扩展成三家软件通用无损保证。
 
 ## 当前验证证据
 
 - FCPXML fixture 经过 `timeline-master inspect --probe`，媒体文件存在，10 fps、1 秒、64×64，单个 `asset-clip` 的时间范围为 0–1 秒。
-- Final Cut Pro 已实机导入 `/tmp/zsir-fcp-acceptance.fcpxml`，事件 `zsir-editroom acceptance` 和项目 `zsir FCP acceptance` 在界面中出现，时间线显示 `Base.mp4`、1 秒、64×64、10 fps。最初 fixture 缺少 `media-rep` 时被 DTD 拒绝，补齐后导入成功。FCP 对自定义 64×64 format 给出一条 warning，项目仍成功打开。
-- DaVinci Resolve Studio 21.1.0.14 已导入同一 FCPXML 到独立项目 `_mcp_zsir_editroom_acceptance`。MCP 回报媒体 `total=1, linked=1, offline=0`，时间线 0–10 帧、源帧率 10 fps。随后导出 FCPXML 到 `/tmp/zsir-resolve-readback.fcpxml/Info.fcpxml`，`timeline-master inspect --probe` 再次确认媒体和 0–1 秒事件。Resolve 导出的 XML 不保留 zsir note 稳定 ID，因此当前稳定 ID 回读器只能把这次结果记为结构通过、ID 回读未验证。
+- Final Cut Pro 已实机导入 `/tmp/zsir-fcp-acceptance.fcpxml`，界面显示了验收事件和测试项目，时间线显示 `Base.mp4`、1 秒、64×64、10 fps。最初 fixture 缺少 `media-rep` 时被 DTD 拒绝，补齐后导入成功。FCP 对自定义 64×64 format 给出一条 warning，项目仍成功打开。
+- DaVinci Resolve Studio 21.1.0.14 已导入同一 FCPXML 到独立项目 `独立验收时间线`。MCP 回报媒体 `total=1, linked=1, offline=0`，时间线 0–10 帧、源帧率 10 fps。随后导出 FCPXML 到 `/tmp/zsir-resolve-readback.fcpxml/Info.fcpxml`，`timeline-master inspect --probe` 再次确认媒体和 0–1 秒事件。Resolve 导出的 XML 不保留 zsir note 稳定 ID，因此当前稳定 ID 回读器只能把这次结果记为结构通过、ID 回读未验证。
 - Premiere Pro 当前开发机未安装或未被系统发现，Premiere 实机导入回读为 `NOT_TESTED`。
 
 ## 当前验证边界

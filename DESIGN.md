@@ -1,6 +1,6 @@
 ---
 version: alpha
-name: Editroom 剪辑室
+name: Tan Cut：探咔
 colors:
   primary: '#FF4A1C'
   surface: '#111111'

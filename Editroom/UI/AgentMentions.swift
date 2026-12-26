@@ -418,7 +418,7 @@ private struct AgentMediaFrame:View {
     var body:some View {
         GeometryReader { proxy in
             if item.kind == .audio {
-                if let w = media.waveforms[item.assetID],!w.peaks.isEmpty {
+                if let w = media.waveform(item.assetID, audioStreamID: item.previewAudioStreamID),!w.peaks.isEmpty {
                     Canvas { c,size in
                         var path = Path()
                         let count = max(1,Int(size.width/2))

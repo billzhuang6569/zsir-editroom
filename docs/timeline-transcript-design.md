@@ -1,6 +1,6 @@
 # 时间线字幕与素材转写复用 · 开发设计
 
-[Issue #2](https://github.com/billzhuang6569/zsir-editroom/issues/2)　｜　**状态**　待开发　｜　**基线**　[46B.9 / Build 63 · 174212e](https://github.com/billzhuang6569/zsir-editroom/tree/174212efcc04bc2d5a936f6536f300d7705f1bfa)　｜　**优先级**　先解决剪辑正确性，再接入差异审阅与跨项目复用
+[Issue #2](https://github.com/billzhuang6569/tancut/issues/2)　｜　**状态**　待开发　｜　**基线**　[46B.9 / Build 63 · 174212e](https://github.com/billzhuang6569/tancut/tree/174212efcc04bc2d5a936f6536f300d7705f1bfa)　｜　**优先级**　先解决剪辑正确性，再接入差异审阅与跨项目复用
 
 ## 1. 用一句话验收整套设计
 
@@ -204,7 +204,7 @@
 set -e
 OUT="$(mktemp -d)"
 bash scripts/build-mac-dev.sh "$OUT"
-APP="$OUT/zsir-editroom.app"
+APP="$OUT/Tan Cut.app"
 bash scripts/check-46a-units.sh
 bash scripts/check-content.sh "$APP"
 bash scripts/check-inline-workspace.sh "$APP"

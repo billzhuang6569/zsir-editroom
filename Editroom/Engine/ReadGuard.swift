@@ -50,7 +50,7 @@ enum PlaybackGate {
 enum BlockingWork {
     private static let queue: OperationQueue = {
         let queue = OperationQueue()
-        queue.name = "editroom.reading"
+        queue.name = "tancut.reading"
         queue.qualityOfService = .userInitiated
         queue.maxConcurrentOperationCount = 3
         return queue

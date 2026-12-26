@@ -2,7 +2,7 @@
 
 Mac Dev 1.3.16-dev.46b5 · Build 59 · Apple 芯片 · macOS 14 或更新版本
 
-[下载本机开发包](../build/mac-dev-v46b5-59/zsir-editroom-1.3.16-dev.46b5-59-arm64.zip) · [校验值](../build/mac-dev-v46b5-59/SHA256SUMS)
+[下载本机开发包](../build/mac-dev-v46b5-59/) · [校验值](../build/mac-dev-v46b5-59/SHA256SUMS)
 
 **直接看改动**　[悬停预览](../build/mac-dev-v46b5-59/实测/引用预览.jpg) · [事件素材](../build/mac-dev-v46b5-59/实测/事件素材.jpg) · [确认插入](../build/mac-dev-v46b5-59/实测/确认插入.jpg) · [片段卡片](../build/mac-dev-v46b5-59/实测/片段卡片.jpg) · [继续追问](../build/mac-dev-v46b5-59/实测/连续追问.jpg) · [英文窄版](../build/mac-dev-v46b5-59/实测/英文窄版.jpg)
 
@@ -53,7 +53,7 @@ Mac Dev 1.3.16-dev.46b5 · Build 59 · Apple 芯片 · macOS 14 或更新版本
 - [CodexDialog](../Editroom/Interview/CodexDialog.swift) 管理本机命令行子进程与 stdio。校验隔离工具、临时会话、只读权限后才提供本轮内容。按进程、会话、轮次和调用编号过滤迟到或重复消息。30 秒连接空闲、120 秒会话空闲、单轮 420 秒超时。
 - [InterviewSession](../Editroom/Interview/InterviewSession.swift) 管理时间线级会话、可用工具和写入确认。断开后下一轮用最近八轮有长度限制的文字及当前状态恢复，不自动重发一次写操作。新对话关闭旧进程。上次列表和手动排序由原生层持有。
 - [AgentReference](../Editroom/Interview/AgentReference.swift) 绑定引用和播放头。[AgentMentions](../Editroom/UI/AgentMentions.swift) 复用剪辑室渲染缓存。[AgentReferenceInsert](../Editroom/Interview/AgentReferenceInsert.swift) 和 [AgentBoard](../Editroom/Interview/AgentBoard.swift) 使用已有 ContentEdit 和 commitAgentEdit，保留撤销、锁和媒体校验。
-- [内置剪辑 Skill](../Editroom/Resources/zsir-edit-master/interview.md) 负责选段标准和追问约定。剪辑室给本机 Codex 提供选定范围的文字、时间和必要元数据。CLI 可能使用在线模型，原片及音频不随选段请求发送。
+- [内置剪辑 Skill](../Editroom/Resources/tancut-edit-master/interview.md) 负责选段标准和追问约定。剪辑室给本机 Codex 提供选定范围的文字、时间和必要元数据。CLI 可能使用在线模型，原片及音频不随选段请求发送。
 
 ## 在解压包上复现你的对话
 

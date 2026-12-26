@@ -1,12 +1,12 @@
 import Foundation
 
-/// Maps the native Editroom project to the small, stable-ID zsir sidecar model.
+/// Maps the native Tan Cut：探咔 project to the small, stable-ID zsir sidecar model.
 /// Existing sidecar IDs are retained so rebuilding metadata never renames an entity.
 enum ZsirProjectAdapter {
     static func makeSidecar(from project: Project, roomURL: URL, existing: ZsirSidecar? = nil) -> ZsirSidecar {
         let projectID = existing?.projectID ?? prefixed("prj", UUID())
         let timelineID = existing?.timeline.id ?? prefixed("tl", UUID())
-        let frameRate = ZsirFrameRate.forEditroomFPS(project.fps)
+        let frameRate = ZsirFrameRate.forTimelineFPS(project.fps)
         let roomFile = roomURL.lastPathComponent
         let allTracks = project.videoTracks.enumerated().map { (index, track) in
             ZsirTrack(id: prefixed("trk", track.id), kind: "video", index: index,
@@ -16,7 +16,7 @@ enum ZsirProjectAdapter {
                       name: track.name, muted: track.muted, hidden: track.hidden, locked: track.locked)
         }
         let media = project.assets.map { asset in
-            let mediaRate = ZsirFrameRate.forEditroomFPS(asset.fps)
+            let mediaRate = ZsirFrameRate.forTimelineFPS(asset.fps)
             return ZsirMedia(id: prefixed("med", asset.id), path: asset.path, relativePath: asset.relativePath,
                              name: asset.name, kind: asset.kind.rawValue,
                              durationFrames: positiveFrames(asset.duration, at: mediaRate), width: asset.width, height: asset.height,
@@ -24,7 +24,7 @@ enum ZsirProjectAdapter {
         }
         let clips = project.clips.map { clip in
             let mediaRate = clip.assetID.flatMap { id in project.assets.first { $0.id == id }?.fps }
-                .map(ZsirFrameRate.forEditroomFPS) ?? frameRate
+                .map(ZsirFrameRate.forTimelineFPS) ?? frameRate
             let startFrame = frames(clip.start, at: frameRate)
             let endFrame = frames(clip.end, at: frameRate)
             var lossFlags: [String] = []
@@ -74,7 +74,7 @@ enum ZsirProjectAdapter {
 }
 
 extension ZsirFrameRate {
-    static func forEditroomFPS(_ fps: Double) -> ZsirFrameRate {
+    static func forTimelineFPS(_ fps: Double) -> ZsirFrameRate {
         let known: [(Double, Int64, Int64)] = [
             (23.976, 24000, 1001), (29.97, 30000, 1001), (59.94, 60000, 1001), (119.88, 120000, 1001),
             (24, 24, 1), (25, 25, 1), (30, 30, 1), (50, 50, 1), (60, 60, 1), (100, 100, 1), (120, 120, 1)

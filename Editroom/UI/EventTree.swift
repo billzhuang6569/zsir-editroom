@@ -79,7 +79,7 @@ private struct EventTree: View {
         return .handled
     }
     private func remove(_ e:LibraryBook.Event) {
-        let alert = EditroomAlert()
+        let alert = TanCutAlert()
         alert.messageText = ui("删除事件「\(e.name)」？","Delete “\(e.name)”?")
         alert.informativeText = ui("其中的 \(e.members.count) 项将回到未分类。磁盘文件和时间线保持原样。",
                                    "\(e.members.count) items will return to Unassigned. Files and timelines will stay intact.")
@@ -145,7 +145,7 @@ private struct EventTree: View {
         } else {
             row(.event(event.id),event.name,"folder.fill",event.members.count)
                 .onDrag {
-                    let token = "editroom-event:" + UUID().uuidString
+                    let token = "tancut-event:" + UUID().uuidString
                     model.browser.frozen = nil
                     model.eventDrag = (token,event.id,model.cutStamp)
                     return NSItemProvider(object:token as NSString)

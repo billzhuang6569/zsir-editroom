@@ -165,6 +165,7 @@ struct InspectorView: View {
             if let a = model.project.asset(model.captionInspectorSourceID) {
                 SourceCaptionWorkspace(model:model,asset:a).id(a.id)
             } else if model.project.captionTracks.isEmpty {
+                CaptionCoverageStrip(model:model,source:nil,showsObject:true,showsReview:true)
                 Spacer()
                 VStack(spacing:12) {
                     Image(systemName:"captions.bubble").font(.system(size:26)).foregroundStyle(Theme.textDim)
@@ -204,7 +205,10 @@ struct InspectorView: View {
                             .environment(\.captionDensity,true)
                             .padding(.vertical,4).disabled(model.captionReadOnly)
                     }
-                } else { CaptionInspectorContent(model:model) }
+                } else {
+                    CaptionCoverageStrip(model:model,source:nil,showsObject:true)
+                    CaptionInspectorContent(model:model)
+                }
             }
         }
         .padding(.horizontal,12).padding(.top,WorkspaceTokens.Space.item)
@@ -561,6 +565,8 @@ struct InspectorView: View {
         let offSpeed = sourced.first.map { abs($0.speed - 1) > 0.001 } ?? false
         let offGain = audio.first.map { abs($0.gainDB) > 0.001 } ?? false
 
+        occurrenceAudioMenus
+
         // What a title or a solid is comes first: its words, or its colour.
         if clips.count == 1, let c = clips.first {
             if c.kind == .text { textSection(c) }
@@ -679,6 +685,21 @@ struct InspectorView: View {
         }
         if !audio.isEmpty { voiceIsolationSection(audio) }
         if !audio.isEmpty { equalizerSection(audio) }
+    }
+
+    @ViewBuilder private var occurrenceAudioMenus: some View {
+        let groups = Dictionary(grouping: model.selectedAudioOccurrences.compactMap { clip in
+            clip.assetID.map { ($0, clip) }
+        }, by: { $0.0 })
+        ForEach(model.project.assets.filter { groups[$0.id] != nil }) { asset in
+            let sounds = (groups[asset.id] ?? []).map { $0.1 }
+            if let runtime = model.media.runtimes[asset.id],
+               runtime.audioStreams.count > 1 || sounds.contains(where: model.audioStreamIsMissing) {
+                titleRow(groups.count > 1 ? asset.name : ui("音轨","Audio stream"), icon: "waveform") {
+                    AudioStreamMenu(model: model, asset: asset, occurrences: sounds)
+                }
+            }
+        }
     }
 
     /// Voice Isolation on the picked sound clips that have it: Amount, how much of everything but the voice is taken out
@@ -1734,7 +1755,7 @@ struct SectionMenu {
 extension Notification.Name {
     /// Sent before a section Reset/Paste/Remove so any focused inspector text field drops focus
     /// without committing its stale text over the reset or pasted value.
-    static let inspectorDiscardFocus = Notification.Name("editroom.inspectorDiscardFocus")
+    static let inspectorDiscardFocus = Notification.Name("tancut.inspectorDiscardFocus")
 }
 
 extension NSCursor {

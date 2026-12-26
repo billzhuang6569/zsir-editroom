@@ -7,7 +7,7 @@ struct AgentRegistration {
     static let clients = ["codex","claude-app","claude-code","antigravity"]
     let home: URL
 
-    var folder: URL { home.appendingPathComponent("Library/Application Support/zsir-editroom/Agents/Connections",isDirectory:true) }
+    var folder: URL { TanCut.supportDirectory(home:home).appendingPathComponent("Agents/Connections",isDirectory:true) }
     func file(_ source: String) -> URL { folder.appendingPathComponent(source + ".connection") }
     private func read(_ source: String) -> String? {
         guard Self.clients.contains(source),
@@ -61,7 +61,7 @@ enum InterviewResources {
     }
     static func answer(_ method: String, params: [String:Any], tools: [[String:Any]]) -> [String:Any]? {
         let enabled = available(tools)
-        let name = "zsir-edit-master", prefix = "editroom://skills/" + name + "/"
+        let name = "tancut-edit-master", prefix = "tancut://skills/" + name + "/"
         let items = enabled ? InterviewSkill.files.map { ["uri":prefix+$0,"name":$0,"mimeType":$0.hasSuffix(".json") ? "application/json" : "text/markdown"] } : []
         switch method {
         case "resources/list": return ["resources":items]

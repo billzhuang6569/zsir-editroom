@@ -1,8 +1,8 @@
 #!/bin/zsh
-# Publishes the DMG that release.sh built: a GitHub Release (v<version>) holding zsir-editroom.dmg, then the Sparkle
+# Publishes the DMG that release.sh built: a GitHub Release (v<version>) holding tancut.dmg, then the Sparkle
 # update feed (appcast.xml, committed to main) pointing at it.
 #
-# Run release.sh first. Needs the zsir-editroom Sparkle signing key in the login keychain.
+# Run release.sh first. Needs the tancut Sparkle signing key in the login keychain.
 # in the login keychain and `gh` signed in.
 # Release notes, a change a line: RELEASE_NOTES=$'First change\nSecond change' ./scripts/publish.sh
 # They're listed on the GitHub Release and in the update alert (the feed item's <changes>).
@@ -10,10 +10,10 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 XCODEPROJ="$PROJECT_DIR/Editroom.xcodeproj"
-APP=zsir-editroom
-REPO=billzhuang6569/zsir-editroom
-SPARKLE_KEY_ACCOUNT="${SPARKLE_KEY_ACCOUNT:-zsir-editroom}"
-WORK="$HOME/Library/Caches/ZsirEditroomRelease"
+APP=tancut
+REPO=billzhuang6569/tancut
+SPARKLE_KEY_ACCOUNT="${SPARKLE_KEY_ACCOUNT:-tancut}"
+WORK="$HOME/Library/Caches/TanCutRelease"
 SIGN_UPDATE="$WORK/DerivedData/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
 
 settings=$(xcodebuild -project "$XCODEPROJ" -scheme "$APP" -configuration Release -showBuildSettings 2>/dev/null)
@@ -30,7 +30,7 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
 fi
 
 echo "==> $APP $VERSION ($BUILD)"
-# Every release names its file zsir-editroom.dmg, so …/releases/latest/download/zsir-editroom.dmg always works.
+# Every release names its file tancut.dmg, so …/releases/latest/download/tancut.dmg always works.
 mkdir -p "$WORK/publish"
 DMG="$WORK/publish/$APP.dmg"
 cp "$SOURCE" "$DMG"

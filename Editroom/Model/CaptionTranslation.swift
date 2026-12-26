@@ -276,7 +276,7 @@ final class CaptionTranslation:ObservableObject {
     /// the same draft confirmation as the edit itself.
     func draft(_ base:Project,language:String,editor:EditorModel,
                progress:(String)->Void,connected:()->Bool) async throws -> Project {
-        let plan = try CaptionTranslationPlan(base,language:language,updating:nil) { editor.media.transcript($0.id) }
+        let plan = try CaptionTranslationPlan(base,language:language,updating:nil) { editor.media.transcript($0.id,audioStreamID:$0.audioStreamID) }
         let batches = plan.batches
         var output = [[CaptionTranslationPlan.Output]]()
         for (index,batch) in batches.enumerated() {
@@ -300,7 +300,7 @@ final class CaptionTranslation:ObservableObject {
         do {
             let stamp = editor.cutStamp, base = editor.project
             guard !editor.edits.subtitleLocks.contains(stamp.slot) else { throw MCPToolError(ui("字幕已锁定。","Captions locked.")) }
-            let plan = try CaptionTranslationPlan(base,language:language,updating:id,only:only,rephrase:rephrase) { editor.media.transcript($0.id) }
+            let plan = try CaptionTranslationPlan(base,language:language,updating:id,only:only,rephrase:rephrase) { editor.media.transcript($0.id,audioStreamID:$0.audioStreamID) }
             guard !plan.units.isEmpty else { throw MCPToolError(ui("译文已是最新，保留 \(plan.retained) 条手改。","Up to date. Kept \(plan.retained) manual edits.")) }
             let signature = "\(stamp.projectID)/\(stamp.slot)/\(stamp.revision)/\(plan.key)"
             if key != signature { checked.removeAll(); key = signature }
@@ -316,7 +316,7 @@ final class CaptionTranslation:ObservableObject {
             }
             guard editor.cutStamp == stamp, editor.project == base, connected(), ticket == current else { throw MCPToolError("stale_translation") }
             let result = try plan.install(blocks.indices.compactMap { checked[$0] },in:base)
-            let rows = CaptionLayout.blocks(result,track:plan.target.id) { editor.media.transcript($0.id) }
+            let rows = CaptionLayout.blocks(result,track:plan.target.id) { editor.media.transcript($0.id,audioStreamID:$0.audioStreamID) }
             guard !rows.isEmpty else { throw MCPToolError("empty_translation") }
             let receipt:CutReceipt?
             if let agent {

@@ -3,9 +3,14 @@ import AppKit
 /// Vertical arrangement of the timeline, shared by the canvas and the track headers.
 struct TimelineLayout {
     static let ruler: CGFloat = 26
+    static let agentRow: CGFloat = 36
     static let zone: CGFloat = 26
     static let gap: CGFloat = 1
     static let divider: CGFloat = 9
+
+    static func trackTop(hasAgentLane: Bool) -> CGFloat {
+        ruler + (hasAgentLane ? agentRow : 0)
+    }
     /// The track headers' column: as it always was, and wider once a track in the project has a name (or while one's
     /// being typed), to show it beside the track's number ("A1 · Voice"). Nobody who doesn't name tracks loses any timeline.
     @MainActor static func headerWidth(_ model: EditorModel) -> CGFloat {
@@ -73,6 +78,46 @@ struct TimelineLayout {
         if trackID == TrackToken.newAudio { return (audioZoneY + 2, Self.zone - 4) }
         guard let row = rows.first(where: { $0.track.id == trackID }) else { return nil }
         return (row.y, row.height)
+    }
+}
+
+/// Project-frame geometry shared by the Agent band's visual anchors and hit targets.
+struct AgentLaneGeometry {
+    struct Mark: Identifiable, Equatable {
+        let id: Int
+        let kind: AgentLane.Kind
+        let anchor: CGFloat
+        let band: ClosedRange<CGFloat>
+        let hit: ClosedRange<CGFloat>
+    }
+
+    let width: CGFloat
+    let pointsPerSecond: CGFloat
+    let scrollX: CGFloat
+    let fps: Double
+
+    func marks(for items: [AgentLane.Item]) -> [Mark] {
+        guard width > 0, fps > 0, pointsPerSecond > 0 else { return [] }
+        func x(_ frame: Int) -> CGFloat { CGFloat(Double(frame) / fps) * pointsPerSecond - scrollX }
+        return items.enumerated().compactMap { index, item -> Mark? in
+            let anchor = x(item.frame)
+            if let end = item.endFrame {
+                let right = x(end)
+                guard right > 0, anchor < width else { return nil }
+                let start = max(0, anchor)
+                let band = start...min(width, max(start + 2, right))
+                let padding = max(0, (16 - (band.upperBound - band.lowerBound)) / 2)
+                let hit = max(0, band.lowerBound - padding)...min(width, band.upperBound + padding)
+                return Mark(id: index, kind: .range, anchor: anchor, band: band, hit: hit)
+            }
+            guard (0...width).contains(anchor) else { return nil }
+            let hit = max(0, anchor - 10)...min(width, anchor + 10)
+            return Mark(id: index, kind: .marker, anchor: anchor, band: anchor...anchor, hit: hit)
+        }
+    }
+
+    static func details(at x: CGFloat, selected mark: Mark, among marks: [Mark]) -> [Mark] {
+        [mark] + marks.filter { $0.id != mark.id && $0.hit.contains(x) }
     }
 }
 

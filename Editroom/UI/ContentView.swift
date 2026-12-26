@@ -194,7 +194,7 @@ private struct EditorToolbar: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window, window.toolbar?.delegate !== self else { return }
-            let toolbar = NSToolbar(identifier: "EditroomEditor")
+            let toolbar = NSToolbar(identifier: "TanCutEditor")
             toolbar.delegate = self
             toolbar.displayMode = .iconOnly
             window.titleVisibility = .hidden

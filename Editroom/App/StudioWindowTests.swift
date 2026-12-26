@@ -390,6 +390,9 @@ extension SelfTest {
         var shorter = base
         for i in shorter.clips.indices { shorter.clips[i].duration = 7 }
         let mixed = m.contentDocument(asset.id,project:shorter)
+        try verifyStudio(mixed.words.map(\.id) == m.contentSession.document.words.map(\.id) &&
+                         mixed.words.count == 5 && mixed.words.last?.uses.isEmpty == true,
+                         "shorter edits preserve source words when a clip uses the implicit first audio stream")
         m.contentSession.load(mixed)
         try await Task.sleep(for:.milliseconds(180))
         let unused = try await clickWord("才可以",index:4)

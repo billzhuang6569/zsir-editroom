@@ -101,10 +101,10 @@ enum DoubaoLocalAudioPreparer {
         return url
     }
 
-    static func prepare(assetURL: URL, in directory:URL = FileManager.default.temporaryDirectory) async throws -> URL {
+    static func prepare(assetURL: URL, audioStreamID: Int32? = nil, in directory:URL = FileManager.default.temporaryDirectory) async throws -> URL {
         guard assetURL.isFileURL, FileManager.default.fileExists(atPath: assetURL.path) else { throw DoubaoUploadError.missingFile }
         let asset = AVURLAsset(url: assetURL)
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw DoubaoUploadError.noAudioTrack }
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first(where: { audioStreamID == nil || $0.trackID == audioStreamID }) else { throw DoubaoUploadError.noAudioTrack }
         let reader: AVAssetReader
         do { reader = try AVAssetReader(asset: asset) } catch { throw DoubaoUploadError.decodeFailed(error.localizedDescription) }
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatLinearPCM,
@@ -346,8 +346,7 @@ final class DoubaoHTTPSUploadBridge: DoubaoASRAudioUploadBridge, @unchecked Send
     // Empty files carry only an opaque receipt. The directory name binds them
     // to the exact original bridge without persisting a URL, token or audio.
     static func receiptFolder(_ url:URL,root:URL? = nil) -> URL {
-        let base = root ?? FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
-            .appendingPathComponent("zsir-editroom/AudioCleanup",isDirectory:true)
+        let base = root ?? TanCut.supportDirectory().appendingPathComponent("AudioCleanup",isDirectory:true)
         return base.appendingPathComponent(CutHash.text(url.absoluteString),isDirectory:true)
     }
     static func outstanding(_ directory:URL) -> [String] {
@@ -437,8 +436,8 @@ final class DoubaoHTTPSUploadBridge: DoubaoASRAudioUploadBridge, @unchecked Send
     private func control(_ action:String,_ receipt:String) async throws -> [String:Any] {
         var request = URLRequest(url:endpoint,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:12)
         request.httpMethod = action == "capabilities" ? "OPTIONS" : "POST"
-        request.setValue(action,forHTTPHeaderField:"X-Editroom-Action")
-        request.setValue(receipt,forHTTPHeaderField:"X-Editroom-Receipt")
+        request.setValue(action,forHTTPHeaderField:"X-" + TanCut.legacyDisplayName + "-Action")
+        request.setValue(receipt,forHTTPHeaderField:"X-" + TanCut.legacyDisplayName + "-Receipt")
         request.setValue("application/json",forHTTPHeaderField:"Accept")
         if let token,!token.isEmpty { request.setValue("Bearer \(token)",forHTTPHeaderField:"Authorization") }
         let (data,response) = try await session.data(for:request)
@@ -476,8 +475,8 @@ final class DoubaoHTTPSUploadBridge: DoubaoASRAudioUploadBridge, @unchecked Send
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         if let receipt {
-            request.setValue("upload",forHTTPHeaderField:"X-Editroom-Action")
-            request.setValue(receipt,forHTTPHeaderField:"X-Editroom-Receipt")
+            request.setValue("upload",forHTTPHeaderField:"X-" + TanCut.legacyDisplayName + "-Action")
+            request.setValue(receipt,forHTTPHeaderField:"X-" + TanCut.legacyDisplayName + "-Receipt")
         }
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

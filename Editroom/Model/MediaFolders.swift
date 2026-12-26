@@ -47,13 +47,13 @@ struct MediaFolder: Identifiable, Codable, Hashable {
         return files.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    /// A file Editroom can bring in, by its type.
+    /// A file Tan Cut：探咔 can bring in, by its type.
     static func isMedia(_ url: URL) -> Bool {
         guard let t = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
         return types.contains { t.conforms(to: $0) }
     }
 
-    /// What Editroom imports: anything AVFoundation reads, and formats ffmpeg converts.
+    /// What Tan Cut：探咔 imports: anything AVFoundation reads, and formats ffmpeg converts.
     static let types: [UTType] = {
         var types: [UTType] = [.movie, .video, .audio, .image, .audiovisualContent]
         for ext in ["mkv", "webm", "avi", "flv", "wmv", "mts", "m2ts", "ts", "mxf", "ogv", "ogg", "opus", "flac", "3gp", "mpg", "mpeg", "vob", "f4v"] {

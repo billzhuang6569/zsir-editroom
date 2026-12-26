@@ -97,7 +97,7 @@ struct LibraryView: View {
     /// Where a clip says the first quoted phrase, to show under it.
     private func snippet(_ a: MediaAsset) -> (before: String, match: String, after: String)? {
         guard let phrase = phrases.first else { return nil }
-        return media.transcript(a.id)?.snippet(phrase, typing: true)
+        return media.transcript(a.id,audioStreamID:a.audioStreamID)?.snippet(phrase, typing: true)
     }
 
     /// The search: words in "quotes" are what's said in a clip; anything else is in its name.
@@ -123,7 +123,7 @@ struct LibraryView: View {
                 guard words.allSatisfy({ w in a.name.lowercased().contains(w) || tags?.shows(w, typing: w == words.last) == true }) else { return false }
             }
             guard !phrases.isEmpty else { return true }
-            guard let t = media.transcript(a.id) else { return false }
+            guard let t = media.transcript(a.id,audioStreamID:a.audioStreamID) else { return false }
             return phrases.allSatisfy { t.says($0, typing: true) }
         }
     }
@@ -609,7 +609,7 @@ private struct AddButton: View {
             .background(MagicAnchor(key: payload == .text ? "addText" : "addSolid"))
             .onDrag {
                 model.dragPayload = payload
-                return NSItemProvider(object: ("editroom:" + (payload == .text ? "text" : "solid")) as NSString)
+                return NSItemProvider(object: ("tancut:" + (payload == .text ? "text" : "solid")) as NSString)
             }
             .help(help)
     }
@@ -648,7 +648,7 @@ private struct AssetActions: ViewModifier {
                 }
                 Button(ui("在访达中显示","Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: asset.path)]) }
                 if !offline {
-                    // Normally automatic (when Editroom comes back to the front); this is for being sure.
+                    // Normally automatic (when Tan Cut：探咔 comes back to the front); this is for being sure.
                     let ids = picked && pickedCount > 1 ? model.mediaSelection : [asset.id]
                     Button(ids.count > 1 ? ui("重新载入 \(ids.count) 项","Reload \(ids.count) Items from Disk") : ui("从磁盘重新载入","Reload from Disk")) {
                         Task { await model.reloadMedia(ids) }

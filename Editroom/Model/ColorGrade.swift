@@ -30,7 +30,7 @@ struct ColorGrade: Codable, Hashable {
     /// first. Nil is no (projects from before it, and every look that isn't a .cube file).
     var lookIsLog: Bool?
 
-    /// The look is a .cube file (not one of Editroom's own).
+    /// The look is a .cube file (not one of Tan Cut：探咔's own).
     var hasCubeLook: Bool { look.map { BuiltInLook.named($0) == nil } ?? false }
     /// An Apple Log clip with this grade keeps its Log image for the look.
     var keepsLog: Bool { !off && hasCubeLook && lookIsLog == true }

@@ -1,11 +1,11 @@
 #!/bin/zsh
-# Builds a signed, notarized zsir-editroom DMG that opens without warnings on any Mac.
+# Builds a signed, notarized tancut DMG that opens without warnings on any Mac.
 # Then scripts/publish.sh puts it on GitHub and in the update feed.
 #
 # Needs, all kept out of this repository:
 #   - a "Developer ID Application" certificate in the login keychain
 #   - notarization credentials saved once with:
-#       xcrun notarytool store-credentials "zsir-editroom-notary" --apple-id "…" --team-id "…"
+#       xcrun notarytool store-credentials "tancut-notary" --apple-id "…" --team-id "…"
 #   - create-dmg (brew install create-dmg)
 # Raise MARKETING_VERSION and CURRENT_PROJECT_VERSION in the project before each release: Sparkle compares the build number.
 # The DMG window background is scripts/dmg/background.png (600 × 380) and background@2x.png (1200 × 760).
@@ -13,11 +13,11 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 XCODEPROJ="$PROJECT_DIR/Editroom.xcodeproj"
-APP=zsir-editroom
+APP=tancut
 IDENTITY="Developer ID Application"
-NOTARY_PROFILE="${NOTARY_PROFILE:-zsir-editroom-notary}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-tancut-notary}"
 # Built outside Dropbox: the extended attributes it adds to files make code signing fail.
-WORK="$HOME/Library/Caches/ZsirEditroomRelease"
+WORK="$HOME/Library/Caches/TanCutRelease"
 DIST="$PROJECT_DIR/dist"
 
 if [[ -z "${DEVELOPMENT_TEAM:-}" ]]; then
@@ -51,7 +51,7 @@ xcodebuild -exportArchive -quiet \
   -archivePath "$WORK/$APP.xcarchive" \
   -exportOptionsPlist "$EXPORT_OPTIONS" \
   -exportPath "$WORK/export"
-APP_PATH="$WORK/export/$APP.app"
+APP_PATH="$WORK/export/Tan Cut.app"
 # The bundled ffmpeg is signed on copy without a secure timestamp, which notarization refuses. Signed again with one,
 # then the app around it, so the app's seal covers the new signature.
 codesign --force --sign "$IDENTITY" --timestamp --options runtime "$APP_PATH/Contents/MacOS/ffmpeg"
@@ -80,7 +80,7 @@ create-dmg \
   --background "$WORK/background.tiff" \
   --window-pos 200 120 --window-size 600 412 \
   --icon-size 148 --text-size 13 \
-  --icon "$APP.app" 160 180 --hide-extension "$APP.app" \
+  --icon "Tan Cut.app" 160 180 --hide-extension "Tan Cut.app" \
   --app-drop-link 440 180 \
   --no-internet-enable \
   "$DMG" "$STAGE"

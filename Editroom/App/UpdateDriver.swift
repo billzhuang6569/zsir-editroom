@@ -17,10 +17,10 @@ import Sparkle
         }
         // Closes Sparkle's Checking… window, which it would close itself when showing its own alert.
         standard.dismissUpdateInstallation()
-        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Editroom"
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Tan Cut：探咔"
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let downloaded = state.stage != .notDownloaded
-        let alert = EditroomAlert()
+        let alert = TanCutAlert()
         alert.icon = NSApp.applicationIconImage
         alert.messageText = "A new version of \(name) is available!"
         alert.informativeText = downloaded
@@ -154,10 +154,10 @@ import Sparkle
     func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {}
     func showUpdateNotFoundWithError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         standard.dismissUpdateInstallation()
-        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Editroom"
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Tan Cut：探咔"
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let nsError = error as NSError
-        let alert = EditroomAlert()
+        let alert = TanCutAlert()
         alert.icon = NSApp.applicationIconImage
         if let suggestion = nsError.localizedRecoverySuggestion, !suggestion.isEmpty {
             alert.messageText = nsError.localizedDescription
@@ -176,7 +176,7 @@ import Sparkle
     func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         standard.dismissUpdateInstallation()
         let nsError = error as NSError
-        let alert = EditroomAlert()
+        let alert = TanCutAlert()
         alert.icon = NSApp.applicationIconImage
         alert.alertStyle = .warning
         alert.messageText = "Update Error!"

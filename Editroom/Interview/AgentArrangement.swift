@@ -1,12 +1,11 @@
 import Foundation
 
-/// Parse only the host-side placement constraints. Codex chooses the narrative
-/// order, and cannot choose a time, add IDs, or confirm the resulting edit.
+/// Frame-validated placement. The composer supplies a structured tool argument.
 struct AgentArrangement {
     let at:Double?
     let breaths:Bool
 
-    init(at:Double,breaths:Bool) { self.at = at; self.breaths = breaths }
+    init(at:Double?,breaths:Bool) { self.at = at; self.breaths = breaths }
 
     init?(_ prompt:String, playhead:Double, fps:Double = 30) {
         let s = prompt.lowercased().replacingOccurrences(of:"：",with:":")
@@ -58,14 +57,152 @@ struct AgentArrangement {
     }
 }
 
+/// Attached to the same journal round as the timeline edit. Older documents
+/// decode without these fields. The baseline is a packed edit, without media.
+struct StoredAgentPlacement: Codable, Equatable {
+    struct Row: Codable, Equatable {
+        let id: UUID
+        let candidateID: String
+        let anchor: String
+        let lastAnchor: String
+        let reason: String?
+        let frames: [Range<Int>]
+        let instances: [UUID]
+    }
+
+    let groupID: UUID
+    let priorID: String?
+    let start: Double
+    let length: Double
+    let ripple: Bool
+    let baseline: Data
+    let scopes: [InterviewScope]
+    let files: [UUID:MediaStore.FileStamp]
+    let rows: [Row]
+    let references: [AgentReference.Key]?
+    let recoverable: Bool?
+    let manuallyEditedRows: Set<UUID>?
+    let sourceHash: String
+    var order: [UUID] { rows.map(\.id) }
+
+    init(source:AgentBoard,order:[UUID],baseline:Project,edit:ContentEdit,partCounts:[Int],prior:AgentPlacementRecord?,manuallyEditedRows:Set<UUID> = []) throws {
+        groupID = source.id
+        priorID = prior?.id
+        start = edit.start
+        length = edit.duration
+        ripple = edit.ripple
+        self.baseline = try prior?.stored.baseline ?? CutRound.pack(baseline)
+        scopes = source.sources.all.map(\.scope)
+        references = source.references.map(\.id)
+        recoverable = source.draftKey == nil && Set(source.order) == Set(order)
+        self.manuallyEditedRows = manuallyEditedRows
+        guard partCounts.count == order.count, partCounts.allSatisfy({ $0 > 0 }),
+              partCounts.reduce(0,+) == edit.partClipIDs.count else { throw AgentBoard.stale }
+        files = source.sources.all.reduce(into:[:]) { $0.merge($1.files,uniquingKeysWith:{ first,_ in first }) }
+        sourceHash = CutHash.text(source.sources.all.map(\.transcriptRevision).joined(separator:"|"))
+        var offset = 0
+        rows = try zip(source.selection(order),partCounts).map { row,count in
+            let c = row.candidate
+            let doc = source.sources.document(c)
+            let end = offset + count
+            let instances = edit.partClipIDs[offset..<end].flatMap { $0 }
+            offset = end
+            return Row(id:row.id,candidateID:c.id,anchor:doc.ids[c.words.lowerBound],lastAnchor:doc.ids[c.words.upperBound-1],
+                       reason:row.reason,frames:row.frames,instances:instances)
+        }
+        guard rows.count == order.count, offset == edit.partClipIDs.count else { throw AgentBoard.stale }
+    }
+}
+
 struct AgentPlacementRecord {
-    let id:String
-    let start:Double
-    let length:Double
-    let ripple:Bool
-    let order:[UUID]
-    let source:AgentBoard
-    var stamp:CutStamp
+    let id: String
+    let stored: StoredAgentPlacement
+    let source: AgentBoard
+    let baseline: Project
+    let after: Project
+    var start: Double { stored.start }
+    var order: [UUID] { stored.order }
+
+    /// Follow exact IDs first. A split half may be recovered only when its
+    /// source and timeline interval fit exactly one still-identifiable clip.
+    func liveRows(in current:Project) throws -> [UUID:[Clip]] {
+        let status = rowStatus(in:current)
+        return try Dictionary(uniqueKeysWithValues:stored.rows.map { row in
+            guard let result = status[row.id] else { throw AgentBoard.stale }
+            return (row.id,try result.get())
+        })
+    }
+
+    func rowStatus(in current:Project) -> [UUID:Result<[Clip],Error>] {
+        let originals = Set(stored.rows.flatMap(\.instances))
+        let stable = after.clips.filter { originals.contains($0.id) && current.clip($0.id) != nil }
+        let unrelated = Set(after.clips.map(\.id)).subtracting(originals)
+        var children: [UUID:[Clip]] = [:]
+        for clip in current.clips where !originals.contains(clip.id) && !unrelated.contains(clip.id) {
+            let matches = stable.filter { original in
+                guard clip.playsSource, original.playsSource, clip.assetID == original.assetID,
+                      clip.trackID == original.trackID, clip.kind == original.kind,
+                      clip.start >= original.start - 1e-6, clip.end <= original.end + 1e-6,
+                      abs(clip.sourceStart - original.sourceTime(at:clip.start)) < 1e-6,
+                      abs(clip.sourceTime(at:clip.end) - original.sourceTime(at:clip.end)) < 1e-6,
+                      let left = current.clip(original.id), left.end <= clip.start + 1e-6 else { return false }
+                return true
+            }
+            if matches.count == 1, let owner = matches.first?.id {
+                children[owner,default:[]].append(clip)
+            }
+        }
+        return Dictionary(uniqueKeysWithValues:stored.rows.enumerated().map { index,row in
+            (row.id, Result {
+                try row.instances.flatMap { id -> [Clip] in
+                    guard let clip = current.clip(id), let original = after.clip(id),
+                          clip.kind == original.kind, clip.assetID == original.assetID,
+                          clip.trackID == original.trackID, clip.start >= original.start - 1e-6,
+                          clip.end <= original.end + 1e-6 else {
+                        throw MCPToolError(ui("第 \(index+1) 段有片段缺失或移动，请在时间线核对。","Row \(index+1) has a missing or moved clip. Check it on the timeline."))
+                    }
+                    return [clip] + (children[id] ?? [])
+                }
+            })
+        })
+    }
+
+    func removing(from current:Project,rows:[UUID:[Clip]]) throws -> Project {
+        func without(_ project:Project,ids:Set<UUID>) -> Project {
+            var result = project
+            result.clips.removeAll { ids.contains($0.id) }
+            result.captionSplits?.removeAll { ids.contains($0.clipID) }
+            if result.captionSplits?.isEmpty == true { result.captionSplits = nil }
+            return result
+        }
+        let ids = Set(rows.values.flatMap { $0.map(\.id) })
+        let originalIDs = Set(stored.rows.flatMap(\.instances))
+        guard without(current,ids:ids) == without(after,ids:originalIDs) else {
+            throw MCPToolError(ui("已放置组以外还有手工修改，请在时间线核对移动范围。","There are other manual timeline edits. Review the move range on the timeline."))
+        }
+        return baseline
+    }
+
+    func editedRows(_ rows:[UUID:[Clip]]) -> Set<UUID> {
+        let changed = stored.rows.filter { row in
+            row.instances.compactMap(after.clip) != rows[row.id]
+        }
+        return (stored.manuallyEditedRows ?? []).union(changed.map(\.id))
+    }
+
+    func parts(_ ids:[UUID],from current:Project,rows:[UUID:[Clip]]) throws -> [ContentEdit.Part] {
+        let time = CutTime(current.fps)
+        return try ids.map { id in
+            guard let clips = rows[id], let a = clips.map(\.start).min(), let b = clips.map(\.end).max() else { throw AgentBoard.stale }
+            var project = current
+            project.clips = clips
+            let rowIDs = Set(clips.map(\.id))
+            project.captionSplits = current.captionSplits?.filter { rowIDs.contains($0.clipID) }
+            let selection = ContentSelection(assetID:nil,start:a,end:b)
+            return ContentEdit.Part(selection:selection,source:project,frames:time.frame(a,.toNearestOrAwayFromZero)..<time.frame(b,.toNearestOrAwayFromZero),
+                                    preserveClipIDs:true)
+        }
+    }
 }
 
 struct PendingArrangement {
@@ -75,6 +212,11 @@ struct PendingArrangement {
     let prior:AgentPlacementRecord?
     let stamp:CutStamp
     let edit:ContentEdit
+    let baseline:Project
+    let partCounts:[Int]
+    let current:Project
+    let compiled:Project
+    let manuallyEditedRows:Set<UUID>
     let breathNote:String
     var at:Double { edit.start }
     var moving:Bool { prior != nil }

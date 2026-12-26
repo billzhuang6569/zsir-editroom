@@ -81,6 +81,14 @@ enum ZsirHandoffPlanner {
                     severity = .error
                     message = "源媒体当前离线，不能保证目标 NLE 能重新连接。"
                     recovery = "先重链接素材，再生成交接包。"
+                case "audio_stream_unavailable":
+                    severity = .error
+                    message = "片段指定的源音轨不可用，或无法在原文件中核验。"
+                    recovery = "请重链接素材或为片段选择可用音轨。"
+                case "audio_stream_selection":
+                    severity = .error
+                    message = "当前 NLE 交接格式无法保留此多音轨素材的音轨选择。"
+                    recovery = "先导出视频或 WAV，以保留实际选中的音轨。"
                 case "linked_clip":
                     severity = .info
                     message = "音视频链接将通过目标 NLE 的片段关系恢复。"

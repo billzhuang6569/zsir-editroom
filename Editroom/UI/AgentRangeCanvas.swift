@@ -211,7 +211,8 @@ final class AgentRangeCanvas:NSView {
             } else if let clip { drawText(clip.text.string,box:rect.insetBy(dx:4,dy:4),color:Theme.NS.text) }
         case .audio:
             Theme.NS.audio.setFill();rect.fill()
-            if let source,let wave = m.media.waveforms[source],!wave.peaks.isEmpty {
+            let stream = clip == nil ? m.project.asset(source)?.audioStreamID : clip?.audioStreamID
+            if let source, let wave = m.media.waveform(source, audioStreamID: stream), !wave.peaks.isEmpty {
                 Theme.NS.text.withAlphaComponent(0.78).setFill()
                 for i in 0..<Int(rect.width) {
                     let x = rect.minX+CGFloat(i)

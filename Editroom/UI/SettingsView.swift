@@ -46,7 +46,7 @@ struct SettingsView: View {
                     tabButton(item)
                 }
                 Spacer()
-                Text("Editroom").font(.system(size:WorkspaceTokens.TypeSize.support,weight:.medium))
+                Text("Tan Cut：探咔").font(.system(size:WorkspaceTokens.TypeSize.support,weight:.medium))
                     .foregroundStyle(Theme.textDim).padding(.leading,12).padding(.bottom,4)
             }
             .padding(.horizontal,12).padding(.vertical,20).frame(width:172)
@@ -284,7 +284,7 @@ private struct SettingsRow<Control: View>: View {
     }
 }
 
-/// A segmented switch in Editroom's own greys (the system one is drawn in the system's colours).
+/// A segmented switch in Tan Cut：探咔's own greys (the system one is drawn in the system's colours).
 private struct SegmentedChoice<Value: Hashable>: View {
     let options: [(Value, String)]
     @Binding var selection: Value
@@ -649,7 +649,7 @@ private struct MagicSettings: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     SectionLabel(text: ui("从其他应用剪辑","Editing from other apps"))
-                    ToggleRow(title: ui("允许本机 AI 应用剪辑","Let AI apps edit in Editroom"),
+                    ToggleRow(title: ui("允许本机 AI 应用剪辑","Let AI apps edit in Tan Cut：探咔"),
                               note: server.enabled
                                 ? ui("已连接的本机应用可以直接修改时间线，修改可检查、可撤销。","Connected apps on this Mac can edit directly. Review and undo their changes in the timeline.")
                                 : ui("已关闭外部剪辑。内置 Agent 仍可使用。","External editing is off. The built-in Agent stays available."),
@@ -704,7 +704,7 @@ private struct MagicSettings: View {
     }
 }
 
-/// A small, non-invasive status entry for zsir-editroom. It reflects the existing local MCP server and
+/// A small, non-invasive status entry for Tan Cut：探咔. It reflects the existing local MCP server and
 /// gives the user the address needed by the headless bridge without changing the editor layout.
 private struct ZsirBridgeSection: View {
     @ObservedObject var server: MCPServer
@@ -741,7 +741,7 @@ private struct ZsirBridgeSection: View {
                                 .foregroundStyle(Theme.text)
                         }
                     }
-                    Text(ui("其他应用可通过本机 MCP 连接剪辑时间线。","Local MCP bridge for the zsir-editroom timeline handoff."))
+                    Text(ui("其他应用可通过本机 MCP 连接剪辑时间线。","Local MCP bridge for the Tan Cut：探咔 timeline handoff."))
                         .font(.system(size: WorkspaceTokens.TypeSize.support))
                         .foregroundStyle(Theme.textDim)
                         .fixedSize(horizontal: false, vertical: true)
@@ -933,49 +933,45 @@ struct ZsirDoubaoSection: View {
     }
 }
 
-/// For AI apps without a Connect button: one prompt to paste into them, which they follow to connect and start.
 private struct OwnAgentRow: View {
     let enabled: Bool
-    @State private var copied = false
+    @State private var feedback: String?
+    @State private var failed = false
 
-    private var prompt: String {
-        let launcher = Bundle.main.executablePath ?? "/Applications/zsir-editroom.app/Contents/MacOS/zsir-editroom"
-        return """
-        Connect to zsir-editroom, the video editor on my Mac, and edit only through its MCP tools (never screenshots or clicks). \
-        Its MCP server runs as the command "\(launcher)" with the argument --mcp (stdio; it opens zsir-editroom when needed), \
-        or at \(MCPServer.endpoint) (Streamable HTTP) while zsir-editroom is open. Add it to your MCP settings as "zsir-editroom" \
-        (or use the entry if it's already there). Until its tools appear in a new session, call the address directly. \
-        Then call get_project and list_media, and follow the instructions zsir-editroom sends when you connect.
-        """
+    private func copy(_ client:AgentApp) {
+        do {
+            let prompt = try AgentConnect.shared.installationPrompt(for:client)
+            let board = NSPasteboard.general
+            board.clearContents()
+            guard board.setString(prompt, forType:.string) else { throw MCPToolError("Clipboard unavailable") }
+            failed = false
+            feedback = client == .chatgpt ? ui("已复制，粘贴到 Codex 即可。","Copied. Paste into Codex.") :
+                ui("已复制，粘贴到 Claude Code 即可。","Copied. Paste into Claude Code.")
+        } catch {
+            failed = true
+            feedback = ui("未能复制连接信息，请重试。","Couldn't copy connection details. Try again.")
+        }
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(ui("连接其他 AI 应用","Connect another AI app")).font(.system(size: WorkspaceTokens.TypeSize.control, weight: .semibold)).foregroundStyle(Theme.text)
-                Text(ui("复制以下提示词，粘贴到你的 AI 应用即可指导它连接并开始剪辑。","Using a different AI app? Copy this prompt and paste it in, and it connects itself and can start editing."))
-                    .font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing:12) {
+            VStack(alignment:.leading,spacing:3) {
+                Text(ui("用提示词连接","Connect with a prompt"))
+                    .font(.system(size:WorkspaceTokens.TypeSize.control,weight:.semibold))
+                Text(feedback ?? ui("选择要授权的应用，再粘贴提示词完成连接。","Choose an app to authorize, then paste the prompt there."))
+                    .font(.system(size:WorkspaceTokens.TypeSize.support))
+                    .foregroundStyle(failed ? Theme.accentLabel : Theme.textDim)
+                    .fixedSize(horizontal:false,vertical:true)
             }
-            Spacer(minLength: 12)
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(prompt, forType: .string)
-                copied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-            } label: {
-                // Always as wide as "Copy Prompt", so the note beside it doesn't rewrap when it says "Copied".
-                ZStack {
-                    Text(ui("复制提示词","Copy Prompt")).hidden()
-                    Text(copied ? ui("已复制","Copied") : ui("复制提示词","Copy Prompt"))
-                }
-            }
-            .controlSize(.small)
+            Spacer(minLength:8)
+            Menu(ui("复制提示词","Copy Prompt")) {
+                Button("Codex") { copy(.chatgpt) }
+                Button("Claude Code") { copy(.claudeCode) }
+            }.controlSize(.small).fixedSize()
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.4)
+        .background(RoundedRectangle(cornerRadius:9,style:.continuous).fill(Theme.field))
+        .disabled(!enabled).opacity(enabled ? 1 : 0.4)
     }
 }
 
@@ -999,7 +995,7 @@ private struct ToggleRow: View {
             Toggle(title, isOn: $isOn)
                 .toggleStyle(.switch)
                 .labelsHidden()
-                // Small, like the rest of Editroom's controls (the standard switch looks oversized here).
+                // Small, like the rest of Tan Cut：探咔's controls (the standard switch looks oversized here).
                 .controlSize(.small)
                 .tint(Theme.accent)
         }
@@ -1144,7 +1140,7 @@ private struct UpdateSettings: View {
                             .foregroundStyle(Theme.textDim)
                             .fixedSize(horizontal: false, vertical: true)
                         PillButton(title: ui("在 GitHub 查看版本","View GitHub Releases"), prominent: false) {
-                            NSWorkspace.shared.open(URL(string: "https://github.com/billzhuang6569/zsir-editroom/releases")!)
+                            NSWorkspace.shared.open(URL(string: "https://github.com/billzhuang6569/tancut/releases")!)
                         }
                     }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
                 }

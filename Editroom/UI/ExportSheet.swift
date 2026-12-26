@@ -100,7 +100,7 @@ struct ExportSheet: View {
         return VStack(spacing: 8) {
             row(ui("文件名","File name")) {
                 HStack(spacing: 0) {
-                    // The name takes the row and scrolls inside it; the extension Editroom adds stays pinned at the end.
+                    // The name takes the row and scrolls inside it; the extension Tan Cut：探咔 adds stays pinned at the end.
                     TextField("", text: $name)
                         .textFieldStyle(.plain)
                         .focused($nameFocused)
@@ -398,7 +398,7 @@ struct ExportSheet: View {
         name = clean
         let url = folder.appendingPathComponent(clean + "." + settings.fileExtension)
         if FileManager.default.fileExists(atPath: url.path) {
-            let alert = EditroomAlert()
+            let alert = TanCutAlert()
             alert.messageText = ui("替换“\(url.lastPathComponent)”?","Replace “\(url.lastPathComponent)”?")
             alert.informativeText = ui("存在同名文件，所在位置为 \(folder.lastPathComponent).","A file with that name already exists in \(folder.lastPathComponent).")
             alert.addButton(withTitle: ui("替换","Replace"))
@@ -421,7 +421,7 @@ struct ExportSheet: View {
             catch { failure = error.localizedDescription; return }
             let report = ZsirNLEExporters.plan(output, profile: .finalCutPro)
             if report.warningCount > 0 {
-                let alert = EditroomAlert()
+                let alert = TanCutAlert()
                 alert.messageText = ui("有 \(report.warningCount) 项交接差异","Handoff warnings (\(report.warningCount))")
                 let groups = Dictionary(grouping: report.issues.filter { $0.severity == .warning }, by: \.message)
                 alert.informativeText = groups.keys.sorted().map { ui("\($0)（\(groups[$0]?.count ?? 0) 处）","\($0) (\(groups[$0]?.count ?? 0))") }.joined(separator: "\n")

@@ -2,27 +2,27 @@
 # All fixtures are disposable local files. Only --a0 and --codex use the user's logged-in Codex.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46b9-63/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-72/Tan Cut.app}"
 if [[ $# -gt 0 ]]; then shift; fi
-BIN="$APP/Contents/MacOS/zsir-editroom"
+BIN="$APP/Contents/MacOS/tancut"
 FFMPEG="$APP/Contents/MacOS/ffmpeg"
 if ! command -v ffmpeg >/dev/null; then
   echo "The fixture generator needs a local ffmpeg with lavfi and libx264." >&2
   exit 2
 fi
 if [[ ! -x "$BIN" || ! -x "$FFMPEG" ]]; then
-  echo "Usage: bash scripts/check-46a.sh /path/to/zsir-editroom.app [--a0|--codex] [--ten]" >&2
+  echo "Usage: bash scripts/check-46a.sh /path/to/Tan Cut.app [--a0|--codex] [--ten]" >&2
   exit 2
 fi
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 codesign --verify --deep --strict "$APP"
 plutil -lint "$APP/Contents/Info.plist"
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" == "1.3.20-dev.46b9" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" == "1.3.27-dev.46c" ]]
 [[ -s "$APP/Contents/Resources/AppIcon.icns" && -s "$APP/Contents/Resources/Notices/FFmpeg-LGPL.md" ]]
-cmp "$ROOT/docs/agent-first/selection-v1.schema.json" "$APP/Contents/Resources/zsir-edit-master/selection-v1.schema.json"
+cmp "$ROOT/docs/agent-first/selection-v1.schema.json" "$APP/Contents/Resources/tancut-edit-master/selection-v1.schema.json"
 for name in SKILL.md interview.md studio.md selection-v1.schema.json; do
-  cmp "$ROOT/Editroom/Resources/zsir-edit-master/$name" "$APP/Contents/Resources/zsir-edit-master/$name"
+  cmp "$ROOT/Editroom/Resources/tancut-edit-master/$name" "$APP/Contents/Resources/tancut-edit-master/$name"
 done
 # No network, no writes to any real project or registration.
 ffmpeg -nostdin -loglevel error -f lavfi -i 'testsrc2=size=320x180:rate=30:duration=12' \

@@ -16,7 +16,7 @@ enum LocalSpeech {
     static let join = 0.45, keepBefore = 0.12, keepAfter = 0.2, shortest = 0.3
 
     /// The cut, for these shots (nil: every shot on the main picture track).
-    static func plan(project p: Project, only: Set<UUID>?, transcript: (UUID) -> Transcript?) -> LocalPointed.Outcome {
+    static func plan(project p: Project, only: Set<UUID>?, transcript: (UUID,Int32?) -> Transcript?) -> LocalPointed.Outcome {
         guard let track = p.videoTracks.first(where: { t in p.clips.contains { $0.trackID == t.id && $0.kind == .video } }) else {
             return LocalPointed.Outcome(said: "There are no video shots on the timeline.")
         }
@@ -28,7 +28,9 @@ enum LocalSpeech {
         var talking = 0, unheard = 0
         for c in shots {
             guard let id = c.assetID else { continue }
-            guard let t = transcript(id) else { unheard += 1; continue }
+            let linked = c.linkID.flatMap { link in p.clips.first { $0.kind == .audio && $0.linkID == link && $0.assetID == id } }
+            let stream = linked == nil ? p.asset(id)?.audioStreamID : linked?.audioStreamID
+            guard let t = transcript(id,stream) else { unheard += 1; continue }
             guard abs(c.speed - 1) < 1e-3, !c.isReversed else { continue }
             let s0 = c.sourceStart, s1 = c.sourceStart + c.duration
             let talk = t.speech(gap: join).filter { $0.end > s0 && $0.start < s1 }
@@ -49,7 +51,7 @@ enum LocalSpeech {
         }
         guard talking > 0 else {
             return LocalPointed.Outcome(said: unheard > 0
-                ? "Editroom is still listening to your clips. Try again in a moment."
+                ? "Tan Cut：探咔 is still listening to your clips. Try again in a moment."
                 : "Nobody talks in \(only == nil ? "the edit" : "those clips"), so there were no pauses to cut.")
         }
         guard !cuts.isEmpty else { return LocalPointed.Outcome(said: "The talking is already tight: no pauses long enough to cut.") }

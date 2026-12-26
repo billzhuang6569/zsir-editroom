@@ -1,23 +1,23 @@
-# zsir-editroom 开发计划
+# Tan Cut：探咔 开发计划
 
 状态：P0 已完成代码基线，P1 媒体理解已开始 · 2026-12-20
 
 ## 总目标
 
-在 Editroom 已有的 macOS 剪辑交互上，逐步加入 zsir 的素材理解、豆包转写、字幕、Agent、三家 NLE 交接和无损回套能力。
+在 Editroom 已有的 macOS 剪辑交互上，逐步加入素材理解、豆包转写、字幕、Agent、三家 NLE 交接和无损回套能力。
 
 ## 不变的基线
 
 - Editroom 现有窗口、时间线、预览、素材库、检查器、快捷键和剪辑手感优先保持。
 - 新功能通过现有面板、菜单、检查器、状态栏、导出流程和 MCP 接入口加入。
-- 每个阶段先通过原有 Editroom 回归，再验证 zsir 新能力。
+- 每个阶段先通过原有 Editroom 回归，再验证 Tan Cut 的新增能力。
 - 原始媒体只读，工程和交接文件可原子写入。
 
 ## P0 叉出和基线
 
 状态：代码基线完成，Mac Dev 直接构建已可用，完整 Xcode 和真实 Mac 验收待做
 
-- [x] 创建 `billzhuang6569/zsir-editroom` fork
+- [x] 创建 `billzhuang6569/tancut` fork
 - [x] 克隆 fork 并配置 `upstream` 远端
 - [x] 建立 `codex/p0-foundation` 分支
 - [x] 修改应用名、bundle ID、项目 UTI 和更新源
@@ -26,7 +26,7 @@
 - [x] 添加非侵入式 zsir MCP 状态卡
 - [x] 添加 `.room` 旁路 `.zsir.json` sidecar 的版本化模型和自检
 - [x] 为 zsir sidecar 建立稳定 ID、确定性 JSON、帧率校验和保存接入
-- [x] 用 `scripts/build-mac-dev.sh` 生成可启动的 ad-hoc `build/mac-dev/zsir-editroom.app`，完成 Swift 5 全源码类型检查和 selftest
+- [x] 用 `scripts/build-mac-dev.sh` 生成可启动的 ad-hoc `build/mac-dev/Tan Cut.app`，完成 Swift 5 全源码类型检查和 selftest
 - [ ] 在完整 Xcode 上运行 Debug 构建和上游自检
 - [ ] 在真实 Mac 上确认窗口、文件关联、MCP、打开保存和恢复
 
@@ -51,7 +51,7 @@
 - [x] 建立豆包录音文件识别 2.0 的 Keychain、提交/轮询和词级响应解析合同
 - [x] 增加只读 `transcribe_doubao` MCP 调用，返回句段和词级时间
 - [x] 增加 `submit_doubao` / `poll_doubao`，长录音不再占用单次 MCP 调用数小时
-- [x] `transcribe_doubao` / `poll_doubao` 传入 `asset_id` 时，将词级结果安装到 Editroom 字幕和搜索共用缓存
+- [x] `transcribe_doubao` / `poll_doubao` 传入 `asset_id` 时，将词级结果安装到 Tan Cut 字幕和搜索共用缓存
 - [x] 为本地媒体补充临时 WAV 和用户自有 HTTPS 安全上传桥接，接入真实 API 的实机验收仍待目标 Mac 配置桥接后完成
 - [x] 建立整数毫秒字幕 cue、SRT、ASS 和透明 ProRes 4444 manifest 的确定性导出合同
 - [x] 增加本机 AVAssetWriter ProRes 4444 Alpha 渲染器和原子输出

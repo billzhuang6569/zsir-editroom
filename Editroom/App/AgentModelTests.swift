@@ -70,7 +70,7 @@ extension SelfTest {
             // An unexpected shell, extra server or unauthorised callback must
             // never gain access to the project.
             let unsafe = root.appendingPathComponent("unsafe")
-            try modelPeer.replacingOccurrences(of:"['mcp__editroom__get_context']",with:"['Bash','mcp__editroom__get_context']")
+            try modelPeer.replacingOccurrences(of:"['mcp__tancut__get_context']",with:"['Bash','mcp__tancut__get_context']")
                 .write(to:unsafe,atomically:true,encoding:.utf8)
             try disk.setAttributes([.posixPermissions:0o700],ofItemAtPath:unsafe.path)
             var touched = false, refused = false
@@ -97,7 +97,7 @@ extension SelfTest {
     def success(request,**data):
         send(type="control_response",response=dict(subtype="success",request_id=request["request_id"],response=data))
     def mcp(i,method,**data):
-        send(type="control_request",request_id=str(i),request=dict(subtype="mcp_message",server_name="editroom",
+        send(type="control_request",request_id=str(i),request=dict(subtype="mcp_message",server_name="tancut",
             message=dict(id=i,jsonrpc="2.0",method=method,params=data)))
         return read()["response"]["response"]["mcp_response"]["result"]
     hello=read()
@@ -119,6 +119,7 @@ extension SelfTest {
                 turn=str(n)
                 request=read()
                 assert request["method"]=="turn/start" and request["params"]["model"]==model
+                assert "effort" not in request["params"]
                 ack(request,turn={"id":turn})
                 p=dict(threadId="fixture",turnId=turn)
                 send(id=turn,method="item/tool/call",params=dict(**p,tool="get_context",callId=turn,arguments={}))
@@ -131,7 +132,7 @@ extension SelfTest {
         assert hello["request"]["subtype"]=="initialize"
         assert mcp(1,"initialize",protocolVersion="test")["protocolVersion"]=="test"
         spec=mcp(2,"tools/list")
-        assert "get_context" in {x["name"] for x in spec["tools"]}
+        assert {"get_context","show_agent_lane","prepare_edit","suggest_next","respond_to_plan","inspect_audio","inspect_coverage","propose_caption_repair"} <= {x["name"] for x in spec["tools"] if x["description"]}
         success(hello,models=[dict(value=m,displayName=m.title()) for m in ["default","first","first","second"]])
         for n,model in enumerate(["first","second",None]):
             request=read()
@@ -140,7 +141,7 @@ extension SelfTest {
             user=read()
             assert user["type"]=="user"
             send(type="system",subtype="init",session_id="test-claude",model=model or "first",
-                 tools=['mcp__editroom__get_context'],mcp_servers=[dict(name="editroom",status="connected")])
+                 tools=['mcp__tancut__get_context'],mcp_servers=[dict(name="tancut",status="connected")])
             assert mcp(3,"tools/call",name="search_segments",arguments={})["isError"]
             assert not mcp(4,"tools/call",name="get_context",arguments={})["isError"]
             assert mcp(4,"tools/call",name="get_context",arguments={})["isError"]

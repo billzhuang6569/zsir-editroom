@@ -8,7 +8,7 @@ struct SpeechSettingsFile {
         if CommandLine.arguments.contains("--selftest") {
             return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         }
-        return URL.applicationSupportDirectory.appending(path:"zsir-editroom/Speech")
+        return TanCut.supportDirectory().appendingPathComponent("Speech",isDirectory:true)
     }()
     let directory: URL
     let name: String

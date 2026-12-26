@@ -26,7 +26,7 @@
 
 /* Begin PBXFileReference section */
 		CA0000000000000000000101 /* ffmpeg */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.executable"; path = Vendor/ffmpeg/ffmpeg; sourceTree = SOURCE_ROOT; };
-		CA0000000000000000000001 /* zsir-editroom.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "zsir-editroom.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		CA0000000000000000000001 /* Tan Cut.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Tan Cut.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -60,7 +60,7 @@
 		CA0000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				CA0000000000000000000001 /* zsir-editroom.app */,
+				CA0000000000000000000001 /* Tan Cut.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -70,7 +70,7 @@
 /* Begin PBXNativeTarget section */
 		CA0000000000000000000006 /* Editroom */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = CA000000000000000000000C /* Build configuration list for PBXNativeTarget "zsir-editroom" */;
+			buildConfigurationList = CA000000000000000000000C /* Build configuration list for PBXNativeTarget "tancut" */;
 			buildPhases = (
 				CA0000000000000000000007 /* Sources */,
 				CA0000000000000000000003 /* Frameworks */,
@@ -84,9 +84,9 @@
 			fileSystemSynchronizedGroups = (
 				CA0000000000000000000002 /* Editroom */,
 			);
-			name = zsir-editroom;
-			productName = zsir-editroom;
-			productReference = CA0000000000000000000001 /* zsir-editroom.app */;
+			name = tancut;
+			productName = tancut;
+			productReference = CA0000000000000000000001 /* Tan Cut.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -104,7 +104,7 @@
 					};
 				};
 			};
-			buildConfigurationList = CA000000000000000000000B /* Build configuration list for PBXProject "zsir-editroom" */;
+			buildConfigurationList = CA000000000000000000000B /* Build configuration list for PBXProject "tancut" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -212,7 +212,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = zsir-editroom;
+				INFOPLIST_KEY_CFBundleDisplayName = "Tan Cut：探咔";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -220,9 +220,10 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.3.12;
-				PRODUCT_BUNDLE_IDENTIFIER = com.billzhuang.zsir.editroom;
-				PRODUCT_MODULE_NAME = zsir_editroom;
-				PRODUCT_NAME = zsir-editroom;
+				PRODUCT_BUNDLE_IDENTIFIER = com.billzhuang.tancut;
+				PRODUCT_MODULE_NAME = tancut;
+				PRODUCT_NAME = "Tan Cut";
+				EXECUTABLE_NAME = tancut;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 			};
@@ -242,7 +243,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = zsir-editroom;
+				INFOPLIST_KEY_CFBundleDisplayName = "Tan Cut：探咔";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -250,9 +251,10 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.3.12;
-				PRODUCT_BUNDLE_IDENTIFIER = com.billzhuang.zsir.editroom;
-				PRODUCT_MODULE_NAME = zsir_editroom;
-				PRODUCT_NAME = zsir-editroom;
+				PRODUCT_BUNDLE_IDENTIFIER = com.billzhuang.tancut;
+				PRODUCT_MODULE_NAME = tancut;
+				PRODUCT_NAME = "Tan Cut";
+				EXECUTABLE_NAME = tancut;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 			};
@@ -261,7 +263,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		CA000000000000000000000B /* Build configuration list for PBXProject "zsir-editroom" */ = {
+		CA000000000000000000000B /* Build configuration list for PBXProject "tancut" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				CA000000000000000000000D /* Debug */,
@@ -270,7 +272,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		CA000000000000000000000C /* Build configuration list for PBXNativeTarget "zsir-editroom" */ = {
+		CA000000000000000000000C /* Build configuration list for PBXNativeTarget "tancut" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				CA000000000000000000000F /* Debug */,

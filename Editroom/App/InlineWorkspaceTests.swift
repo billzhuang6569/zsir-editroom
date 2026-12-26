@@ -286,11 +286,11 @@ extension SelfTest {
         let catalog = AgentReplyCatalog(on:m,context:context,prompt:prompt)
         let body = """
         **原素材**，可以调整入点和出点。
-        ~~~editroom
+        ~~~tancut
         {"kind":"source","ref":"s1","startMs":1000,"endMs":6000,"layers":["video","audio","captions"]}
         ~~~
         时间线里的 **同一段**，两边保留了上下文。
-        ~~~editroom
+        ~~~tancut
         {"kind":"timeline","startMs":2000,"endMs":5000}
         ~~~
         """
@@ -305,12 +305,12 @@ extension SelfTest {
             #"{"kind":"timeline","startMs":1,"endMs":99999999}"#,
             #"{"kind":"caption","ref":"c1","after":"篡改"}"#,
             #"{"kind":"execute","url":"file:///unknown"}"#] {
-            let rejected = catalog.parse("~~~editroom\n\(payload)\n~~~")
+            let rejected = catalog.parse("~~~tancut\n\(payload)\n~~~")
             try verifyStudio(rejected.compactMap(\.component).isEmpty && rejected.first?.text?.contains(payload) == false,
                              "untrusted response cannot edit or leak raw payload")
         }
         for layer in ["audio","video"] {
-            let single = "~~~editroom\n{\"kind\":\"source\",\"ref\":\"s1\",\"startMs\":1000,\"endMs\":4000,\"layers\":[\"\(layer)\"]}\n~~~"
+            let single = "~~~tancut\n{\"kind\":\"source\",\"ref\":\"s1\",\"startMs\":1000,\"endMs\":4000,\"layers\":[\"\(layer)\"]}\n~~~"
             guard let component = catalog.parse(single).first?.component else { throw MCPToolError("single-layer preview") }
             let state = AgentRangeState(component,on:m)
             state.append(on:m)
@@ -381,7 +381,7 @@ extension SelfTest {
         }
         m.seek(to:0.6)
         let correction = AgentReplyCatalog(on:m,context:context,prompt:"时间线字幕校对建议")
-        guard let card = correction.parse("~~~editroom\n{\"kind\":\"caption\",\"ref\":\"c1\",\"after\":\"这次体验飞书工作\"}\n~~~").first?.component,
+        guard let card = correction.parse("~~~tancut\n{\"kind\":\"caption\",\"ref\":\"c1\",\"after\":\"这次体验飞书工作\"}\n~~~").first?.component,
               case .caption(nil,_,_) = card.body else { throw MCPToolError("No timeline correction") }
         try verifyStudio(m.project == original && card.accept(on:m) && !card.accept(on:m) &&
                          m.inspectorRows(id).first?.text.contains("飞书") == true,"review before apply, one source write and stale card blocked")

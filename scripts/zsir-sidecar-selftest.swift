@@ -46,14 +46,14 @@ private struct SidecarSelfTest {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var invalidSchema = String(data: try encoder.encode(sidecar), encoding: .utf8)!
-        invalidSchema = invalidSchema.replacingOccurrences(of: "\"schema\":\"zsir-editroom/sidecar\"", with: "\"schema\":\"wrong\"")
+        invalidSchema = invalidSchema.replacingOccurrences(of: "\"schema\":\"tancut/sidecar\"", with: "\"schema\":\"wrong\"")
         try invalidSchema.data(using: .utf8)!.write(to: sidecarURL)
         do {
             _ = try ZsirSidecarStore.read(from: sidecarURL)
             check(false, "invalid schema rejected")
         } catch ZsirSidecarError.invalidSchema { }
 
-        let invalidRate = invalidSchema.replacingOccurrences(of: "\"schema\":\"wrong\"", with: "\"schema\":\"zsir-editroom/sidecar\"")
+        let invalidRate = invalidSchema.replacingOccurrences(of: "\"schema\":\"wrong\"", with: "\"schema\":\"tancut/sidecar\"")
             .replacingOccurrences(of: "\"numerator\":30000", with: "\"numerator\":0")
         try invalidRate.data(using: .utf8)!.write(to: sidecarURL)
         do {
