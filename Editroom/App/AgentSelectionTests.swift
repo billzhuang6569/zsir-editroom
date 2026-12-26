@@ -120,6 +120,10 @@ extension SelfTest {
         defer { Transcripts.shared.forget(url); try? files.removeItem(at:saved) }
         Transcripts.shared.install(agentTranscript,for:url)
         try agentListContract()
+        if CommandLine.arguments.contains("--followup68") && CommandLine.arguments.contains("--codex") {
+            try await checkFollowUpScope(url,live:true)
+            return
+        }
         if CommandLine.arguments.contains("--agent-ui") {
             try await checkAgentWindow(url,dir:dir)
             return
@@ -217,6 +221,61 @@ extension SelfTest {
         session.reset()
         try verifyStudio(source.agentMarkRects(source:asset,width:600,x:{ CGFloat($0) * 10 }).isEmpty, "clear conversation removes highlights")
         try await checkDraftPlacement(url)
+        try await checkFollowUpScope(url)
+    }
+
+    private static func checkFollowUpScope(_ url:URL,live:Bool = false) async throws {
+        let m = try await interviewFixture(url,transcript:agentTranscript)
+        defer { m.stopInterviewPreview(); m.forgetSlot() }
+        let asset = m.project.assets[0].id, s = m.interview
+        m.mediaSelection = [asset]
+        let e = try m.interviewEvidence(scope:.asset(asset))
+        let quote = try e.candidate("c2")
+        try s.present([quote],in:e,prompt:"剪一版")
+        try s.appendCandidate(quote,on:m)
+        guard let draft = s.draft, let list = s.board else { throw AgentBoard.stale }
+        m.mediaSelection = []
+        let original = m.project
+        let implicit = try s.scope(on:m)
+        try verifyStudio(implicit == .asset(asset),"clearing the bin selection keeps the source draft in context")
+        m.split(clip:original.clips[0].id,at:21)
+        m.selection = []
+        let edited = m.project
+        try verifyStudio(original != edited && (try? m.validateCutStamp(e.stamp)) == nil,"manual timeline split expires old permissions")
+        if live {
+            defer { s.dialog.close() }
+            try await s.submit("只找出夸赞语音理解特别准确的那句话，给我一个片段。",on:m)
+            let identity = s.dialog.identity
+            try verifyStudio(identity != nil && s.board?.rows.first?.text.contains("语音理解") == true &&
+                             s.board?.source == asset && m.project == edited,"Codex continues a source draft after splitting the timeline")
+            m.selection = [edited.clips[0].id]
+            let captured = AgentTurnContext(m)
+            m.selection = []
+            try await s.submit("在这段时间线里，只找出夸赞总结功能的那句话，给我一个片段。",on:m,snapshot:captured)
+            try verifyStudio(s.dialog.identity == identity && s.dialog.launches == 1 && s.dialog.completed == 2 &&
+                             s.board?.rows.first?.text.contains("总结功能") == true && s.board?.source == nil &&
+                             s.draft == nil && m.project == edited && m.mediaSelection.isEmpty,
+                             "Codex switches to timeline in the same thread without a bin selection or write")
+            return
+        }
+        let fresh = try m.interviewEvidence(scope:s.scope(on:m))
+        s.refreshDraftForConversation(fresh,on:m)
+        try verifyStudio(s.draft?.id == draft.id && s.draft?.evidence.stamp == m.cutStamp &&
+                         s.board?.order == list.order && !s.canApply && m.project == edited,
+                         "a follow-up keeps unchanged source cuts without renewing approval")
+        let context = AgentTurnContext(m)
+        m.selection = [edited.clips[0].id]
+        try verifyStudio(try context.selection.get() == .asset(asset),"the submitted scope survives a later click")
+        let selected = try s.scope(on:m)
+        guard case .range = selected else { throw MCPToolError("Explicit timeline range lost") }
+        let next = try m.interviewEvidence(scope:selected)
+        let independent = s.conversationBase(in:next)
+        try verifyStudio(independent == nil && s.draft != nil && m.project == edited,
+                         "new timeline selection can start a clean turn without deleting the old answer")
+        s.beginMessage("从时间线找一句",context:AgentTurnContext(m))
+        try s.present([next.candidate("c1")],in:next)
+        try verifyStudio(s.history.last?.delivery?.isDraft == true && s.draft == nil && s.board?.evidence.scope == selected &&
+                         !s.canApply && m.project == edited,"new picks archive the old draft and never authorize a stale edit")
     }
 
     private static func checkDraftPlacement(_ movie:URL) async throws {

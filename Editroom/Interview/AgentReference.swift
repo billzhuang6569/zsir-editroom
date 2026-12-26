@@ -157,6 +157,7 @@ struct AgentReferenceCatalog {
 /// always the edit cursor, including while the source viewer is skimming.
 struct AgentTurnContext {
     let stamp:CutStamp
+    let selection:Result<InterviewScope,Error>
     let timeline:String
     let fps:Double
     let duration:Double
@@ -166,6 +167,7 @@ struct AgentTurnContext {
     var frame:Int { Int((playhead*fps).rounded()) }
     @MainActor init(_ editor:EditorModel, references:[AgentReference] = []) {
         stamp = editor.cutStamp
+        selection = Result { try editor.interview.scope(on:editor) }
         timeline = editor.timelineTitle
         fps = editor.project.fps
         duration = editor.project.duration

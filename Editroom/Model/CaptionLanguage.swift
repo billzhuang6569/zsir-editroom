@@ -42,9 +42,28 @@ enum CaptionLanguage {
         let question:Bool
         let classifier:Bool
         let unfinished:Bool
+        let predicateStart:Bool
+        let phraseStart:Bool
+        let continuation:Bool
         init(_ words:[Transcript.Word],_ at:Int) {
-            let left = CaptionLanguage.screen(words[max(0,at-4)..<at].map(\.text).joined())
+            let left = CaptionLanguage.screen(words[max(0,at-5)..<at].map(\.text).joined())
             let right = CaptionLanguage.screen(words[at..<min(at+4,words.count)].map(\.text).joined())
+            // A discourse marker is usually the start of a thought. In contrast
+            // a modal, conjunction or polite request should travel with its object.
+            phraseStart = ["比如","其实","也就是","以及","包括","对于","如果","也可以","去做","就说","咱们","咱这","那我们","就我们",
+                           "或者说","是不是","会不会","有哪些","哪些是","在日常","另外","那像","对大多数","然后",
+                           "那就","那也要","就是","的确","这次","那我","去搭建","有大量","在我的","就可以","在工作","去选择","有很多"].contains(where:right.hasPrefix)
+            continuation = (left.hasSuffix("要") && ["去","把","让","做","给","用"].contains(where:right.hasPrefix)) ||
+                ["可能","应该","已经","不够","或者说","大多数","大部分","对于","按照","还在","很多","更好","更偏",
+                            "根据","使用了","加入了","所有","需要","非常","这是","特别","是否","是不是","会不会","越来越",
+                            "相对","日常","仍然","依然","哪些","想要","可以","其实","如果","例如","相比","主要","偏向于","大概","适配了"].contains(where:left.hasSuffix) ||
+                (left.last.map { "和或请更把将还偏仍在跟与及而那也".contains($0) } == true ||
+                 (left.hasSuffix("会") && !["机会","社会","会议","体会","开会","大会","学会"].contains(where:left.hasSuffix))) ||
+                ["来说","而言","的话","方面","一点","一些的","当中","之间","以后","之后","之前"].contains(where:right.hasPrefix)
+            // Keep a verb with its short object and an adverb with its adjective.
+            predicateStart = ["好处是","原因是","问题是","关键是","优势是","意思是","结果是"].contains(where:left.hasSuffix) ||
+                (["可以","能够","需要","会让","确实","特别","偏向","非常","我","你","您","他","她","帮我们","帮你们"].contains(where:right.hasPrefix) &&
+                 !["不","没","也","就","都","很","还","才","的"].contains(where:left.hasSuffix))
             let open = ["还在","正在","这些","那些","这个","那个","每个","每一","包括","这么","那么","一些","一样的","比如","例如","关于",
                         "一种","一位","一件","一条","一个","几个","一项","两种","这一","那一","非常","主要是","没有","需要把","不能","不要","为了"]
             let classifiers = ["这种","那种","各个","对于","的问题是","它的","我们的","他们的","我的","你的","自己的"]
@@ -59,8 +78,8 @@ enum CaptionLanguage {
             // A hesitation after a conjunction is part of the next phrase.
             let stem = String(left.reversed().drop(while:{ "啊呃嗯呢".contains($0) }).reversed())
             unfinished = ["以及","并且","或者","还有","对于","因为","所以","如果","它其实","自己去","属于","它有","就是","我们的","一个","一些","使用","看起来","很多的","方便","更多偏"].contains(where:stem.hasSuffix) ||
-                stem.last.map({ "在跟把给向与被及从让持像很".contains($0) }) == true
-            let pronoun = ["我们","你们","他们","它们","这个","这些","他","我","你","它","您","她"].contains(where:left.hasSuffix)
+                stem.last.map({ "在跟把给向与被及从让持像很帮偏替将".contains($0) }) == true
+            let pronoun = ["我们","你们","他们","它们","这个","这些","他","我","你","它","您","她","咱","咱们"].contains(where:left.hasSuffix)
             depends = classifier || open.contains(where:left.hasSuffix) || classifiers.contains(where:left.hasSuffix) ||
                 closers.contains(where:right.hasPrefix) || modifiers.contains(where:left.hasSuffix) ||
                 ["解决","接触","调用","涉及"].contains(where:left.hasSuffix) && right.hasPrefix("到") ||
@@ -80,6 +99,40 @@ enum CaptionLanguage {
     static func protectedTerms(_ text:String) -> [String] {
         let ns = text as NSString
         return expression.matches(in:text,range:NSRange(location:0,length:ns.length)).map { ns.substring(with:$0.range) }
+    }
+
+    static let constructions = ["是不是","可不可以","能不能","会不会","不一定","大多数","也就是说","越来越","或者说","要不要","大部分","不需要","有没有","可不可能"]
+    /// Shared constraints for the renderer and optional review. Offsets refer to ASR tokens.
+    static func safeSeams(_ words:[String], terms:[String] = []) -> Set<Int> {
+        guard words.count > 1 else { return [] }
+        var text = "", starts = [Int]()
+        for i in words.indices {
+            if i > 0 && CaptionText.needsSpace(between:words[i-1],and:words[i]) { text += " " }
+            starts.append(text.utf16.count)
+            text += words[i]
+        }
+        let ns = text as NSString
+        var allowed = Set(words.indices.dropFirst())
+        func protect(_ range:NSRange) {
+            allowed = allowed.filter { starts[$0] <= range.location || starts[$0] >= NSMaxRange(range) }
+        }
+        let tokenizer = NLTokenizer(unit:.word)
+        tokenizer.string = text
+        tokenizer.enumerateTokens(in:text.startIndex..<text.endIndex) { range,_ in
+            protect(NSRange(range,in:text))
+            return true
+        }
+        for match in expression.matches(in:text,range:NSRange(location:0,length:ns.length)) { protect(match.range) }
+        for name in CaptionReference.builtins + constructions + terms where name.count > 1 {
+            var pos = 0
+            while pos < ns.length {
+                let r = ns.range(of:name,options:.caseInsensitive,range:NSRange(location:pos,length:ns.length-pos))
+                if r.location == NSNotFound || r.length == 0 { break }
+                protect(r)
+                pos = NSMaxRange(r)
+            }
+        }
+        return allowed
     }
 
     static func tokenized(_ input:[Transcript.Word]) -> [Transcript.Word] {
@@ -148,7 +201,7 @@ struct CaptionReference: Equatable {
     /// ordinary Mandarin words. Prefer recurring adjacent phrases with a noun
     /// at the start and varied context. Speech can also have verb compounds:
     /// those are weak line-break hints only, never terms to send or apply.
-    fileprivate static func recurringTerms(_ text:String, spoken:Bool = false) -> [String] {
+    static func recurringTerms(_ text:String, spoken:Bool = false) -> [String] {
         guard text.count >= 32,CaptionLanguage.chinese(text) else { return [] }
         let tagger = NLTagger(tagSchemes:[.lexicalClass])
         tagger.string = text
@@ -339,7 +392,7 @@ struct CaptionReference: Equatable {
                     length = 0;clauseLength = 0;zh = false
                     continue
                 }
-                if joint.unfinished || joint.depends || (joint.weak && !joint.launch && pause < 0.83) { continue }
+                if joint.unfinished || joint.continuation || joint.depends || (joint.weak && !joint.launch && pause < 0.83) { continue }
                 // Continuous interviews often have no empty frames between
                 // clauses. Use discourse cues, never a fixed character cut.
                 if clauseLength >= 9 && !joint.weak && (joint.transition || (joint.launch && length >= 37)) {
@@ -374,7 +427,12 @@ enum SpeechSegmentation {
     private static let pairedEnglish = try! NSRegularExpression(pattern:#"(?i)(?<![a-z])[a-z]{2,12} (?:and|or|vs) [a-z]{2,12}(?![a-z])"#)
     static func make(_ input:[Transcript.Word],reference:CaptionReference,style:CaptionStyle,
                      size:CGSize) -> [SpeechCue] {
-        let w = reference.prepare(input)
+        layout(reference.prepare(input),reference:reference,style:style,size:size)
+    }
+
+    /// Already aligned words must not pass through spelling or time normalization twice.
+    static func layout(_ w:[Transcript.Word], reference:CaptionReference, style:CaptionStyle,
+                       size:CGSize) -> [SpeechCue] {
         guard !w.isEmpty else { return [] }
         let n = w.count
         let han = w.map { CaptionLanguage.chinese($0.text) }
@@ -438,7 +496,7 @@ enum SpeechSegmentation {
         let recurring = usage.filter { $0.value >= 3 }.sorted { a,b in
             a.value != b.value ? a.value > b.value : a.key < b.key
         }.prefix(32).map(\.key)
-        let exact = Set(reference.terms + CaptionReference.builtins)
+        let exact = Set(reference.terms + CaptionReference.builtins + CaptionLanguage.constructions)
         for match in pairedEnglish.matches(in:text,range:NSRange(location:0,length:source.length)) { protect(match.range,true) }
         for term in exact.union(recurring).union(phrases) {
             let value = term.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -461,6 +519,36 @@ enum SpeechSegmentation {
             let t = han[i] ? CaptionLanguage.screen(w[i].text) : w[i].text
             return Double((t as NSString).size(withAttributes:attributes).width / max(1,limit))
         }
+        // Prefer preserving noun compounds and introducing a new subject at a
+        // clause boundary. System tags are hints, not edits to the transcript.
+        var syntax = [Int:Double]()
+        let positions = Dictionary(starts.enumerated().map { ($1,$0) },uniquingKeysWith:{ a,_ in a })
+        let grammar = NLTagger(tagSchemes:[.lexicalClass])
+        grammar.string = text
+        var lastTag:NLTag?, lastEnd = 0
+        grammar.enumerateTags(in:text.startIndex..<text.endIndex,unit:.word,scheme:.lexicalClass) { tag,range in
+            let r = NSRange(range,in:text)
+            defer { lastTag = tag; lastEnd = NSMaxRange(r) }
+            guard let pos = positions[r.location],pos > 0,r.location == lastEnd,han[pos] else { return true }
+            if tag == .noun && (lastTag == .noun || lastTag == .adjective) { syntax[pos] = 9 }
+            if tag == .pronoun && lastTag == .noun { syntax[pos] = -2 }
+            if tag == .adjective && lastTag == .adverb { syntax[pos] = 8 }
+            if tag == .pronoun && lastTag == .verb && text[range].count > 1 { syntax[pos] = 4 }
+            return true
+        }
+        // A repeated two-character name may be tokenized as two isolated words.
+        // Only raise the cost when the same pair occurs in varied contexts.
+        var pairs = [String:[Int]]()
+        for i in 1..<n where han[i-1] && han[i] && w[i-1].text.count == 1 && w[i].text.count == 1 {
+            pairs[w[i-1].text+w[i].text,default:[]].append(i)
+        }
+        for indices in pairs.values where indices.count >= 3 {
+            let before = Set(indices.compactMap { $0 > 1 ? w[$0-2].text : nil })
+            let after = Set(indices.compactMap { $0+1 < n ? w[$0+1].text : nil })
+            if before.count > 1 && after.count > 1 {
+                for i in indices where syntax[i] == nil && !CaptionText.badChineseBoundary(after:w[i-1].text,before:w[i].text) { syntax[i] = 5 }
+            }
+        }
         var hard = Set<Int>()
         var border = Array(repeating:0.0,count:n+1)
         for i in 1..<n {
@@ -469,22 +557,55 @@ enum SpeechSegmentation {
             if protected.contains(i) { continue }
             let sentence = CaptionText.endsSentence(a.text), clause = CaptionText.endsClause(a.text)
             if sentence { border[i] = -8 }
-            else if clause { border[i] = -4.6 }
+            else if clause { border[i] = -4.8 }
             else if gap >= 0.7 { border[i] = -6 }
             else if gap >= 0.3 { border[i] = -3 }
             if han[i-1] || han[i] {
                 let joint = CaptionLanguage.Joint(w,i)
                 if joint.classifier && !sentence && !clause { protected.insert(i);continue }
                 if !sentence && joint.unfinished { border[i] += 18 }
+                if !sentence && !clause {
+                    if joint.continuation { border[i] += 28 }
+                    if joint.phraseStart && !joint.unfinished && !joint.continuation {
+                        border[i] -= joint.launch ? 1.0 : 3.6
+                    }
+                }
                 if joint.depends && !sentence && !clause { border[i] += 32 }
                 else if !sentence && !clause && joint.weak { border[i] += 17 }
+                if joint.predicateStart && !joint.continuation && !joint.depends && !joint.unfinished && !sentence && !clause {
+                    border[i] = min(border[i], -2.8)
+                }
+
                 if joint.launch && !joint.depends && !sentence && !clause { border[i] -= 3.2 }
+                if !sentence && !clause {
+                    let right = CaptionLanguage.screen(w[i..<min(n,i+4)].map(\.text).joined())
+                    if right.hasPrefix("和") && !soft.contains(i) { border[i] -= 3 }
+                    if ["哪些是","也就是说","在我的","还有什么","会不会","可不可以","我们可以","在工作","有很多","那我们"].contains(where:right.hasPrefix) { border[i] -= 4 }
+                    if ["啊","呃","嗯"].contains(where:right.hasPrefix) { border[i] += 2 }
+                    if right.hasPrefix("啊那") { border[i] -= 5 }
+                    if a.text.count == 1 && b.text == a.text && b.text != "等" { border[i] += 8 }
+                    if right.hasPrefix("就是") && !joint.depends && !joint.continuation && !right.hasPrefix("就是呃") { border[i] -= 3 }
+                    if right.hasPrefix("等等") { border[i] += 6 }
+                    if ["所以","但是","然而","去解决","去完成"].contains(where:right.hasPrefix) { border[i] -= 5 }
+                    if right.hasPrefix("不需要") { border[i] -= 5 }
+                    if right.hasPrefix("那些") || right.hasPrefix("这些") { border[i] -= 4 }
+                    if ["那我","像刚","那就","这类","这种","是不是","可以用"].contains(where:right.hasPrefix) {
+                        border[i] -= 5
+                    }
+                    // Relative clauses and repeated questions may end in 的.
+                    // A fresh subject after it outweighs the weak particle rule.
+                    if a.text.hasSuffix("的") && ["哪些是","哪些不","哪些可","哪些能","以及","然后","但是"].contains(where:right.hasPrefix) {
+                        border[i] = -9
+                    }
+                    if ["大多数","有一些","这个","那种","一种","一个","一段"].contains(where:right.hasPrefix) { border[i] -= 2 }
+                }
                 if !sentence && !clause && ["呃","啊","嗯"].contains(CaptionLanguage.screen(a.text)) { border[i] += 5 }
                 if sentence && (joint.answer || ["呃","啊","嗯"].contains(CaptionLanguage.screen(b.text))) { border[i] -= 3 }
                 if sentence && joint.answer && gap < 0.2 { border[i] -= 3 }
                 if !sentence && !clause {
-                    if repeated.contains(i) { border[i] += 38 }
-                    else if soft.contains(i), CaptionLanguage.chinese(a.text+b.text) { border[i] += 18 }
+                    border[i] += syntax[i] ?? 0
+                    if repeated.contains(i) { border[i] += 42 }
+                    else if soft.contains(i), CaptionLanguage.chinese(a.text+b.text) { border[i] += 46 }
                 }
             }
             if !han[i-1] && !han[i] && soft.contains(i) && !sentence && !clause { border[i] += 24 }
@@ -504,13 +625,20 @@ enum SpeechSegmentation {
                 if j+1 < end {
                     if hard.contains(j+1) { break }
                     if CaptionText.proseSpace(w[j].text,w[j+1].text) { width += 0.017 }
-                    if border[j+1] < 0 { inside += -border[j+1] * 0.59 }
+                    if border[j+1] < 0 {
+                        inside += -border[j+1] * 0.59
+                        if han[j] && CaptionText.endsSentence(w[j].text) { inside += 4 }
+                    }
                 }
                 let length = w[end-1].end-w[j].start
                 if !cost[j].isFinite { continue }
                 var score = 5.4 + inside + border[end]
                 score += pow(max(0,width-1),2)*(zh ? 132 : 43) + max(0,width-1.88)*80
-                if zh { score += max(0,width-1)*17 }
+                if zh {
+                    score += max(0,width-1)*20 + pow(max(0,width-0.92),2)*14
+                    // Avoid a full first row followed by a four-character tail.
+                    if j > 0 || end < n { score += pow(max(0,0.62-width),2)*28 }
+                }
                 score += pow(max(0,length-5.3),2)*9
                 let reading = Double(letters)/(zh ? 9 : 17)
                 score += pow(max(0,reading-max(1,length)),2)*1.2

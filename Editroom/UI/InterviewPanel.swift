@@ -439,7 +439,7 @@ struct InterviewPanel: View {
                 }.frame(minHeight:26)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .disabled(session.busy || session.draft != nil)
+            .disabled(session.busy)
             .accessibilityLabel(ui("选材范围","Selection scope"))
             .help(ui("选材范围。字幕识别使用当前时间线混音。","Scope for finding selects. Captions use the timeline mix."))
             if session.references.isEmpty, !session.wholeTimeline, let range = marked, !compact {
@@ -603,7 +603,7 @@ struct InterviewPanel: View {
                     .frame(height:max(compact ? 24:34,min(compact ? 48:102,composerHeight)))
             }
             HStack(spacing:5) {
-                IconButton(symbol:"at",size:26,help:ui("引用时间线片段或素材","Mention clips or media")) { modelsOpen = false; composing = true; mentions.open() }
+                IconButton(symbol:"at",size:26,help:ui("引用时间线片段或素材","Mention clips or media")) { modelsOpen = false; mentions.open() }
                     .background(MagicAnchor(key:"agent.mention"))
                 IconButton(symbol:"paperclip",size:26,help:ui("参考文本 · 仅供识别","Attach a reference for transcription")) { mentions.close(); attach("") }
                     .disabled(session.busy)
@@ -665,7 +665,7 @@ struct InterviewPanel: View {
         do { try action() } catch { session.problem = InterviewSession.message(error) }
     }
     private func seconds(_ d: Double) -> String { String(format:ui("%.1f 秒","%.1fs"),d) }
-    private func insert(_ text: String) { session.input = text; composing = true }
+    private func insert(_ text: String) { session.input = text; mentions.focusInput() }
     private func send() {
         guard !session.busy, hasText, !checking,
               (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
@@ -675,6 +675,7 @@ struct InterviewPanel: View {
         }
         if session.input.utf8.count > 16000 { attach(session.input);return }
         session.send(session.input,on:model)
+        if session.input.isEmpty { mentions.returnToEditor() }
     }
 }
 

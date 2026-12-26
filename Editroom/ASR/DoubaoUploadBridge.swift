@@ -1,10 +1,9 @@
 import AVFoundation
 import Foundation
-import Security
 import Darwin
 
 /// Settings for the user-owned HTTPS upload service used to bridge a local recording to Doubao.
-/// The service receives only a temporary WAV file. The Doubao API key remains in Keychain and is
+/// The service receives only a temporary WAV file. The Doubao API key remains in local settings and is
 /// never included in this request.
 enum DoubaoUploadSettings {
     static let endpointKey = "zsir.doubao.upload.endpoint"
@@ -48,64 +47,20 @@ enum DoubaoUploadError: LocalizedError {
     case http(String)
     case invalidResponse
     case invalidReturnedURL
-    case keychainFailure
     case localCleanup
 
     var errorDescription: String? {
         switch self {
         case .invalidEndpoint: return ui("请填写以 https:// 开头的存储地址。","Use a storage address beginning with https://.")
-        case .missingEndpoint: return ui("请先在「设置 → 助手」中添加音频存储地址。","Add an audio storage address in Settings → Assistant.")
+        case .missingEndpoint: return ui("请先在「设置 → 语音转写」中添加音频存储地址。","Add an audio storage address in Settings → Transcription.")
         case .missingFile: return ui("找不到素材，请重新链接。","Relink the missing media and try again.")
         case .noAudioTrack: return ui("没有可以识别的声音，请检查音轨是否静音。","No audio to transcribe. Check for muted tracks.")
         case .decodeFailed(let message): return ui("无法从素材提取音频：\(message)","Could not extract audio. \(message)")
         case .http(let message): return message
         case .invalidResponse: return ui("未能获取音频链接，请检查存储设置。","No audio link was returned. Check your storage settings.")
         case .invalidReturnedURL: return ui("音频链接必须使用 HTTPS。","The audio link must use HTTPS.")
-        case .keychainFailure: return ui("无法保存存储服务的访问令牌。","Could not save the storage access token.")
         case .localCleanup: return ui("未能确认本机临时音频已删除，请检查临时文件夹的权限。","Could not verify removal of temporary audio. Check permissions on the temporary folder.")
         }
-    }
-}
-
-/// A separate Keychain item keeps the upload service token away from project files, logs and MCP
-/// responses. It is optional because a presigned upload endpoint may not require one.
-enum DoubaoUploadTokenStore {
-    static let service = "com.billzhuang.zsir-editroom.doubao-upload"
-    static let account = "bearer-token"
-
-    static func configured()->Bool {
-        guard !CommandLine.arguments.contains("--selftest") else { return false }
-        let query:[String:Any] = [kSecClass as String:kSecClassGenericPassword,
-            kSecAttrService as String:service,kSecAttrAccount as String:account,kSecMatchLimit as String:kSecMatchLimitOne]
-        return SecItemCopyMatching(query as CFDictionary,nil) == errSecSuccess
-    }
-    static func read() -> String? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service, kSecAttrAccount as String: account,
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
-    static func save(_ token: String) throws {
-        let data = Data(token.utf8)
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: service, kSecAttrAccount as String: account,
-                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
-        let attributes: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if status == errSecItemNotFound {
-            var create = query
-            attributes.forEach { create[$0.key] = $0.value }
-            guard SecItemAdd(create as CFDictionary, nil) == errSecSuccess else { throw DoubaoUploadError.keychainFailure }
-        } else if status != errSecSuccess { throw DoubaoUploadError.keychainFailure }
-    }
-
-    static func remove() {
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword,
-                       kSecAttrService as String: service, kSecAttrAccount as String: account] as CFDictionary)
     }
 }
 
@@ -407,7 +362,7 @@ final class DoubaoHTTPSUploadBridge: DoubaoASRAudioUploadBridge, @unchecked Send
     @discardableResult static func resumeCleanup() async -> Bool {
         guard let endpoint = DoubaoUploadSettings.endpoint else { return true }
         guard !outstanding(receiptFolder(endpoint)).isEmpty else { return true }
-        guard let bridge = try? DoubaoHTTPSUploadBridge(endpoint:endpoint,token:DoubaoUploadTokenStore.read()) else { return false }
+        guard let bridge = try? DoubaoHTTPSUploadBridge(endpoint:endpoint,token:doubaoUploadTokenStore.read()) else { return false }
         return await bridge.recover()
     }
     /// Exclusive nonblocking opens ensure a second window or running Dev build
@@ -473,7 +428,7 @@ final class DoubaoHTTPSUploadBridge: DoubaoASRAudioUploadBridge, @unchecked Send
             await verifyCleanup(receipt)
         }.value
         guard removed else {
-            throw DoubaoUploadError.http(ui("尚未确认删除临时音频，请在「设置 → 助手」中重试清理。","Temporary audio deletion is unconfirmed. Retry cleanup in Settings → Assistant."))
+            throw DoubaoUploadError.http(ui("尚未确认删除临时音频，请在「设置 → 语音转写」中重试清理。","Temporary audio deletion is unconfirmed. Retry cleanup in Settings → Transcription."))
         }
         try? FileManager.default.removeItem(at:marker)
         return try outcome.get()

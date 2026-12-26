@@ -1,7 +1,6 @@
 import AVFoundation
 import CryptoKit
 import Speech
-import Security
 
 extension SelfTest {
     /// Verify single-take comparison projects from an unpacked build without
@@ -16,7 +15,7 @@ extension SelfTest {
         defer { editor.forgetSlot() }
         editor.load(file.project,url:nil,library:book,edits:file.edits)
         func letters(_ s:String)->String { s.lowercased().filter{ $0.isNumber || $0.isLetter } }
-        for (index,tab) in (book.timelines + [book.current]).enumerated() {
+        for (index,tab) in book.timelines.enumerated() {
             editor.switchTimeline(tab.slot)
             let p = editor.project,rows = editor.captionBlocks
             let doc = ContentDocument(p,assetID:nil){ _ in nil }
@@ -91,13 +90,8 @@ enum SpeechComparison {
                 return 2
             }
             try fm.createDirectory(at:output,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
-            // A background comparison may use an existing grant only. This CLI process exits after the test.
-            guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
-                throw DoubaoASRError.keyAccess
-            }
-            guard DoubaoAPIKeyStore.configured() else { throw DoubaoASRError.missingAPIKey }
-            SelfTest.log("Waiting for access to the Editroom Doubao Speech key.")
-            guard let key = DoubaoAPIKeyStore.read()?.trimmingCharacters(in:.whitespacesAndNewlines),
+            guard doubaoAPIKeyStore.configured() else { throw DoubaoASRError.missingAPIKey }
+            guard let key = doubaoAPIKeyStore.read()?.trimmingCharacters(in:.whitespacesAndNewlines),
                   !key.isEmpty else { throw DoubaoASRError.keyAccess }
             var timings:[String:Double] = [:]
             let enc = JSONEncoder()
@@ -173,6 +167,11 @@ extension SelfTest {
             zip(rows,rows.dropFirst()).allSatisfy { $0.end <= $1.start+0.0001 } &&
             !doc.text(doc.whole).contains("示例校验词甲乙丙丁"),"T13 local reference, rows, content and export")
         log("T13 local \(rows.count) captions, \(Set(doc.words.map(\.paragraph)).count) paragraphs, \(doc.words.count) tokens")
+        let short = rows.filter { $0.text.count <= 2 }.count
+        let dangling = rows.dropLast().filter { row in
+            ["把","被","对于","很多","以及","可以","能够","一个","因为","如果"].contains(where:row.text.hasSuffix)
+        }.count
+        log("T13 diagnostics <=2 characters \(short), possible unfinished endings \(dangling)")
         guard let middle = rows.dropFirst(rows.count/2).first else { throw MCPToolError("No usable row") }
         let base = m.project
         try await m.performRecognition(scope:.cues([middle.id]),reference:ref)

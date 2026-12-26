@@ -26,6 +26,11 @@ struct SpeechCue: Codable, Hashable, Identifiable {
     var breakAfter:Bool?
     var canonical: String { CaptionText.join(words.map(\.text),prose:true) }
     var shown: String { suppressPunctuation ? CaptionLanguage.screen(canonical) : canonical }
+    // A trimmed sheet's last row isn't necessarily the end of the recording.
+    func softTerminal(assetEnd:Double?, audibleEnd:Double) -> Bool {
+        guard suppressPunctuation, !protectedChange, canonical.last == "。" else { return false }
+        return until > audibleEnd + 0.001 || assetEnd.map { abs($0-until) <= 0.32 } == true
+    }
     var from: Double { words.first?.start ?? 0 }
     var until: Double { words.last?.end ?? from }
 
@@ -355,6 +360,7 @@ extension CaptionLayout {
             guard let asset = c.assetID, let cues = p.sheet(index,track:id), !cues.isEmpty,
                   !primary || c.captioned == true else { continue }
             let first = c.sourceStart, end = first + c.sourceLength
+            let assetEnd = p.asset(asset)?.duration
             let at = { (t:Double) in max(c.start,min(c.end,c.start+c.timelineSpan(from:first,to:t))) }
             let source = lane.role == .translation ? SpeechCue.sourceGroups(c.captionSheet ?? [],for:cues) : [:]
             for cue in cues where manuscript || cue.hidden != true {
@@ -399,7 +405,11 @@ extension CaptionLayout {
                     estimated:cue.estimated == true,clipID:c.id,assetID:asset,start:start,end:min(c.end,tail),
                     words:words,correctionID:primary ? c.captionTake?.id : nil)
                 block.stopBefore = cue.breakBefore == true || cue.proposal != nil
-                block.stopAfter = cue.breakAfter == true || cue.proposal != nil || CaptionText.endsSentence(cue.canonical)
+                // An automatic period at the end of an ASR job is not a user break.
+                // Keep questions, exclamations, and explicit or edited punctuation.
+                let softEnd = primary && cue.softTerminal(assetEnd:assetEnd,audibleEnd:end)
+                block.stopAfter = cue.breakAfter == true || cue.proposal != nil ||
+                    (CaptionText.endsSentence(cue.canonical) && !softEnd)
                 out.append(block)
             }
         }

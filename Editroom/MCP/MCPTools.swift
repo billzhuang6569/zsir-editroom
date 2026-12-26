@@ -543,8 +543,8 @@ enum MCPTools {
                   audioURL.scheme?.lowercased() == "https" else {
                 throw MCPToolError("audio_url must be an HTTPS URL that Doubao can fetch.")
             }
-            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
-                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            guard let apiKey = doubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Transcription first.")
             }
             let timeoutSeconds = min(1_800, max(30, Int(double(args["timeout_seconds"]) ?? 600)))
             let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
@@ -584,8 +584,8 @@ enum MCPTools {
             guard asset.kind != .image, asset.hasAudio else {
                 throw MCPToolError("Choose a video or audio asset with an audio track.")
             }
-            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
-                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            guard let apiKey = doubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Transcription first.")
             }
             guard let endpoint = DoubaoUploadSettings.endpoint else {
                 throw MCPToolError(DoubaoUploadError.missingEndpoint.localizedDescription)
@@ -597,7 +597,7 @@ enum MCPTools {
                     try Task.checkCancellation()
                     try stillCurrent()
                     let bridge = try DoubaoHTTPSUploadBridge(endpoint:endpoint,
-                                                             token:DoubaoUploadTokenStore.read(),
+                                                             token:doubaoUploadTokenStore.read(),
                                                              responseURLKeyPath:DoubaoUploadSettings.responseURLKeyPath)
                     let client = DoubaoASRClient(configuration:DoubaoASRConfiguration(apiKey:apiKey))
                     return try await client.recognize(localAudioURL:prepared,via:bridge,
@@ -626,8 +626,8 @@ enum MCPTools {
                   audioURL.scheme?.lowercased() == "https" else {
                 throw MCPToolError("audio_url must be an HTTPS URL that Doubao can fetch.")
             }
-            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
-                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            guard let apiKey = doubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Transcription first.")
             }
             do {
                 let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))
@@ -648,8 +648,8 @@ enum MCPTools {
             guard let taskID = args["task_id"] as? String, !taskID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw MCPToolError("task_id is required.")
             }
-            guard let apiKey = DoubaoAPIKeyStore.read(), !apiKey.isEmpty else {
-                throw MCPToolError("Configure the Doubao speech API key in Settings > Magic first.")
+            guard let apiKey = doubaoAPIKeyStore.read(), !apiKey.isEmpty else {
+                throw MCPToolError("Configure the Doubao speech API key in Settings > Transcription first.")
             }
             do {
                 let client = DoubaoASRClient(configuration: DoubaoASRConfiguration(apiKey: apiKey))

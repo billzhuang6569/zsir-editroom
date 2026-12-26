@@ -2,7 +2,7 @@
 # No foreground windows or speaker output. Only --codex uses the signed-in CLI.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="${1:-$ROOT/build/mac-dev-v46b9-63/zsir-editroom.app}"
+APP="${1:-$ROOT/build/mac-dev-v46c-68/zsir-editroom.app}"
 if [[ $# -gt 0 ]]; then shift; fi
 if [[ $# -gt 1 || ( $# -eq 1 && "$1" != --codex ) ]]; then
     echo "Usage: check-agent-picks.sh [app [--codex]]" >&2
@@ -38,6 +38,7 @@ for layout in cards compact; do
     grep -Fxq '46B pass undo removes exactly the repeated insert' "$OUT/$layout.log"
 done
 if [[ "${1:-}" == --codex ]]; then
+    check followup -editorLanguage zh --codex --followup68
     check codex -editorLanguage zh --codex
     grep -q 'the live Markdown table renders below the original native clip list' "$OUT/codex.log"
     grep -q 'selection, summary and filtering use the same live Codex process and thread' "$OUT/codex.log"

@@ -4,11 +4,76 @@ import WebKit
 import QuartzCore
 
 extension SelfTest {
+    private static func checkComposerPlayback(_ url:URL,dir:URL) async throws {
+        let m = try await interviewFixture(url,transcript:agentTranscript)
+        defer { m.pause(); m.engine.unload(); m.forgetSlot() }
+        let s = m.interview
+        m.showAgentPanel(true)
+        // Keyboard routing needs an editor window, not the drag test's floating panel.
+        try await studioSnapshot(ContentView(model:m),width:1420,height:1010,url:dir.appendingPathComponent("00-input.jpg")) { host in
+            guard let window = host.window, let canvas = m.timelineCanvas else { throw MCPToolError("Missing editor") }
+            @MainActor func check(_ value:Bool,_ name:String) throws {
+                TestRuntime.verify()
+                try verifyStudio(value,name)
+            }
+            @MainActor func settle(_ ms:Int) async throws {
+                try await Task.sleep(for:.milliseconds(ms))
+                host.layoutSubtreeIfNeeded()
+                TestRuntime.verify()
+            }
+            // Exercise the native field, a real ruler click and the normal
+            // shortcut router. No activation or system-wide event injection.
+            try await settle(420)
+            guard let field = descendants(host,AssistantTextView.self).first,
+                  let space = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
+                      timestamp:CACurrentMediaTime(),windowNumber:window.windowNumber,context:nil,
+                      characters:" ",charactersIgnoringModifiers:" ",isARepeat:false,keyCode:49)
+            else { throw MCPToolError("Missing composer") }
+            try check(window.makeFirstResponder(field),"agent accepts an intentional click")
+            field.insertText("next",replacementRange:field.selectedRange())
+            try await settle(80)
+            try check(!KeyCommands.route(space,m,in:window),"space belongs to focused agent input")
+            field.keyDown(with:space)
+            try await settle(80)
+            try check(s.input == "next " && !m.isPlaying,"typing a space preserves the message")
+            let point = canvas.convert(CGPoint(x:86,y:8),to:nil)
+            for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:CACurrentMediaTime(),
+                    windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:type == .leftMouseUp ? 0 : 1)
+                else { throw MCPToolError("Missing mouse event") }
+                if type == .leftMouseDown { canvas.mouseDown(with:event) } else { canvas.mouseUp(with:event) }
+            }
+            // Force a panel update after the click, just like a streaming response.
+            s.input += "edit"
+            try await settle(180)
+            try check(window.firstResponder === canvas,"ruler click keeps focus after agent repaint")
+            // Background fixture tabs defer building their player until activated.
+            // Prime only the silent engine without activating a tab or window.
+            guard TestRuntime.silent else { throw MCPToolError("Silent player required") }
+            m.engine.rebuild(project:m.project,media:m.media,at:m.playhead)
+            try check(!m.engine.isEmpty,"silent timeline ready")
+            try check(KeyCommands.route(space,m,in:window),"editor handles space")
+            try check(m.isPlaying,
+                      "space plays after leaving the agent for the ruler")
+            try check(KeyCommands.route(space,m,in:window) && !m.isPlaying && s.input == "next edit",
+                      "second space pauses without typing in the agent")
+            try check(window.makeFirstResponder(field),"composer can be refocused")
+            guard let escape = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
+                      timestamp:CACurrentMediaTime(),windowNumber:window.windowNumber,context:nil,
+                      characters:"\u{1B}",charactersIgnoringModifiers:"\u{1B}",isARepeat:false,keyCode:53)
+            else { throw MCPToolError("Missing escape key") }
+            field.keyDown(with:escape)
+            try await settle(90)
+            try check(window.firstResponder === canvas && s.input == "next edit","returning focus preserves unsent text")
+        }
+    }
+
     /// Offscreen exercise of the same pointer capture as a real card. Never
     /// post to the system event queue, request accessibility privileges or
     /// activate the user's window. Snapshot WebKit's remote layer separately.
     static func checkAgentWindow(_ url:URL,dir:URL) async throws {
         guard TestRuntime.background else { throw MCPToolError("Background only") }
+        try await checkComposerPlayback(url,dir:dir)
         let m = try await interviewFixture(url,transcript:agentTranscript)
         defer { m.stopInterviewPreview(); m.forgetSlot() }
         m.renameTimeline(m.book.current.slot,to:ui("访谈原版","Interview"))

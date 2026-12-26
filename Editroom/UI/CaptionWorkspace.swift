@@ -508,7 +508,7 @@ struct CaptionRecognitionSheet:View {
         }
     }
     private func refresh() {
-        configured = DoubaoAPIKeyStore.configured()
+        configured = doubaoAPIKeyStore.configured()
         hasStorage = DoubaoUploadSettings.endpoint != nil && !TestRuntime.silent
         if service == .bridge && !hasStorage { service = .device }
     }

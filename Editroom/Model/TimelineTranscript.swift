@@ -23,12 +23,13 @@ extension CaptionLayout {
                   right.start - (left.spokenEnd ?? left.end) <= 0.32,
                   row.end - prev.start <= 5.5 else { output.append(row); continue }
             let text = CaptionText.join([prev.text,row.text],prose:true)
-            if CaptionText.endsClause(prev.text), prev.text.count > 6, row.text.count > 5 {
+            if prev.text.count > 6, row.text.count > 5 {
                 let boundary = CaptionLanguage.Joint([.init(start:left.start,end:left.end,text:prev.text),
                                                       .init(start:right.start,end:right.end,text:row.text)],1)
-                if !boundary.depends && !boundary.unfinished { output.append(row); continue }
+                if !boundary.depends && !boundary.unfinished && (boundary.predicateStart || boundary.launch || CaptionText.endsClause(prev.text)) { output.append(row); continue }
             }
-            let capacity = min(limit,point*(CaptionLanguage.chinese(text) ? 16 : 22))
+            let tinyTail = min(prev.text.count,row.text.count) <= 2
+            let capacity = min(limit,point*(CaptionLanguage.chinese(text) ? (tinyTail ? 18 : 16) : 22))
             guard (text as NSString).size(withAttributes:attributes).width <= capacity else {
                 output.append(row); continue
             }
@@ -140,5 +141,95 @@ extension Project {
             position += values[i].count
         }
         throw MCPToolError(ui("请在字幕中间换行。","Split inside the caption."))
+    }
+}
+
+extension Project {
+    /// Run on changed cut neighbourhoods, never during playback or on document open.
+    /// Repartition only automatic occurrence rows. The backing take, original words,
+    /// edits, pending reviews and translations retain their source anchors.
+    mutating func reflowCaptionCuts(_ changed:Set<UUID>) {
+        guard !changed.isEmpty, let lane = captions, !lane.locked, lane.retired != true else { return }
+        let pending = Set((recognitionReviews ?? []).map(\.clipID))
+        let audible = Set(audioTracks.filter(isAudible).map(\.id))
+        let order = clips.indices.filter {
+            let c = clips[$0]
+            return c.continuousCaptions == true && c.captioned == true && c.playsSource &&
+                !c.playsBackwards && audible.contains(c.trackID)
+        }.sorted { clips[$0].start < clips[$1].start }
+        let canvas = CGSize(width:width,height:height)
+        func editable(_ clip:Clip, _ cue:SpeechCue) -> Bool {
+            !pending.contains(clip.id) && !isLocked(clip.trackID) && clip.captionDubs?.isEmpty != false &&
+                !cue.protectedChange && cue.hold == nil && cue.breakBefore != true && cue.breakAfter != true &&
+                cue.estimated != true && cue.review != "conflict" && cue.review != "mix"
+        }
+        func indices(_ clip:Clip,_ cue:SpeechCue) -> [Int] {
+            cue.words.indices.filter { clip.includesCaptionWord(cue.words[$0],sourceEnd:clip.sourceStart+clip.sourceLength,fps:fps) }
+        }
+        func clock(_ clip:Clip, _ t:Double) -> Double {
+            max(clip.start,min(clip.end,clip.start+clip.timelineSpan(from:clip.sourceStart,to:t)))
+        }
+        for (a,b) in zip(order,order.dropFirst()) {
+            let l = clips[a], r = clips[b]
+            guard changed.contains(l.id) || changed.contains(r.id),
+                  r.start >= l.end-0.00001, r.start-l.end <= 0.32,
+                  let left = l.captionSheet,let right = r.captionSheet,
+                  let i = left.lastIndex(where:{ $0.from < l.sourceStart+l.sourceLength && $0.until > l.sourceStart }),
+                  let j = right.firstIndex(where:{ $0.from < r.sourceStart+r.sourceLength && $0.until > r.sourceStart }),
+                  editable(l,left[i]),editable(r,right[j]),
+                  left[i].suppressPunctuation && right[j].suppressPunctuation else { continue }
+            let li = indices(l,left[i]), ri = indices(r,right[j])
+            guard let last = li.last,let first = ri.first else { continue }
+            let tail = left[i].words[last], head = right[j].words[first]
+            guard CaptionLanguage.sameSpeaker(tail,head), l.assetID != r.assetID || tail.start < head.start,
+                  clock(r,head.start)-clock(l,tail.end) <= 0.32,
+                  !CaptionText.endsSentence(left[i].canonical) ||
+                    left[i].softTerminal(assetEnd:asset(l.assetID)?.duration,audibleEnd:l.sourceStart+l.sourceLength) else { continue }
+            var stream:[Transcript.Word] = []
+            for (clip,cue,visible) in [(l,left[i],li),(r,right[j],ri)] {
+                for k in visible {
+                    var w = cue.words[k]
+                    w.start = clock(clip,w.start)
+                    w.end = clock(clip,w.end)
+                    stream.append(w)
+                }
+            }
+            // Ignore the synthetic end of the original recording for scoring only.
+            if stream[li.count-1].text.hasSuffix("。") { stream[li.count-1].text.removeLast() }
+            guard stream.allSatisfy({ !$0.text.isEmpty && $0.end > $0.start }),
+                  stream.count <= 128 else { continue }
+            let layout = SpeechSegmentation.layout(stream,reference:CaptionReference(),style:lane.style,size:canvas)
+            var offset = 0
+            var seams = Set<Int>()
+            for cue in layout.dropLast() { offset += cue.words.count; seams.insert(offset) }
+            // Only move a seam when the new cue actually spans the cut. Never
+            // manufacture partial display IDs or split the same source word twice.
+            guard !seams.contains(li.count), !seams.isEmpty else { continue }
+            // A display veto (style, duration, colour track, terminal) must not leave
+            // two isolated fragments where a merged row was intended.
+            let beforeLeft = clips[a].captionSheet, beforeRight = clips[b].captionSheet
+            for (index,cueIndex,visible,base) in [(a,i,li,0),(b,j,ri,li.count)] {
+                let cuts = visible.indices.dropFirst().filter { seams.contains(base+$0) }.map { visible[$0] }
+                guard !cuts.isEmpty, var sheet = clips[index].captionSheet else { continue }
+                let original = sheet[cueIndex]
+                var start = 0, replacement:[SpeechCue] = []
+                for end in cuts+[original.words.count] {
+                    var part = original
+                    part.words = Array(original.words[start..<end])
+                    if start > 0 { part.id = UUID().uuidString }
+                    replacement.append(part)
+                    start = end
+                }
+                sheet.replaceSubrange(cueIndex...cueIndex,with:replacement)
+                clips[index].captionSheet = sheet
+            }
+            var pair = self
+            pair.clips = [clips[a],clips[b]]
+            let projected = CaptionLayout.blocks(pair) { _ in nil }
+            if !projected.contains(where: { $0.members.count == 2 }) {
+                clips[a].captionSheet = beforeLeft
+                clips[b].captionSheet = beforeRight
+            }
+        }
     }
 }

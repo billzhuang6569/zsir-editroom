@@ -1,18 +1,19 @@
 import AppKit
 import SwiftUI
 
-/// Editroom > Settings… (⌘,): keyboard shortcuts, and Magic (on or off, and the AI apps it can use).
+/// Keep the stored section keys compatible with existing menu deep links.
 struct SettingsView: View {
     @ObservedObject var model: EditorModel
 
     enum Tab: String, CaseIterable, Identifiable {
-        case general = "General", shortcuts = "Shortcuts", magic = "Magic", updates = "Updates"
+        case general = "General", speech = "Speech", shortcuts = "Shortcuts", magic = "Magic", updates = "Updates"
         var id: Self { self }
         var symbol: String {
             switch self {
-            case .general: "gearshape"
+            case .general: "slider.horizontal.3"
+            case .speech: "waveform"
             case .shortcuts: "keyboard"
-            case .magic: "wand.and.sparkles"
+            case .magic: "sparkles"
             case .updates: "arrow.down.circle"
             }
         }
@@ -21,6 +22,7 @@ struct SettingsView: View {
         var label:String {
             switch self {
             case .general: ui("通用","General")
+            case .speech: ui("语音转写","Transcription")
             case .shortcuts: ui("快捷键","Shortcuts")
             case .magic: "Agent"
             case .updates: ui("更新","Updates")
@@ -28,55 +30,70 @@ struct SettingsView: View {
         }
     }
 
-    @AppStorage("settingsTab") private var tabKey = "shortcuts"
+    @AppStorage("settingsTab") private var tabKey = "general"
     @State private var hovered: Tab?
     /// A new theme rebuilds these views, so every colour is read again.
     @ObservedObject private var themes = ThemeStore.shared
-    /// General was called Appearance, and may still be the tab kept from then.
-    private var tab: Tab { tabKey == "appearance" ? .general : Tab.allCases.first { $0.key == tabKey } ?? .shortcuts }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var previewTab: Tab?
+    private var tab: Tab { previewTab ?? Tab.allCases.first { $0.key == tabKey } ?? .general }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Our own tab row, like a Mac app's Settings toolbar: icon over name, a soft backing on the
-            // chosen one (the native toolbar would draw it in the system accent colour).
-            HStack(spacing: 2) {
-                ForEach(Tab.allCases) { tabButton($0) }
-            }
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            Divider().overlay(Theme.stroke)
-
-            // Each tab is a page: its title is the first thing in it and scrolls away with the rest.
-            VStack(alignment: .leading, spacing: 0) {
-                switch tab {
-                case .general: GeneralSettings()
-                case .shortcuts: ShortcutSettings()
-                case .magic: MagicSettings(model: model)
-                case .updates: UpdateSettings()
+        HStack(spacing:0) {
+            VStack(alignment:.leading,spacing:4) {
+                ForEach(Tab.allCases) { item in
+                    if item == .updates { Divider().overlay(Theme.stroke).padding(8) }
+                    tabButton(item)
                 }
+                Spacer()
+                Text("Editroom").font(.system(size:WorkspaceTokens.TypeSize.support,weight:.medium))
+                    .foregroundStyle(Theme.textDim).padding(.leading,12).padding(.bottom,4)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal,12).padding(.vertical,20).frame(width:172)
+            .background(Theme.bg)
+            Rectangle().fill(Theme.stroke).frame(width:1)
+            VStack(alignment:.leading,spacing:0) {
+                Text(tab.label).font(.system(size:18,weight:.semibold))
+                    .foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal,24).frame(height:56)
+                Divider().overlay(Theme.stroke)
+                Group {
+                    switch tab {
+                    case .general: GeneralSettings()
+                    case .speech: SpeechSettings()
+                    case .shortcuts: ShortcutSettings()
+                    case .magic: MagicSettings(model:model)
+                    case .updates: UpdateSettings()
+                    }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+            }
         }
         .id(themes.look)
-        .frame(width: 600, height: 640)
+        .frame(width:744,height:568)
         .background(Theme.panel)
+        .font(.system(size:WorkspaceTokens.TypeSize.control))
+        .foregroundStyle(Theme.text)
         .navigationTitle(ui("设置","Settings"))
         .preferredColorScheme(Theme.scheme)
     }
 
-    private func tabButton(_ item: Tab) -> some View {
+    private func tabButton(_ item:Tab) -> some View {
         let selected = tab == item
         return Button { tabKey = item.key } label: {
-            VStack(spacing: 3) {
-                Image(systemName: item.symbol).font(.system(size: 20)).frame(width: 28, height: 26)
-                Text(item.label).font(.system(size: WorkspaceTokens.TypeSize.control))
+            HStack(spacing:8) {
+                Image(systemName:item.symbol).font(.system(size:14,weight:.medium))
+                    .foregroundStyle(selected ? Theme.accent : Theme.textDim)
+                    .frame(width:20).accessibilityHidden(true)
+                Text(item.label).font(.system(size:WorkspaceTokens.TypeSize.control,weight:selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.text : Theme.textDim)
+                Spacer(minLength:0)
             }
-            .foregroundStyle(selected ? Theme.text : Theme.textDim)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Theme.ink.opacity(selected ? 0.1 : hovered == item ? 0.05 : 0),
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal,10).frame(height:36)
+            .background(selected ? Theme.button : hovered == item ? Theme.hover : .clear,
+                        in:RoundedRectangle(cornerRadius:6,style:.continuous))
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? nil : .easeOut(duration:0.12),value:hovered)
+            .animation(reduceMotion ? nil : .easeOut(duration:0.14),value:selected)
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? item : (hovered == item ? nil : hovered) }
@@ -84,23 +101,29 @@ struct SettingsView: View {
     }
 }
 
-/// A settings page's name, at the top of what scrolls (the tab above already says where you are).
-private struct PageTitle: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+private struct SpeechSettings: View {
     var body: some View {
-        Text(text)
-            .font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(Theme.text)
-            .padding(.top, 4)
-            .padding(.bottom, 16)
+        ScrollView {
+            VStack(alignment:.leading,spacing:20) {
+                SettingsSection(ui("本机识别","On this Mac")) { SpeechLanguageRow() }
+                ZsirDoubaoSection()
+                SettingsSection(ui("字幕断句","Caption phrasing")) {
+                    SettingsRow(ui("自动断句","Automatic breaks"),detail:ui(
+                        "根据停顿、词组和画面宽度在本机分行。识别时可另选 Codex 复核。",
+                        "Pauses, phrases and frame width guide local breaks. Codex review is optional when transcribing.")) {
+                        Label(ui("本机","Local"),systemImage:"macbook").font(.system(size:WorkspaceTokens.TypeSize.support))
+                            .foregroundStyle(Theme.textDim).fixedSize()
+                    }
+                }
+            }.padding(.horizontal,24).padding(.vertical,20)
+        }
     }
 }
 
 private struct SectionLabel: View {
     let text: String
     var body: some View {
-        Text(text.uppercased()).font(Theme.label()).kerning(1.4).foregroundStyle(Theme.textFaint)
+        Text(text).font(.system(size: WorkspaceTokens.TypeSize.support, weight:.semibold)).foregroundStyle(Theme.textDim).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -117,8 +140,7 @@ private struct GeneralSettings: View {
     var body: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-        PageTitle(ui("通用","General"))
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             SettingsSection(ui("外观","Theme")) {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(AppTheme.allCases) { theme in
@@ -126,7 +148,7 @@ private struct GeneralSettings: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.top, 12)
+                .padding(.top, 8)
                 .padding(.bottom, 10)
             }
             SettingsSection(ui("显示","View")) {
@@ -144,8 +166,8 @@ private struct GeneralSettings: View {
                                     selection: $themes.timeStyle, mono: true)
                 }
             }
-            SettingsSection(ui("存储","Saving")) {
-                SettingsRow(ui("自动保存","Auto-save"), detail: autosave ? ui("编辑时会自动保存已命名的项目。","Saved projects save themselves as you edit.")
+            SettingsSection(ui("项目","Projects")) {
+                SettingsRow(ui("自动保存","Auto-save"), detail: autosave ? ui("编辑时会自动保存已命名的项目。","Edits to saved projects are saved automatically.")
                                                           : ui("按 ⌘S 时才会保存至项目文件。","Projects change only when you save (⌘S).")) {
                     Toggle("", isOn: $autosave)
                         .toggleStyle(.switch)
@@ -153,12 +175,8 @@ private struct GeneralSettings: View {
                         .controlSize(.small)
                         .tint(Theme.accent)
                 }
-            }
-            SettingsSection(ui("语音转写","Transcription")) {
-                SpeechLanguageRow()
-            }
-            SettingsSection(ui("导出","Export")) {
-                SettingsRow(ui("FCPXML 时间线","FCPXML timeline"), detail: ui("在导出中增加 FCPXML，供 Final Cut Pro 和 DaVinci Resolve 使用。","Adds FCPXML (.fcpxml) to the Export format list for Final Cut Pro and DaVinci Resolve.")) {
+                Divider().overlay(Theme.stroke)
+                SettingsRow(ui("FCPXML 时间线","FCPXML timeline"), detail: ui("可导出至 Final Cut Pro 和 DaVinci Resolve。","Export timelines to Final Cut Pro or DaVinci Resolve.")) {
                     Toggle("", isOn: $fcpxmlExport)
                         .toggleStyle(.switch)
                         .labelsHidden()
@@ -232,11 +250,7 @@ private struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title.uppercased())
-                .font(Theme.label())
-                .kerning(1.5)
-                .foregroundStyle(Theme.textFaint)
-                .padding(.leading, 2)
+            SectionLabel(text:title)
             VStack(spacing: 0) { content }
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.field))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.stroke))
@@ -260,13 +274,13 @@ private struct SettingsRow<Control: View>: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: WorkspaceTokens.TypeSize.control)).foregroundStyle(Theme.text)
-                if let detail { Text(detail).font(.system(size: WorkspaceTokens.TypeSize.micro)).foregroundStyle(Theme.textDim) }
+                if let detail { Text(detail).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim).fixedSize(horizontal:false,vertical:true) }
             }
             Spacer(minLength: 0)
-            control
+            control.accessibilityLabel(title)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 9)
     }
 }
 
@@ -284,7 +298,7 @@ private struct SegmentedChoice<Value: Hashable>: View {
                         .font(mono ? Theme.mono(11.5) : .system(size: WorkspaceTokens.TypeSize.support))
                         .foregroundStyle(selection == value ? Theme.text : Theme.textDim)
                         .padding(.horizontal, 11)
-                        .frame(height: 22)
+                        .frame(height: 24)
                         .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
                             .fill(selection == value ? Theme.ink.opacity(0.16) : .clear))
                         .contentShape(Rectangle())
@@ -320,7 +334,7 @@ private struct ThemeChoice: View {
         Button(action: pick) {
             VStack(spacing: 7) {
                 preview
-                    .frame(height: 56)
+                    .frame(height: 50)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Theme.ink.opacity(0.12), lineWidth: 1))
@@ -470,19 +484,27 @@ private struct ShortcutSettings: View {
         VStack(spacing: 0) {
             ScrollView {
               VStack(alignment: .leading, spacing: 0) {
-                PageTitle(ui("快捷键","Shortcuts"))
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                     TextField(ui("搜索快捷键","Search shortcuts"), text: $search)
                         .textFieldStyle(.plain)
                         .font(.system(size: WorkspaceTokens.TypeSize.control))
                         .foregroundStyle(Theme.text)
+                    if !search.isEmpty {
+                        Button { search = "" } label: {
+                            Image(systemName:"xmark.circle.fill").foregroundStyle(Theme.textDim).frame(width:24,height:24)
+                        }.buttonStyle(.plain).accessibilityLabel(ui("清空搜索","Clear search"))
+                    }
                 }
                 .padding(.horizontal, 10)
-                .frame(height: 30)
+                .frame(height: 32)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.field))
                 .padding(.bottom, 16)
-                VStack(alignment: .leading, spacing: 18) {
+                if !showsSkim && !ShortcutAction.allCases.contains(where:matches) {
+                    Text(ui("没有匹配的快捷键","No matching shortcuts")).foregroundStyle(Theme.textDim)
+                        .frame(maxWidth:.infinity).padding(.vertical,32)
+                }
+                VStack(alignment: .leading, spacing: 16) {
                     ForEach(ShortcutAction.Group.allCases, id: \.self) { group in
                         let actions = ShortcutAction.allCases.filter { $0.group == group && matches($0) }
                         let skim = group == .playback && showsSkim
@@ -566,7 +588,7 @@ private struct ShortcutRow: View {
                     .font(.system(size: WorkspaceTokens.TypeSize.support, weight: .semibold))
                     .foregroundStyle(Theme.text)
                     .padding(.horizontal, 10)
-                    .frame(height: 22)
+                    .frame(height: 24)
                     .background(Capsule().fill(Theme.accent.opacity(0.25)))
                     .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.8)))
             } else if keys.combos(action).isEmpty {
@@ -618,10 +640,9 @@ private struct MagicSettings: View {
     var body: some View {
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
-            PageTitle(ui("Agent 与连接","Agent and connections"))
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 8) {
-                    SectionLabel(text: "Agent")
+                    SectionLabel(text: ui("编辑器","Editor"))
                     ToggleRow(title:ui("在剪辑窗口显示 Agent","Show Agent in the editor"),
                         note:ui("使用本机 Codex CLI 选段、剪辑和处理字幕。","Use Codex CLI on this Mac to select clips, edit and create captions."),
                         isOn:$magicEnabled)
@@ -640,7 +661,7 @@ private struct MagicSettings: View {
                     }.background(Theme.field,in:RoundedRectangle(cornerRadius:9))
                     OwnAgentRow(enabled: server.enabled)
                     if let problem = server.problem, server.enabled {
-                        Text(problem).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Color(hex: 0xE5735C))
+                        Text(problem).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.accentLabel)
                     }
                     // Only agents that have done something in the last minute.
                     TimelineView(.periodic(from: .now, by: 5)) { context in
@@ -660,25 +681,25 @@ private struct MagicSettings: View {
                 }
 
                 ZsirBridgeSection(server: server)
-                ZsirDoubaoSection()
             }
           }
           .padding(.horizontal, 24)
           .padding(.vertical, 16)
         }
         .onAppear {
+            guard !TestRuntime.silent else { return }
             connect.followMove(fromSettings:true)
             connect.refresh()
         }
         .onChange(of:server.running) { _, running in
-            if running {
+            if running && !TestRuntime.silent {
                 connect.followMove(fromSettings:true)
                 connect.refresh()
             }
         }
         // Back from Claude or ChatGPT: see what changed.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            connect.refresh()
+            if !TestRuntime.silent { connect.refresh() }
         }
     }
 }
@@ -700,16 +721,16 @@ private struct ZsirBridgeSection: View {
 
     private var statusColor: Color {
         if !server.enabled { return Theme.textFaint }
-        if server.problem != nil { return Color(hex: 0xE5735C) }
-        if server.running { return Color(hex: 0x7FC48A) }
-        return Color(hex: 0xE5A75C)
+        if server.problem != nil { return Theme.accentLabel }
+        if server.running { return Theme.textDim }
+        return Theme.review
     }
 
     private var endpoint: String { server.localEndpoint ?? MCPServer.endpoint }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(text: "zsir-editroom")
+            SectionLabel(text: ui("连接详情","Connection details"))
             HStack(alignment: .top, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
                     TimelineView(.periodic(from: .now, by: 5)) { context in
@@ -749,7 +770,7 @@ private struct ZsirBridgeSection: View {
     }
 }
 
-/// Stores the optional cloud speech key in macOS Keychain. The key is never shown again after saving.
+/// Shared by Settings and the inline recognition sheet. Never prefill saved credentials.
 struct ZsirDoubaoSection: View {
     var onConnected:(()->Void)? = nil
     @State private var showStorage = false
@@ -765,21 +786,32 @@ struct ZsirDoubaoSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if onConnected == nil { SectionLabel(text: ui("豆包识别","Doubao")) }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    SecureField(configured ? ui("粘贴新密钥以替换","Paste a new key to replace it") : ui("粘贴豆包语音密钥","Paste your Doubao Speech API key"), text: $key)
-                        .textFieldStyle(.roundedBorder)
-                    Button(configured ? ui("替换","Replace") : ui("保存","Save")) { save() }
-                        .controlSize(.small)
-                        .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if configured {
-                        Button(ui("移除","Remove")) { remove() }.controlSize(.small)
-                    }
+            if onConnected == nil { SectionLabel(text:ui("豆包识别","Doubao")) }
+            VStack(alignment:.leading,spacing:12) {
+                HStack {
+                    Text(ui("API 密钥","Speech API key")).fontWeight(.medium)
+                    Spacer()
+                    Label(configured ? ui("已保存","Saved") : ui("未设置","Not set"),
+                          systemImage:configured ? "checkmark.circle" : "circle.dashed")
+                        .foregroundStyle(Theme.textDim).font(.system(size:WorkspaceTokens.TypeSize.support))
                 }
-                Text(configured ? ui("密钥已保存在本机，仅用于豆包识别。","Saved in Keychain for Doubao transcription only.") : ui("密钥保存在本机钥匙串中，项目和 Agent 都看不到。","The key stays in Keychain, separate from your project and Agent."))
-                    .font(.system(size: WorkspaceTokens.TypeSize.support))
-                    .foregroundStyle(Theme.textDim)
+                HStack(spacing:8) {
+                    SecureField(configured ? ui("输入新密钥以替换","Enter a replacement key") : ui("粘贴豆包语音密钥","Paste your Doubao Speech API key"),text:$key)
+                        .textFieldStyle(.plain).padding(.horizontal,10).frame(height:32)
+                        .background(Theme.bg,in:RoundedRectangle(cornerRadius:8))
+                        .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(Theme.stroke))
+                        .accessibilityLabel(ui("豆包语音密钥","Doubao Speech API key"))
+                        .onSubmit { if !key.isEmpty { save() } }
+                    PillButton(title:configured ? ui("替换","Replace") : ui("保存","Save"),prominent:true) { save() }
+                        .disabled(key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }
+                Text(ui("仅在选择豆包时发送音频。密钥以明文保存在当前用户的本机配置中，不随项目分享。",
+                        "Only Doubao transcription sends audio to Doubao. The key is stored as plain text in your local user settings, outside projects."))
+                    .font(.system(size:WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim)
+                    .fixedSize(horizontal:false,vertical:true)
+                if configured {
+                    Button(ui("移除密钥","Remove key")) { remove() }.controlSize(.small)
+                }
                 if onConnected == nil {
                     Divider().overlay(Theme.stroke)
                     DisclosureGroup(ui("高级设置 · 自有音频存储","Advanced · Your audio storage"),isExpanded:$showStorage) {
@@ -806,20 +838,21 @@ struct ZsirDoubaoSection: View {
                 if let message { Text(message).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim).fixedSize(horizontal:false,vertical:true) }
             }
             .padding(14)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.field))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.field))
+            .overlay(RoundedRectangle(cornerRadius:10, style:.continuous).strokeBorder(Theme.stroke))
         }
         .onAppear {
-            configured = DoubaoAPIKeyStore.configured()
+            configured = doubaoAPIKeyStore.configured()
             uploadEndpoint = UserDefaults.standard.string(forKey: DoubaoUploadSettings.endpointKey) ?? ""
             uploadResponseKey = DoubaoUploadSettings.responseURLKeyPath
-            uploadTokenConfigured = DoubaoUploadTokenStore.configured()
+            uploadTokenConfigured = doubaoUploadTokenStore.configured()
             pendingCleanup = DoubaoHTTPSUploadBridge.hasPending()
         }
     }
 
     private var storageSettings:some View {
         VStack(alignment:.leading,spacing:9) {
-            Text(ui("只有使用自有存储时才需要填写。服务须能删除临时音频并确认结果。","Only needed for your own storage service. It must support verified deletion of temporary audio."))
+            Text(ui("自有存储须支持删除并核验临时音频。令牌以明文保存在本机。","Storage must support verified audio deletion. Tokens are stored locally as plain text."))
                 .font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.textDim).fixedSize(horizontal:false,vertical:true)
             TextField(ui("存储地址（https://）","Storage address (https://)"),text:$uploadEndpoint)
             TextField(ui("音频链接字段（默认 url）","Audio link field (default url)"),text:$uploadResponseKey)
@@ -840,10 +873,10 @@ struct ZsirDoubaoSection: View {
 
     private func save() {
         do {
-            try DoubaoAPIKeyStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
+            try doubaoAPIKeyStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
             key = ""
             configured = true
-            message = ui("已安全保存。","Saved securely.")
+            message = ui("密钥已保存。","Key saved.")
             onConnected?()
         } catch {
             message = error.localizedDescription
@@ -851,19 +884,24 @@ struct ZsirDoubaoSection: View {
     }
 
     private func remove() {
-        DoubaoAPIKeyStore.remove()
+        do { try doubaoAPIKeyStore.remove() } catch { message = error.localizedDescription; return }
         key = ""
         configured = false
-        message = ui("已从钥匙串移除。","Removed from Keychain.")
+        message = ui("已移除本机密钥。","Local key removed.")
     }
 
     private func saveBridge() {
         do {
-            try DoubaoUploadSettings.setEndpoint(uploadEndpoint)
+            let address = uploadEndpoint.trimmingCharacters(in:.whitespacesAndNewlines)
+            if uploadTokenConfigured && address != (DoubaoUploadSettings.endpoint?.absoluteString ?? "") {
+                message = ui("更换存储地址前，请先移除原令牌。","Remove the old token before changing storage addresses.")
+                return
+            }
+            try DoubaoUploadSettings.setEndpoint(address)
             DoubaoUploadSettings.setResponseURLKey(uploadResponseKey)
             let token = uploadToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty {
-                try DoubaoUploadTokenStore.save(token)
+                try doubaoUploadTokenStore.save(token)
                 uploadToken = ""
                 uploadTokenConfigured = true
             }
@@ -875,7 +913,7 @@ struct ZsirDoubaoSection: View {
     }
 
     private func removeBridgeToken() {
-        DoubaoUploadTokenStore.remove()
+        do { try doubaoUploadTokenStore.remove() } catch { message = error.localizedDescription; return }
         uploadToken = ""
         uploadTokenConfigured = false
         message = ui("已移除存储服务的访问令牌。","Storage access token removed.")
@@ -958,7 +996,7 @@ private struct ToggleRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
-            Toggle("", isOn: $isOn)
+            Toggle(title, isOn: $isOn)
                 .toggleStyle(.switch)
                 .labelsHidden()
                 // Small, like the rest of Editroom's controls (the standard switch looks oversized here).
@@ -1012,7 +1050,7 @@ private struct AIRow: View {
     /// Connected: a green dot. Otherwise a quiet word or two.
     @ViewBuilder private var badge: some View {
         if state == .connected {
-            Circle().fill(Color(hex: 0x7FC48A)).frame(width: 7, height: 7).help(ui("已连接","Connected"))
+            Circle().fill(Theme.textDim).frame(width: 7, height: 7).help(ui("已连接","Connected"))
         } else {
             Text(state == .missing ? ui("尚未安装","Not on this Mac") : ui("未连接","Not connected"))
                 .font(.system(size: WorkspaceTokens.TypeSize.micro, weight: .semibold))
@@ -1037,7 +1075,7 @@ private struct AIRow: View {
                     note(ui("请在 Claude 中点安装 ·","Click Install in the Claude app to finish ·"))
                     link(ui("取消","Cancel")) { connect.cancelWaiting() }
                 case .failed(let why):
-                    Text(why).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Color(hex: 0xE5735C)).lineLimit(2)
+                    Text(why).font(.system(size: WorkspaceTokens.TypeSize.support)).foregroundStyle(Theme.accentLabel).lineLimit(2)
                     link(ui("重试","Try again")) { connect.connect(kind.app) }
                 case .connected:
                     note(ui("经 \(via) ·","Through \(via) ·"))
@@ -1083,29 +1121,23 @@ private struct UpdateSettings: View {
     var body: some View {
         ScrollView {
           VStack(alignment: .leading, spacing: 0) {
-            PageTitle(ui("更新","Updates"))
             VStack(alignment: .leading, spacing: 16) {
-                Card(title: ui("软件更新","Software Update")) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Row(name: ui("已安装版本","Installed version"), value: "\(version) (\(build))")
-                        Row(name: ui("上次检查","Last checked"), value: checked)
+                SettingsSection(ui("软件更新","Software Update")) {
+                    SettingsRow(ui("当前版本","Installed version"),detail:updates.running ? ui("上次检查  ","Last checked  ")+checked : ui("开发版不支持自动更新。","Automatic updates are unavailable for this build.")) {
+                        Text("\(version) (\(build))").font(Theme.mono(12)).textSelection(.enabled)
+                    }
+                    if updates.running {
                         Divider().overlay(Theme.stroke)
-                        Toggle(ui("自动检查更新","Check for updates automatically"), isOn: Binding(get: { updates.automatic }, set: { updates.automatic = $0 }))
-                            .toggleStyle(.checkbox)
-                            // The grey it's always had: the accent is lighter on Light, for alerts' main buttons.
-                            .tint(Color(red: 0.557, green: 0.557, blue: 0.541))
-                            .font(.system(size: WorkspaceTokens.TypeSize.support))
-                            .disabled(!updates.running)
-                        PillButton(title: ui("检查更新…","Check for Updates…"), prominent: false) { updates.check() }
-                            .disabled(!updates.canCheck)
-                        if !updates.running {
-                            Text(ui("此开发版不自动检查更新。","This build doesn't check for updates."))
-                                .font(.system(size: WorkspaceTokens.TypeSize.micro))
-                                .foregroundStyle(Theme.textFaint)
+                        SettingsRow(ui("自动检查更新","Automatically check for updates")) {
+                            Toggle("",isOn:Binding(get:{ updates.automatic },set:{ updates.automatic = $0 }))
+                                .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(Theme.accent)
+                        }
+                        SettingsRow(ui("手动检查","Manual check")) {
+                            PillButton(title:ui("检查更新…","Check for Updates…"),prominent:true) { updates.check() }.disabled(!updates.canCheck)
                         }
                     }
                 }
-                Card(title: ui("更新说明","Release Notes")) {
+                SettingsSection(ui("更新说明","Release Notes")) {
                     VStack(alignment: .leading, spacing: 10) {
                         Text(ui("每次安装前会显示更新内容。全部版本说明可在 GitHub 查看。","Each update lists what's new before you install it. Every version's notes are on GitHub."))
                             .font(.system(size: WorkspaceTokens.TypeSize.support))
@@ -1114,7 +1146,7 @@ private struct UpdateSettings: View {
                         PillButton(title: ui("在 GitHub 查看版本","View GitHub Releases"), prominent: false) {
                             NSWorkspace.shared.open(URL(string: "https://github.com/billzhuang6569/zsir-editroom/releases")!)
                         }
-                    }
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(14)
                 }
             }
           }
@@ -1123,29 +1155,4 @@ private struct UpdateSettings: View {
         }
     }
 
-    private struct Card<Content: View>: View {
-        let title: String
-        @ViewBuilder let content: Content
-        var body: some View {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(title).font(.system(size: WorkspaceTokens.TypeSize.control, weight: .semibold)).foregroundStyle(Theme.text)
-                content
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.field))
-        }
-    }
-
-    private struct Row: View {
-        let name: String
-        let value: String
-        var body: some View {
-            HStack(spacing: 8) {
-                Text(name).foregroundStyle(Theme.textDim)
-                Text(value).foregroundStyle(Theme.text).textSelection(.enabled)
-            }
-            .font(.system(size: WorkspaceTokens.TypeSize.control))
-        }
-    }
 }

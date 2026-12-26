@@ -421,6 +421,14 @@ extension EditorModel {
             }
         }
         if !unbound.isEmpty { composeSourceCaptions(in:&p,ids:unbound) }
+        let changed = p.clips.compactMap { c -> UUID? in
+            guard c.continuousCaptions == true else { return nil }
+            guard let before = old[c.id] else { return c.id }
+            return before.start != c.start || before.duration != c.duration || before.sourceStart != c.sourceStart ||
+                before.speed != c.speed || before.ramp != c.ramp || before.trackID != c.trackID ||
+                before.continuousCaptions != c.continuousCaptions ? c.id : nil
+        }
+        p.reflowCaptionCuts(Set(changed))
     }
 }
 

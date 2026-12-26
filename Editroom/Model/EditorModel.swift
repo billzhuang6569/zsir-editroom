@@ -2799,9 +2799,9 @@ final class EditorModel: ObservableObject {
                 throw MCPToolError(ui("声音素材尚未就绪，请检查重链接。","Relink unavailable audio before recognizing."))
             }
             let service = reference.service
-            let apiKey = service == .device ? nil : DoubaoAPIKeyStore.read()?.trimmingCharacters(in:.whitespacesAndNewlines)
+            let apiKey = service == .device ? nil : doubaoAPIKeyStore.read()?.trimmingCharacters(in:.whitespacesAndNewlines)
             guard service == .device || apiKey?.isEmpty == false else {
-                throw DoubaoAPIKeyStore.configured() ? DoubaoASRError.keyAccess : DoubaoASRError.missingAPIKey
+                throw doubaoAPIKeyStore.configured() ? DoubaoASRError.keyAccess : DoubaoASRError.missingAPIKey
             }
             guard connected(), stamp == cutStamp else { throw MCPToolError("scope_mismatch") }
             try Task.checkCancellation()
@@ -2830,7 +2830,7 @@ final class EditorModel: ObservableObject {
                             } else {
                                 guard let endpoint = DoubaoUploadSettings.endpoint else { throw DoubaoUploadError.missingEndpoint }
                                 let store = try DoubaoHTTPSUploadBridge(endpoint:endpoint,
-                                                                        token:DoubaoUploadTokenStore.read(),
+                                                                        token:doubaoUploadTokenStore.read(),
                                                                         responseURLKeyPath:DoubaoUploadSettings.responseURLKeyPath)
                                 result = try await client.recognize(localAudioURL:segment.url,via:store,
                                                                     format:"wav",timeout:.seconds(1_800)).nativeTranscript
@@ -2866,7 +2866,7 @@ final class EditorModel: ObservableObject {
                 guard ticket == recognitionID, stamp == cutStamp,connected() else { throw MCPToolError("stale_recognition") }
                 captionRecognitionMessage = ui("Codex 正在检查断句…","Codex is checking line breaks…")
                 do {
-                    let (candidate,count) = try await CaptionReview.run(next,targets:targets)
+                    let (candidate,count) = try await CaptionReview.run(next,targets:targets,terms:reference.terms)
                     next = candidate
                     if count > 0 { note = ui(" · 已复核 \(count) 条"," · \(count) reviewed") }
                 } catch {

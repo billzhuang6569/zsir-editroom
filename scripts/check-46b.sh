@@ -3,7 +3,7 @@
 # --codex or --matrix. Real media comparison is opt-in and always runs separately.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP="$ROOT/build/mac-dev-v46c-65/zsir-editroom.app"
+APP="$ROOT/build/mac-dev-v46c-68/zsir-editroom.app"
 if [[ $# -gt 0 && "${1:-}" != --* ]]; then APP="$1"; shift; fi
 BIN="$APP/Contents/MacOS/zsir-editroom"
 OUT="$(mktemp -d "${TMPDIR:-/tmp}/46b-studio.XXXXXX")"
@@ -26,8 +26,8 @@ echo "46B output $OUT"
 trap 'code=$?; if [[ "$KEEP" = 0 && "$code" = 0 ]]; then rm -rf "$OUT"; fi' EXIT
 test -x "$BIN"
 codesign --verify --deep --strict "$APP"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")" = "65"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "1.3.21-dev.46c"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")" = "68"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "1.3.24-dev.46c"
 cmp "$ROOT/Editroom/Resources/ContentEditor.html" "$APP/Contents/Resources/ContentEditor.html"
 cmp "$ROOT/Editroom/Resources/AgentConversation.html" "$APP/Contents/Resources/AgentConversation.html"
 cmp "$ROOT/WebContent/AffectUI-LICENSE.txt" "$APP/Contents/Resources/Notices/AffectUI-LICENSE.txt"

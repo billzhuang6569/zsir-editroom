@@ -53,6 +53,14 @@ extension SelfTest {
         defer { anchor.orderOut(nil) }
         let files = FileManager.default
         try files.createDirectory(at:dir,withIntermediateDirectories:true)
+        if let i = CommandLine.arguments.firstIndex(of:"--caption-compare"), i+1 < CommandLine.arguments.count {
+            try await compareCaptionBreaks(movie,folder:URL(fileURLWithPath:CommandLine.arguments[i+1]),dir:dir)
+            return
+        }
+        if CommandLine.arguments.contains("--settings66") {
+            try await checkSettings(dir)
+            return
+        }
         if let i = CommandLine.arguments.firstIndex(of:"--source-document"), i+1 < CommandLine.arguments.count {
             guard TestRuntime.background else { throw MCPToolError("Background only") }
             let words = URL(fileURLWithPath:CommandLine.arguments[i+1])
@@ -71,6 +79,7 @@ extension SelfTest {
         if CommandLine.arguments.contains("--transcript64") {
             try checkHourTranscript()
             try checkTimelineTranscript()
+            try checkCaptionFlow()
             try checkRecognitionScopes()
             try await checkRecognitionAudio(url)
             try await checkTranscriptReuse(dir:dir)
